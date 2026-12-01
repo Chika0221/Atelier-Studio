@@ -1,9 +1,21 @@
-import 'package:box_ui/box_ui.dart';
+import 'package:atelier_studio/home_page/home_page.dart';
+import 'package:bitsdojo_window/bitsdojo_window.dart';
+import 'package:detent_ui/detent_ui.dart';
 import 'package:flutter/widgets.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 void main() {
-  boxTheme.changeTheme(Color(0xFFfcf9eb), Color(0xFF000000));
-  runApp(StudioApp());
+  final scope = ProviderScope(child: StudioApp());
+  runApp(scope);
+
+  doWhenWindowReady(() {
+    const initialSize = Size(720, 500);
+    appWindow.minSize = initialSize;
+    appWindow.size = initialSize;
+    appWindow.alignment = Alignment.center;
+
+    appWindow.show();
+  });
 }
 
 class StudioApp extends StatelessWidget {
@@ -11,32 +23,6 @@ class StudioApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return WidgetsApp(
-      color: boxTheme.background,
-      home: HomePage(),
-      pageRouteBuilder: <T>(RouteSettings settings, WidgetBuilder builder) {
-        return PageRouteBuilder<T>(
-          settings: settings,
-          pageBuilder: (context, _, __) => builder(context),
-        );
-      },
-    );
-  }
-}
-
-class HomePage extends StatelessWidget {
-  const new({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: .center,
-        children: [
-          Button(label: "HELLO", width: 300, height: 100),
-          SizedBox(width: 300, height: 100, child: Button(label: "HELLO")),
-        ],
-      ),
-    );
+    return DetentApp(home: HomePage(), themeMode: .light);
   }
 }

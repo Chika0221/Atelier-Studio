@@ -30,8 +30,6 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.1.0
-
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
@@ -40,8 +38,12 @@ dependencies:
 
 
 
-  box_ui:
-    path: /home/chika/dev/flu/packages/box_ui
+  detent_ui:
+    path: /home/chika/dev/projects/flutter-packages/detent_ui
+  bitsdojo_window: ^0.1.6
+  flutter_hooks: ^0.21.3+1
+  hooks_riverpod: ^3.4.3
+  import_sorter: ^4.6.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -80,17 +82,10 @@ flutter:
   # "family" key with the font family name, and a "fonts" key with a
   # list giving the asset and other descriptors for the font. For
   # example:
-  # fonts:
-  #   - family: Schyler
-  #     fonts:
-  #       - asset: fonts/Schyler-Regular.ttf
-  #       - asset: fonts/Schyler-Italic.ttf
-  #         style: italic
-  #   - family: Trajan Pro
-  #     fonts:
-  #       - asset: fonts/TrajanPro.ttf
-  #       - asset: fonts/TrajanPro_Bold.ttf
-  #         weight: 700
-  #
-  # For details regarding fonts from package dependencies,
-  # see https://flutter.dev/to/font-from-package
+  fonts:
+    - family: Kosugi Maru
+      fonts:
+        - asset: assets/fonts/Kosugi_Maru/KosugiMaru-Regular.ttf
+    - family: Black Ops One
+      fonts:
+        - asset: assets/fonts/Black_Ops_One/BlackOpsOne-Regular.ttf
