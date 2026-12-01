@@ -1,17 +1,12 @@
 import 'package:atelier_studio/home_page/home_page.dart';
 import 'package:bitsdojo_window/bitsdojo_window.dart';
-import 'package:box_ui/box_ui.dart';
+import 'package:detent_ui/detent_ui.dart';
 import 'package:flutter/widgets.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 void main() {
-  // boxTheme.changeTheme(Color(0xFFfcf9eb), Color(0xFF000000));
-  boxTheme.changeTheme(
-    Color.fromARGB(255, 18, 168, 209),
-    Color.fromARGB(255, 251, 252, 252),
-    primaryFontFamily: "Black Ops One",
-    secondaryFontFamily: "Kosugi Maru",
-  );
-  runApp(StudioApp());
+  final scope = ProviderScope(child: StudioApp());
+  runApp(scope);
 
   doWhenWindowReady(() {
     const initialSize = Size(720, 500);
@@ -28,17 +23,6 @@ class StudioApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return WidgetsApp(
-      color: const Color(0x00000000),
-      debugShowCheckedModeBanner: false,
-      textStyle: boxTheme.setTextStyle(),
-      home: HomePage(),
-      pageRouteBuilder: <T>(RouteSettings settings, WidgetBuilder builder) {
-        return PageRouteBuilder<T>(
-          settings: settings,
-          pageBuilder: (context, _, __) => builder(context),
-        );
-      },
-    );
+    return DetentApp(home: HomePage(), themeMode: .light);
   }
 }

@@ -1,5 +1,4 @@
 import 'package:bitsdojo_window/bitsdojo_window.dart';
-import 'package:box_ui/box_ui.dart';
 import 'package:flutter/widgets.dart';
 
 class CostomTitlebar extends StatefulWidget {
@@ -15,7 +14,7 @@ class _CostomTitlebarState extends State<CostomTitlebar> {
   @override
   Widget build(BuildContext context) {
     final WindowButtonColors buttonColor = WindowButtonColors(
-      iconNormal: boxTheme.accent,
+      iconNormal: Color(0x000000),
     );
 
     return SizedBox(
@@ -26,11 +25,6 @@ class _CostomTitlebarState extends State<CostomTitlebar> {
           Row(
             children: [
               SizedBox(width: 8),
-              IconButton(
-                icon: BoxIcons.tabletDeviceLanscapeLeft,
-                onClick: () {},
-                size: .ss,
-              ),
               Expanded(child: WindowTitleBarBox(child: MoveWindow())),
               MinimizeWindowButton(colors: buttonColor),
               MaximizeWindowButton(colors: buttonColor),

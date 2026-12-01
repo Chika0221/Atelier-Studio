@@ -38,8 +38,8 @@ dependencies:
 
 
 
-  box_ui:
-    path: /home/chika/dev/flu/packages/box_ui
+  detent_ui:
+    path: /home/chika/dev/projects/flutter-packages/detent_ui
   bitsdojo_window: ^0.1.6
   flutter_hooks: ^0.21.3+1
   hooks_riverpod: ^3.4.3
