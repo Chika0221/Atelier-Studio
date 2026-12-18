@@ -1,0 +1,16 @@
+# Vial ファームのキーボードの Raw HID（hidraw）を、ログイン中のユーザーが root なしで開けるようにする。
+#
+# 特定の VID/PID には縛らない。Vial ファームは USB のシリアル番号に "vial:f64c2b3c" を埋め込むので
+# （vial-gui src/main/python/util.py の VIAL_SERIAL_NUMBER_MAGIC）、それで見分ける。
+# Vial 公式のルール（https://get.vial.today/manual/linux-udev.html の 59-vial.rules）と同じ条件。
+#
+# - usage page 0xFF60 では絞れない: udev は hidraw の report descriptor（バイナリ）を
+#   ATTRS で照合できないため。デーモンは開いた後に usage page 0xFF60 / usage 0x61 を確かめる。
+# - Atelier Board 本体も Vial ファームなので、このルールで足りる（VID/PID が決まっても書き換え不要）。
+# - ファイル名は 59-。uaccess タグは 73-seat-late.rules より前に付ける必要がある
+#   （Vial 公式も systemd の変更 #39056 を受けて 99- から 59- に変えた）。
+#
+# 入れ方（docs/linux-setup.md）:
+#   sudo install -m 644 packaging/linux/59-atelier.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{serial}=="*vial:f64c2b3c*", MODE="0660", TAG+="uaccess"

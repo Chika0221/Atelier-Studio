@@ -1,0 +1,96 @@
+# Linux での準備と実機確認の手順
+
+> 2026-12-18 作成。Atelier Board 本体はまだ無いので、**手元の Vial ファームのキーボード（機種は問わない）**で確かめる手順。
+
+## 1. udev ルールを入れる（初回だけ）
+
+Linux の `/dev/hidraw*` は既定で root しか開けない。デーモンが root なしでキーボードを開けるように、udev ルールを入れる。
+
+```sh
+# リポジトリのルートで
+sudo install -m 644 packaging/linux/59-atelier.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=hidraw
+```
+
+- ルールは **特定の VID/PID に縛らない**。Vial ファームが USB のシリアル番号に埋め込む `vial:f64c2b3c` で照合する（Vial 公式の `59-vial.rules` と同じ条件）。Atelier Board も Vial ファームなので、VID/PID が決まっても書き換え不要。
+- usage page `0xFF60` で絞りたいところだが、udev は hidraw の report descriptor を `ATTRS` で照合できないので、シリアルで代用している。デーモンは開いた後に usage page `0xFF60` / usage `0x61` を確かめる。
+- 既に Vial 公式の `59-vial.rules`（または旧 `99-vial.rules`）を入れているなら、それでも開ける（デーモンの診断もそれを「入っている」とみなす）。
+- 入ったかの確認（キーボードを挿したまま）:
+
+  ```sh
+  ls -l /dev/hidraw*            # 対象のデバイスに "+"（ACL）が付く
+  getfacl /dev/hidrawN          # user:<自分>:rw- があれば OK
+  ```
+
+  反映されないときはキーボードを挿し直す。
+
+## 2. デーモンを起動する
+
+```sh
+cd daemon
+cargo run -p atelier-daemon
+# 細かいログ: RUST_LOG=debug cargo run -p atelier-daemon
+```
+
+起動すると次のようなログが出る。
+
+```
+INFO  atelier_daemon] IPC: 127.0.0.1:xxxxx で待ち受けます（接続ファイル: ~/.config/atelier/daemon.json）
+INFO  atelier_daemon::keyboard] キーボードに繋ぎました: /dev/hidrawN (VID=.... PID=.... Vial=6 VIA=9)
+INFO  atelier_daemon::app] キーボードの状態: Connected
+```
+
+- `PermissionDenied` が出たら §1 の udev ルールが効いていない。
+- `Unsupported` は「usage page 0xFF60 はあるが Vial のコマンドに応答しない」（素の VIA ファームなど）。
+- デーモンは約2秒ごとに HID を列挙し直すので、抜き挿しは自動で追従する。
+- 接続ファイルの場所を変えたいときは `ATELIER_CONFIG_DIR=/path` を付ける（GUI にも同じ値を付ける）。
+
+> デーモンが起動時にキーボードへ送るのは**読み取りのコマンドだけ**（Vial の ID・定義、VIA のプロトコル版・レイヤー数・キーマップ・レイアウトオプション）。書き込みは GUI から頼まれたときだけ。
+
+## 3. GUI でキーマップを読む
+
+```sh
+# 別のターミナルで、リポジトリのルートから
+flutter run -d linux
+```
+
+1. 左の「キーマップ」を開く。右上の丸い表示に接続中のキーボード名が出る
+2. 配列図（vial.json の KLE の配置）にキーが並ぶ。上の「レイヤー 0 / 1 / …」で切り替える
+3. 解釈できないキーコード（Tap Dance・マクロなど）は紫の枠で 16 進表示になる。**選び直さない限り触らない**
+4. 「診断」で HID / udev / 音声の状態が見られる
+
+## 4. キーを1個書いて、Vial で確かめる
+
+> 書き込みはキーボードの EEPROM に保存される。**影響の少ないキー（使っていないレイヤーのキーなど）で試すこと。** 戻すときは同じ手順で元のキーコードを書けばよい（書き込み前の値は確認ダイアログと選択パネルに出る）。
+
+1. GUI で使っていないレイヤー（例: レイヤー 3）を開き、キーを1個選ぶ。下のパネルに「選択中のキー」と今の値（例: `KC_TRNS 0x0001`）が出る。**この値をメモしておく**
+2. 右の一覧からキーコードを選ぶ（検索欄に `f13` など）。確認ダイアログで「書き込む」
+3. 「書き込みました（読み直して一致を確認済み）」と出れば成功。デーモンは次の順で動いている:
+   1. そのキーを読む（VIA `0x04`）→ GUI の表示と違えば書かずに中止（`conflict`）
+   2. 書く（VIA `0x05`、そのキーの2バイトだけ）
+   3. 読み直して一致を確かめる（違えば `verify_failed`）
+4. **デーモンを止めてから** Vial 公式アプリを開き、同じレイヤー・同じキーが変わっていることを確かめる
+   - Vial モード（デーモンが HID を手放す機能）はまだ無い。同時に開くと応答を取り違えるおそれがあるので、確認中はデーモンを止める
+5. 元に戻す: Vial で戻すか、デーモンと GUI を起動し直して手順 1〜3 でメモした値を書く
+   （`KC_TRNS` などは「特殊」タブにある）
+
+### うまくいかないとき
+
+| 症状 | 見るところ |
+| --- | --- |
+| GUI が「デーモンが動いていません」 | デーモンが起動しているか。`~/.config/atelier/daemon.json` があるか。`ATELIER_CONFIG_DIR` を片方だけに付けていないか |
+| 「キーボードを開く権限がありません」 | §1 の udev。`getfacl /dev/hidrawN` |
+| 「Vial に対応していないキーボードです」 | Vial ファームか。VIA のみのファームは対象外 |
+| 書き込みで「先に変更されていました」 | Vial など別の場所で変わっていた。GUI が読み直したので、表示を確かめてからもう一度 |
+| 書き込みで「読み直した値が一致しませんでした」 | キーボードが Vial の unlock 中など。挿し直して再度 |
+| `QK_BOOT` が選べない | 仕様。本アプリは unlock の UI を持たないので書かせない（Vial 公式で） |
+
+## 5. 自動起動（参考・インストール後）
+
+```sh
+systemctl --user enable --now atelier-daemon.service
+journalctl --user -u atelier-daemon.service -f
+```
+
+`packaging/linux/atelier-daemon.service` は `/usr/lib/atelier/atelier-daemon` を起動する（deb でインストールした場合）。

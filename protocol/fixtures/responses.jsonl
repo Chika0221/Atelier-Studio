@@ -2,7 +2,17 @@
 {"id":1,"error":{"code":"unauthorized","message":"token mismatch"}}
 {"id":1,"error":{"code":"version_mismatch","message":"daemon speaks protocol 2, client speaks 1"}}
 {"id":2,"result":{"hid":{"status":"ok"},"audio":{"status":"ok"},"udev":{"status":"ok"}}}
-{"id":2,"result":{"hid":{"status":"error","code":"permission_denied","message":"hidraw を開けません。udev ルールを確認してください"},"audio":{"status":"error","code":"pulse_unavailable","message":"pactl info が失敗しました"},"udev":{"status":"error","code":"rule_missing","message":"99-atelier.rules が見つかりません"}}}
+{"id":2,"result":{"hid":{"status":"error","code":"permission_denied","message":"hidraw を開けません。udev ルールを確認してください"},"audio":{"status":"error","code":"pulse_unavailable","message":"pactl info が失敗しました"},"udev":{"status":"error","code":"rule_missing","message":"59-atelier.rules が見つかりません"}}}
 {"id":2,"result":{"hid":{"status":"ok"},"audio":{"status":"ok"},"udev":{"status":"not_applicable"}}}
 {"id":3,"result":{"active":false}}
 {"id":4,"error":{"code":"unknown_method","message":"unknown method: foo.bar"}}
+{"id":5,"result":{"status":"connected","keyboard":{"name":"Sample 2x3","manufacturer":"Fake","product":"Fake Vial Keyboard","vendor_id":65261,"product_id":1,"path":"/dev/hidraw3","via_protocol":9,"vial_protocol":6,"keyboard_uid":"1122334455667788"}}}
+{"id":5,"result":{"status":"not_found","message":"Vial キーボード（usage page 0xFF60）が見つかりません"}}
+{"id":5,"result":{"status":"permission_denied","message":"/dev/hidraw3 を開けません。udev ルールを確認してください"}}
+{"id":6,"result":{"layers":2,"rows":2,"cols":3,"keycode_version":6,"layout":{"keys":[{"row":0,"col":0,"x":0.0,"y":0.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0},{"row":0,"col":1,"x":1.0,"y":0.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0},{"row":0,"col":2,"x":2.0,"y":0.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0},{"row":1,"col":0,"x":0.0,"y":1.0,"w":1.5,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0,"layout_index":0,"layout_option":0},{"row":1,"col":1,"x":0.0,"y":1.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0,"layout_index":0,"layout_option":1},{"row":1,"col":2,"x":2.0,"y":1.0,"w":1.0,"h":1.0,"r":10.0,"rx":2.0,"ry":1.0}],"labels":[{"name":"Split Left","options":[]}],"choices":[0]},"keymap":[[[4,5,6],[224,44,40]],[[1,1,1],[1,1,0]]]}}
+{"id":6,"error":{"code":"not_connected","message":"キーボードが繋がっていません"}}
+{"id":7,"result":{"layer":1,"row":0,"col":2,"before":1,"after":41,"written":true}}
+{"id":7,"result":{"layer":1,"row":0,"col":2,"before":41,"after":41,"written":false}}
+{"id":7,"error":{"code":"conflict","message":"書く前に読んだ値 0x0004 が expected 0x0001 と違います"}}
+{"id":7,"error":{"code":"forbidden_keycode","message":"QK_BOOT は書き込めません"}}
+{"id":7,"error":{"code":"verify_failed","message":"書いた後に読み直した値 0x0001 が 0x0029 と一致しません"}}

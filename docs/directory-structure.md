@@ -53,7 +53,7 @@ atelier_studio/
 │
 ├── packaging/                 # 配布 … §6
 │   ├── linux/
-│   │   ├── 99-atelier.rules           # udev（hidraw を非root で開く）
+│   │   ├── 59-atelier.rules           # udev（hidraw を非root で開く。Vial のシリアルで照合）
 │   │   ├── atelier-daemon.service     # systemd --user
 │   │   └── deb/                       # control など
 │   └── windows/
@@ -270,7 +270,7 @@ Rust（serde）と Dart の **2か所に同じメッセージ型を書く**こ�
 
 | ファイル | 内容 |
 | --- | --- |
-| `linux/99-atelier.rules` | `hidraw` を非root で開くための udev ルール（Vial と同じ VID/PID） |
+| `linux/59-atelier.rules` | `hidraw` を非root で開くための udev ルール（Vial 公式と同じく、シリアル番号の `vial:f64c2b3c` で照合。VID/PID に縛らない） |
 | `linux/atelier-daemon.service` | `systemd --user` の unit。**デーモンだけ**を自動起動 |
 | `linux/deb/` | `.deb` の control 等。`/usr/lib/atelier/` にデーモンと GUI のバンドルを入れる |
 | `windows/make_zip.ps1` | デーモンの exe と GUI の Release フォルダを1つの zip に |
@@ -315,6 +315,62 @@ flutter test
 
 ---
 
+## 8.5. 実装状況（2026-12-18 時点）と、この計画からのずれ
+
+最初の縦の一本（「どの Vial キーボードでも検出 → vial.json とキーマップを読む → 1キーだけ書く」）を入れた。
+
+### デーモン（`daemon/`）
+
+```
+daemon/
+├── Cargo.toml / rust-toolchain.toml / rustfmt.toml
+└── crates/
+    ├── atelier-core/src/{keycode,keymap,layout}.rs   # QK_BOOT 判定・キーマップの並び・vial.json(KLE) の解釈（I/O なし）
+    ├── atelier-hid/src/
+    │   ├── lib.rs        # RawHid / HidBackend トレイト（モックと差し替えられる）・DeviceInfo
+    │   ├── protocol.rs   # 32バイトの送受信（古い応答を捨てる・タイムアウト・再送）
+    │   ├── via.rs        # VIA 0x01/0x02/0x04/0x05/0x11/0x12
+    │   ├── vial.rs       # Vial 0xFE 00/01/02（ID・定義の取得・xz 展開）
+    │   ├── transport.rs  # hidapi の実装（feature "hidapi"）
+    │   └── fake.rs       # ファームを真似る偽デバイス（テスト用）
+    ├── atelier-ipc/src/{message,auth,server}.rs      # DTO・トークン・JSON Lines サーバ
+    └── atelier-daemon/src/
+        ├── main.rs / app.rs                           # 起動・要求の処理ループ・再列挙
+        ├── keyboard.rs                                # 候補の選び方・接続（probe）
+        ├── keymap_service.rs                          # 読む / 1キー書く（読む→書く→読み直す）
+        ├── diagnostics.rs                             # HID / udev / 音声の診断
+        └── tests.rs                                   # 偽デバイスでの結合テスト
+```
+
+| 計画 | 実際 | 理由 |
+| --- | --- | --- |
+| crate 5本（`atelier-platform` を含む） | 4本。`atelier-platform` はまだ作っていない | 今の範囲で OS 差分があるのは診断（udev・`pactl`）だけなので `atelier-daemon/diagnostics.rs` に置いた。アプリ連動・スクリプトを入れるときに切り出す |
+| HID 受信スレッドがブロッキング読み取り | 今は要求ごとに「送って応答を待つ」だけ（メインループ1本）。抜き挿しは約2秒ごとの再列挙で検出 | 独自パケット（モジュールの通知）をまだ受けないため。仕様の「ポーリングしない」は HID の読み取りのことと解釈した |
+| `vial.json` は `assets/keyboard/` に置き GUI が読む（`vial_layout.dart`） | **デーモンがキーボードから読み**、KLE も Rust（`atelier-core/layout.rs`）で解いて `keymap.get` で座標を渡す | 「どの Vial キーボードでも動く」ためには同梱ファイルでなくキーボード自身の定義を使う必要がある。HID に触るのはデーモンだけ、の原則にも合う |
+| `assets/keyboard/keycodes.json` | `lib/core/keyboard/keycodes.dart` に表を直書き（基本キーは v5/v6 共通、レイヤーキーは版ごとの番号） | Atelier 固有キーコードが未定（未決 E）。決まったら JSON 化を考える |
+
+### GUI（`lib/`）
+
+```
+lib/
+├── main.dart                 # ProviderScope・ウィンドウの初期化
+├── app/{studio_app,shell,theme,motion}.dart
+├── core/ipc/{messages,connection_file,daemon_client}.dart
+├── core/keyboard/{keycodes,keyboard_geometry}.dart
+├── data/{daemon_connection,keyboard_repository,keymap_repository}.dart
+├── features/home/connection_status.dart
+├── features/keymap/{keymap_page,keymap_controller,keycode_picker}.dart, widgets/keyboard_view.dart
+├── features/settings/diagnostics/diagnostics_page.dart
+└── shared/widgets/window_title_bar.dart
+```
+
+- 状態管理は **Riverpod**（`hooks_riverpod` の Notifier。未決 B はこれで仮決め）
+- Material の部品は SDK の `flutter/material.dart` ではなく公式パッケージ **`material_ui`**（Flutter 3.47 以降 SDK 側が非推奨。M3E の `LoadingIndicator`・`Springs`・`MaterialShapes`・ボタンの Expressive variant がここにある）
+- `daemon_launcher.dart`（GUI からデーモンを起動）はまだ無い。今は手で起動する（`docs/linux-setup.md`）
+- テストは `test/core/ipc/{messages,daemon_client}_test.dart`・`test/core/keyboard/{keycodes,keyboard_geometry}_test.dart`・`test/features/app_test.dart`
+
+---
+
 ## 9. 今の構成からの移行
 
 1. `daemon/` を作り、Cargo workspace と空の crate を置く
@@ -330,8 +386,8 @@ flutter test
 
 | # | 内容 |
 | --- | --- |
-| A | crate を最初から5本に分けるか、1本で `mod` 分割から始めるか（§3.1） |
-| B | Flutter の状態管理ライブラリ（§4） |
+| A | crate を最初から5本に分けるか、1本で `mod` 分割から始めるか（§3.1）→ 2026-12-18 4本で開始（§8.5） |
+| B | Flutter の状態管理ライブラリ（§4）→ 2026-12-18 Riverpod で仮決め（§8.5） |
 | C | IPC 型をコード生成に移す時期（§5） |
 | D | OLED 画面を独立させるか（仕様書 未決12）→ `features/oled/` の有無 |
 | E | `keycodes.json` の正をどこに置くか（ファームの `keymap.c` のカスタムキーコード定義と揃える必要がある） |

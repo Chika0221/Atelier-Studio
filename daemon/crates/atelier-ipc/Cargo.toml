@@ -1,0 +1,13 @@
+[package]
+name = "atelier-ipc"
+description = "GUI との IPC（127.0.0.1 TCP + JSON Lines）。契約の正は protocol/ipc.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+getrandom = "0.4"

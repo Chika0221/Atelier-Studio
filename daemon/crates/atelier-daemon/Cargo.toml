@@ -1,0 +1,22 @@
+[package]
+name = "atelier-daemon"
+description = "Atelier 常駐デーモン（エントリポイント・状態機械・配線）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "atelier-daemon"
+path = "src/main.rs"
+
+[dependencies]
+atelier-core.workspace = true
+atelier-hid.workspace = true
+atelier-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+log.workspace = true
+env_logger = "0.11"
+dirs = "7"

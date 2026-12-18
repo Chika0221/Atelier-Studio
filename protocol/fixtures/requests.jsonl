@@ -1,3 +1,6 @@
 {"id":1,"method":"hello","params":{"token":"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff","protocol_version":1,"client":"atelier_studio"}}
 {"id":2,"method":"diagnostics.get","params":{}}
 {"id":3,"method":"vial_mode.get","params":{}}
+{"id":5,"method":"keyboard.get","params":{}}
+{"id":6,"method":"keymap.get","params":{}}
+{"id":7,"method":"keymap.set_key","params":{"layer":1,"row":0,"col":2,"keycode":41,"expected":1}}

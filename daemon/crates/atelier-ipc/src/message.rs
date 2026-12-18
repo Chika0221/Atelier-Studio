@@ -1,0 +1,426 @@
+//! IPC のメッセージ（要求・応答・イベント）と、GUI に見せる型（DTO）。
+//!
+//! 形の正は `protocol/ipc.md`。ここを変えるときは ipc.md → fixtures → この型 → Dart の順。
+//! core の型はここに出さず、デーモン側で DTO に詰め替える（docs/directory-structure.md §3.1）。
+//!
+//! 未知のキーは無視する（serde の既定。`deny_unknown_fields` は付けない）。
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+// ---------------------------------------------------------------------------
+// エラー
+// ---------------------------------------------------------------------------
+
+/// エラーコード（ipc.md §6）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    Unauthorized,
+    VersionMismatch,
+    UnknownMethod,
+    InvalidParams,
+    VialModeActive,
+    NotConnected,
+    DeviceError,
+    Conflict,
+    ForbiddenKeycode,
+    VerifyFailed,
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorBody {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl ErrorBody {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 要求の params / 応答の result
+// ---------------------------------------------------------------------------
+
+/// §4.1 `hello` の params。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelloParams {
+    pub token: String,
+    pub protocol_version: u32,
+    pub client: String,
+}
+
+/// §4.1 `hello` の result。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelloResult {
+    pub protocol_version: u32,
+    pub daemon_version: String,
+}
+
+/// §4.2 の Check の `status`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Ok,
+    Error,
+    NotApplicable,
+}
+
+/// §4.2 Check。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub status: CheckStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl Check {
+    pub fn ok() -> Self {
+        Self {
+            status: CheckStatus::Ok,
+            code: None,
+            message: None,
+        }
+    }
+    pub fn not_applicable() -> Self {
+        Self {
+            status: CheckStatus::NotApplicable,
+            code: None,
+            message: None,
+        }
+    }
+    pub fn error(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            status: CheckStatus::Error,
+            code: Some(code.into()),
+            message: Some(message.into()),
+        }
+    }
+}
+
+/// §4.2 `diagnostics.get` の result（§5.2 の data も同じ）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnostics {
+    pub hid: Check,
+    pub audio: Check,
+    pub udev: Check,
+}
+
+/// §4.3 `vial_mode.get` の result（§5.1 の data も同じ）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VialMode {
+    pub active: bool,
+}
+
+/// §4.4 の `status`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyboardState {
+    Connected,
+    NotFound,
+    PermissionDenied,
+    Unsupported,
+    Error,
+}
+
+/// §4.4 Keyboard。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyboardInfo {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manufacturer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product: Option<String>,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub path: String,
+    pub via_protocol: u16,
+    pub vial_protocol: u32,
+    pub keyboard_uid: String,
+}
+
+/// §4.4 `keyboard.get` の result（§5.3 の data も同じ）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyboardStatus {
+    pub status: KeyboardState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyboard: Option<KeyboardInfo>,
+}
+
+/// §4.5 Key。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyDto {
+    pub row: u8,
+    pub col: u8,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub r: f64,
+    pub rx: f64,
+    pub ry: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_option: Option<u32>,
+}
+
+/// §4.5 Label。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabelDto {
+    pub name: String,
+    pub options: Vec<String>,
+}
+
+/// §4.5 Layout。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayoutDto {
+    pub keys: Vec<KeyDto>,
+    pub labels: Vec<LabelDto>,
+    pub choices: Vec<u32>,
+}
+
+/// §4.5 `keymap.get` の result。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeymapResult {
+    pub layers: u8,
+    pub rows: u8,
+    pub cols: u8,
+    pub keycode_version: u8,
+    pub layout: LayoutDto,
+    pub keymap: Vec<Vec<Vec<u16>>>,
+}
+
+/// §4.6 `keymap.set_key` の params。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetKeyParams {
+    pub layer: u8,
+    pub row: u8,
+    pub col: u8,
+    pub keycode: u16,
+    pub expected: u16,
+}
+
+/// §4.6 `keymap.set_key` の result。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetKeyResult {
+    pub layer: u8,
+    pub row: u8,
+    pub col: u8,
+    pub before: u16,
+    pub after: u16,
+    pub written: bool,
+}
+
+/// §5.4 `keymap.changed` の data。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyChanged {
+    pub layer: u8,
+    pub row: u8,
+    pub col: u8,
+    pub keycode: u16,
+}
+
+// ---------------------------------------------------------------------------
+// 要求
+// ---------------------------------------------------------------------------
+
+pub const METHOD_HELLO: &str = "hello";
+pub const METHOD_DIAGNOSTICS_GET: &str = "diagnostics.get";
+pub const METHOD_VIAL_MODE_GET: &str = "vial_mode.get";
+pub const METHOD_KEYBOARD_GET: &str = "keyboard.get";
+pub const METHOD_KEYMAP_GET: &str = "keymap.get";
+pub const METHOD_KEYMAP_SET_KEY: &str = "keymap.set_key";
+
+/// 要求（§4）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    Hello(HelloParams),
+    DiagnosticsGet,
+    VialModeGet,
+    KeyboardGet,
+    KeymapGet,
+    KeymapSetKey(SetKeyParams),
+}
+
+impl Request {
+    pub fn method(&self) -> &'static str {
+        match self {
+            Self::Hello(_) => METHOD_HELLO,
+            Self::DiagnosticsGet => METHOD_DIAGNOSTICS_GET,
+            Self::VialModeGet => METHOD_VIAL_MODE_GET,
+            Self::KeyboardGet => METHOD_KEYBOARD_GET,
+            Self::KeymapGet => METHOD_KEYMAP_GET,
+            Self::KeymapSetKey(_) => METHOD_KEYMAP_SET_KEY,
+        }
+    }
+
+    fn params(&self) -> Value {
+        match self {
+            Self::Hello(p) => serde_json::to_value(p).expect("serialize"),
+            Self::KeymapSetKey(p) => serde_json::to_value(p).expect("serialize"),
+            _ => Value::Object(Map::new()),
+        }
+    }
+
+    /// method と params から作る。
+    pub fn from_parts(method: &str, params: Value) -> Result<Self, ErrorBody> {
+        fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, ErrorBody> {
+            serde_json::from_value(params)
+                .map_err(|e| ErrorBody::new(ErrorCode::InvalidParams, e.to_string()))
+        }
+        Ok(match method {
+            METHOD_HELLO => Self::Hello(parse(params)?),
+            METHOD_DIAGNOSTICS_GET => Self::DiagnosticsGet,
+            METHOD_VIAL_MODE_GET => Self::VialModeGet,
+            METHOD_KEYBOARD_GET => Self::KeyboardGet,
+            METHOD_KEYMAP_GET => Self::KeymapGet,
+            METHOD_KEYMAP_SET_KEY => Self::KeymapSetKey(parse(params)?),
+            other => {
+                return Err(ErrorBody::new(
+                    ErrorCode::UnknownMethod,
+                    format!("unknown method: {other}"),
+                ));
+            }
+        })
+    }
+}
+
+/// 1 行の要求を解釈した結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecodedRequest {
+    Ok {
+        id: u64,
+        request: Request,
+    },
+    /// `id` は読めたが method / params が不正。この `id` でエラーを返す。
+    Invalid {
+        id: u64,
+        error: ErrorBody,
+    },
+}
+
+#[derive(Deserialize)]
+struct RequestWire {
+    id: u64,
+    method: String,
+    params: Value,
+}
+
+/// 要求を1行デコードする。`id` すら読めない行は `Err`（応答を返せないので捨てる）。
+pub fn decode_request(line: &str) -> Result<DecodedRequest, serde_json::Error> {
+    // まず id だけ読めるか
+    let v: Value = serde_json::from_str(line)?;
+    let wire: Result<RequestWire, _> = serde_json::from_value(v.clone());
+    match wire {
+        Ok(w) => Ok(match Request::from_parts(&w.method, w.params) {
+            Ok(request) => DecodedRequest::Ok { id: w.id, request },
+            Err(error) => DecodedRequest::Invalid { id: w.id, error },
+        }),
+        Err(e) => match v.get("id").and_then(Value::as_u64) {
+            Some(id) => Ok(DecodedRequest::Invalid {
+                id,
+                error: ErrorBody::new(ErrorCode::InvalidParams, e.to_string()),
+            }),
+            None => Err(e),
+        },
+    }
+}
+
+/// 要求を1行にエンコードする（改行なし）。
+pub fn encode_request(id: u64, request: &Request) -> String {
+    json!({"id": id, "method": request.method(), "params": request.params()}).to_string()
+}
+
+// ---------------------------------------------------------------------------
+// 応答
+// ---------------------------------------------------------------------------
+
+/// 応答（`result` か `error` のどちらか一方）。`result` の型は method ごとに違うので `Value` で持つ。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Response {
+    pub id: u64,
+    pub outcome: Result<Value, ErrorBody>,
+}
+
+impl Response {
+    pub fn ok<T: Serialize>(id: u64, result: &T) -> Self {
+        Self {
+            id,
+            outcome: Ok(serde_json::to_value(result).expect("serialize")),
+        }
+    }
+    pub fn err(id: u64, error: ErrorBody) -> Self {
+        Self {
+            id,
+            outcome: Err(error),
+        }
+    }
+
+    pub fn encode(&self) -> String {
+        match &self.outcome {
+            Ok(v) => json!({"id": self.id, "result": v}).to_string(),
+            Err(e) => json!({"id": self.id, "error": e}).to_string(),
+        }
+    }
+
+    pub fn decode(line: &str) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        struct Wire {
+            id: u64,
+            #[serde(default)]
+            result: Option<Value>,
+            #[serde(default)]
+            error: Option<ErrorBody>,
+        }
+        let w: Wire = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        match (w.result, w.error) {
+            (Some(r), None) => Ok(Self {
+                id: w.id,
+                outcome: Ok(r),
+            }),
+            (None, Some(e)) => Ok(Self {
+                id: w.id,
+                outcome: Err(e),
+            }),
+            _ => Err("result と error のどちらか一方だけが必要です".into()),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// イベント
+// ---------------------------------------------------------------------------
+
+/// イベント（§5）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", content = "data")]
+pub enum Event {
+    #[serde(rename = "vial_mode.changed")]
+    VialModeChanged(VialMode),
+    #[serde(rename = "diagnostics.changed")]
+    DiagnosticsChanged(Diagnostics),
+    #[serde(rename = "keyboard.changed")]
+    KeyboardChanged(KeyboardStatus),
+    #[serde(rename = "keymap.changed")]
+    KeymapChanged(KeyChanged),
+}
+
+impl Event {
+    pub fn encode(&self) -> String {
+        serde_json::to_string(self).expect("serialize")
+    }
+    pub fn decode(line: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(line)
+    }
+}

@@ -4,7 +4,8 @@
 > 背景は仕様書 7.2.2「GUI ↔ デーモン」と `docs/directory-structure.md` §5。
 
 - プロトコルバージョン: **1**
-- 状態: 骨組みのみ（接続・診断・Vialモード）。残りは §6 の TODO。
+- 状態: 接続・診断・Vialモード・キーボード・キーマップ（全体の読み出しと1キー書き込み）。残りは §7 の TODO。
+- 2026-12-18: §4.4〜§4.6・§5.3〜§5.4 を追加。**追加だけで既存の形は変えていない**ので、プロトコルバージョンは 1 のまま（古いデーモンは新しい要求に `unknown_method` を返す）。
 
 ---
 
@@ -23,6 +24,7 @@
 
 - 置き場所: Linux `~/.config/atelier/daemon.json` / Windows `%APPDATA%\atelier\daemon.json`
 - 権限: 本人だけが読める（Linux は `0600`）
+- 開発・テスト用に、環境変数 `ATELIER_CONFIG_DIR` があればそのディレクトリを使う（デーモン・GUI の両方が見る）
 
 ```json
 {"protocol_version": 1, "port": 51234, "token": "3f9c…（ランダム32バイトの hex）", "pid": 4321}
@@ -131,7 +133,7 @@ params: なし
 
 | 項目 | `code` の値 |
 | --- | --- |
-| `hid` | `not_found`（見えない）/ `permission_denied`（見えるが開けない）/ `closed_by_vial_mode`（Vialモード中で閉じている） |
+| `hid` | `not_found`（見えない）/ `permission_denied`（見えるが開けない）/ `unsupported`（開けたが Vial に応答しない。2026-12-18 追加）/ `device_error`（通信・定義の読み込みに失敗。2026-12-18 追加）/ `closed_by_vial_mode`（Vialモード中で閉じている） |
 | `audio` | `pactl_not_found` / `pulse_unavailable`（pipewire-pulse 等が動いていない）/ `core_audio_failed` |
 | `udev` | `rule_missing` |
 
@@ -146,6 +148,115 @@ params: なし
 | `active` | bool | Vialモード中なら `true` |
 
 > Vialモードの切り替えはトレイメニューからだけ行う（GUI からは切り替えない）。
+
+### 4.4. `keyboard.get`
+
+デーモンが見つけた Vial キーボードと、その接続状態を返す。
+
+- キーボードは **VID/PID で決め打ちせず**、Raw HID の usage page `0xFF60` / usage `0x61` のインターフェースを探し、Vial のコマンド（`0xFE 0x00`）に応答するものを使う。複数あれば最初に応答したもの。
+- デーモンは抜き挿しを約2秒ごとの列挙で見ている。変わったら §5.3 を送る。
+
+params: なし
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `status` | string | `connected` / `not_found` / `permission_denied` / `unsupported` / `error` |
+| `message` | string? | `connected` 以外のときの説明（GUI はそのまま表示してよい） |
+| `keyboard` | Keyboard? | `connected` のときだけ |
+
+| `status` | 意味 |
+| --- | --- |
+| `connected` | 開けて、Vial の定義も読めた |
+| `not_found` | usage page `0xFF60` のデバイスが無い |
+| `permission_denied` | 見えるが開けない（Linux なら udev ルールが無い） |
+| `unsupported` | 開けたが Vial のコマンドに応答しない（素の VIA ファームなど） |
+| `error` | 開けたが通信や定義の読み込みに失敗した |
+
+**Keyboard**
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `name` | string | 表示名。vial.json の `name`、無ければ USB の製品名 |
+| `manufacturer` | string? | USB の製造者名 |
+| `product` | string? | USB の製品名 |
+| `vendor_id` | int | USB VID（表示用。判定には使わない） |
+| `product_id` | int | USB PID（表示用） |
+| `path` | string | OS のデバイスパス（表示・ログ用） |
+| `via_protocol` | int | VIA プロトコル（Vial ファームは 9） |
+| `vial_protocol` | int | Vial プロトコル（6 以上ならキーコードは v6） |
+| `keyboard_uid` | string | Vial のキーボード UID（16桁の hex） |
+
+### 4.5. `keymap.get`
+
+配列定義と全レイヤーのキーマップを、**毎回キーボードから読み直して**返す（正は EEPROM。上位 6.3）。GUI は画面を開いたとき・§5.1 で Vialモードを抜けたとき・§5.3 で繋がり直したときに呼ぶ。
+
+params: なし
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `layers` | int | レイヤー数（VIA `0x11`） |
+| `rows` | int | マトリクスの行数（vial.json `matrix.rows`） |
+| `cols` | int | マトリクスの列数（vial.json `matrix.cols`） |
+| `keycode_version` | int | キーコード表のバージョン `5` / `6`（`vial_protocol >= 6` なら 6） |
+| `layout` | Layout | 配列図 |
+| `keymap` | int[][][] | `keymap[layer][row][col]` = キーコード（16bit） |
+
+**Layout**
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `keys` | Key[] | 配列図のキー（vial.json の KLE を解釈したもの。decal・エンコーダは含めない） |
+| `labels` | Label[] | レイアウトオプション（vial.json `layouts.labels`）。無ければ空 |
+| `choices` | int[] | 各レイアウトオプションの現在の選択（VIA `layout_options` を分解したもの）。`labels` と同じ長さ |
+
+**Key**（座標の単位は KLE の 1u）
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `row` / `col` | int | マトリクス座標 |
+| `x` / `y` / `w` / `h` | number | 左上と幅・高さ |
+| `r` / `rx` / `ry` | number | 回転角（度・時計回り）と回転の中心。回転しないキーは `r` = 0 |
+| `layout_index` / `layout_option` | int? | レイアウトオプションに属するキーだけ。GUI は `choices[layout_index] == layout_option` のキーだけを描く |
+
+**Label**
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `name` | string | オプション名 |
+| `options` | string[] | 選択肢名。空ならオン / オフ |
+
+エラー: `not_connected` / `device_error`
+
+### 4.6. `keymap.set_key`
+
+**キー1個**のキーコードを EEPROM に書く（VIA `0x05` dynamic_keymap_set_keycode）。他のキーには触らない。
+
+デーモンの手順:
+
+1. 範囲を確かめる（`layer < layers`、`(row, col)` が配列図に載っているキー）。だめなら `invalid_params`
+2. `QK_BOOT` なら `forbidden_keycode`（Vial の unlock を要する操作は本アプリでは行わない）
+3. **書く前に読む**（VIA `0x04`）。`expected` と違えば `conflict`（Vial などで先に変えられている。何も書かない）
+4. 読んだ値が既に `keycode` なら書かずに成功（`written: false`）
+5. 書く（VIA `0x05`）
+6. **書いた後に読み直す**。`keycode` と違えば `verify_failed`
+7. 成功したら §5.4 を全接続に送る
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `layer` / `row` / `col` | int | 書く位置 |
+| `keycode` | int | 書くキーコード（0〜65535） |
+| `expected` | int | GUI が表示している現在の値。手順 3 の照合に使う |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `layer` / `row` / `col` | int | 書いた位置 |
+| `before` | int | 書く前に読んだ値 |
+| `after` | int | 書いた後に読み直した値（= `keycode`） |
+| `written` | bool | 実際に書いたか（既に同じ値なら `false`） |
+
+エラー: `invalid_params` / `not_connected` / `vial_mode_active` / `forbidden_keycode` / `conflict` / `verify_failed` / `device_error`
+
+> 上位仕様 7.3.2 は「下書き → ［適用］でまとめて書く」。本要求はその最小単位（1キー）で、［適用］は将来これを並べる形か、別の要求（`base_revision` 付き）で足す。
 
 ---
 
@@ -165,6 +276,21 @@ Vialモードに入った / 抜けたとき。
 
 診断結果が変わったとき（キーボードが抜けた / 挿さった、など）。`data` は `diagnostics.get` の `result` と同じ形。
 
+### 5.3. `keyboard.changed`
+
+キーボードが繋がった / 外れた / 状態が変わったとき。`data` は `keyboard.get` の `result` と同じ形。
+
+> GUI は `status` が `connected` になったら `keymap.get` で取り直すこと。
+
+### 5.4. `keymap.changed`
+
+`keymap.set_key` で書き込みが成功したとき（`written: true` のときだけ）。要求した接続を含む全接続に送る。
+
+| data | 型 | 内容 |
+| --- | --- | --- |
+| `layer` / `row` / `col` | int | 位置 |
+| `keycode` | int | 新しい値 |
+
 ---
 
 ## 6. エラーコード
@@ -175,14 +301,20 @@ Vialモードに入った / 抜けたとき。
 | `version_mismatch` | プロトコルバージョン不一致。デーモンは切断する |
 | `unknown_method` | 知らない `method` |
 | `invalid_params` | `params` の形が違う |
-| `vial_mode_active` | Vialモード中のため実行できない（キーマップ書き込みなど。§7 で使う予定） |
+| `vial_mode_active` | Vialモード中のため実行できない（キーマップ書き込みなど） |
+| `not_connected` | キーボードが繋がっていない（見つからない・開けない・Vial 非対応） |
+| `device_error` | キーボードとの通信に失敗した（応答なし・抜けた・応答が不正） |
+| `conflict` | 書く前に読んだ値が、GUI の思っている値（`expected`）と違った。何も書いていない |
+| `forbidden_keycode` | 本アプリからは書かせないキーコード（`QK_BOOT`）。何も書いていない |
+| `verify_failed` | 書いた後に読み直した値が、書いた値と一致しなかった |
 | `internal` | デーモン内部のエラー |
 
 ---
 
 ## 7. TODO（後で足す）
 
-- [ ] キーマップ: レイヤー数 / 全体読み出し / 1キー書き込み / リセット（VIA dynamic keymap）
+- [x] キーマップ: レイヤー数 / 全体読み出し / 1キー書き込み（§4.5・§4.6）
+- [ ] キーマップ: 複数キーの［適用］（下書き・`base_revision`。上位 7.3.2）/ リセット / エンコーダ / レイアウトオプションの変更
 - [ ] モジュール: 4ベイの装着状態取得、挿抜イベント、入力値のライブイベント（購読制にするか）
 - [ ] レイヤー状態イベント（`0xC3` 由来）
 - [ ] プロファイル: 一覧 / 取得 / 保存 / 複製 / インポート・エクスポート
@@ -204,3 +336,5 @@ Vialモードに入った / 抜けたとき。
 | `events.jsonl` | §5 のイベントの例 |
 
 > JSON Lines にコメントは書けないので、各行の意味はこの文書の該当節を見ること。
+>
+> `responses.jsonl` の `id` は `requests.jsonl` の同じ `id` の要求への応答として書く（Rust のテストは `id` から method を引いて result の型を確かめる）。`requests.jsonl` に無い `id` はエラー応答だけに使う。
