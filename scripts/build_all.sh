@@ -53,7 +53,7 @@ sed "s/@VERSION@/$VERSION/" packaging/linux/deb/control > "$PKG/DEBIAN/control"
 install -m 755 packaging/linux/deb/postinst "$PKG/DEBIAN/postinst"
 
 cp -r "$STAGE/." "$PKG/usr/lib/atelier/"
-install -m 644 packaging/linux/99-atelier.rules "$PKG/usr/lib/udev/rules.d/"
+install -m 644 packaging/linux/59-atelier.rules "$PKG/usr/lib/udev/rules.d/"
 install -m 644 packaging/linux/atelier-daemon.service "$PKG/usr/lib/systemd/user/"
 ln -sf /usr/lib/atelier/atelier_studio "$PKG/usr/bin/atelier-studio"
 
