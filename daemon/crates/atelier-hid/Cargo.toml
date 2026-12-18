@@ -1,0 +1,20 @@
+[package]
+name = "atelier-hid"
+description = "Raw HID（usage page 0xFF60）の抽象化と VIA / Vial プロトコル"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["hidapi"]
+# 実機を開く実装。テストだけなら --no-default-features で外せる（偽デバイスで足りる）。
+hidapi = ["dep:hidapi"]
+
+[dependencies]
+thiserror.workspace = true
+lzma-rs = "0.3"
+hidapi = { version = "2.6", optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true

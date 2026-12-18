@@ -1,0 +1,4 @@
+# 開発時に使う toolchain。stable を追う（edition 2024 のため 1.85 以上が必要）。
+[toolchain]
+channel = "stable"
+components = ["clippy", "rustfmt"]

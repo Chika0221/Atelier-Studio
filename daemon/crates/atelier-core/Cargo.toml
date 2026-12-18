@@ -1,0 +1,11 @@
+[package]
+name = "atelier-core"
+description = "I/O を持たない純粋なロジック（配列定義 KLE の解釈・キーマップのモデル・キーコードの安全判定）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true

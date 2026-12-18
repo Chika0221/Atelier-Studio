@@ -1,0 +1,11 @@
+//! GUI との IPC（127.0.0.1 の TCP + JSON Lines + トークン）。
+//!
+//! 契約の正は `protocol/ipc.md`。fixtures（`protocol/fixtures/*.jsonl`）を Rust と Dart の
+//! 両方のテストが読んで、往復変換できることを確かめる。
+
+pub mod auth;
+pub mod message;
+pub mod server;
+
+/// このデーモンが話す IPC プロトコルのバージョン（ipc.md 冒頭）。
+pub const PROTOCOL_VERSION: u32 = 1;
