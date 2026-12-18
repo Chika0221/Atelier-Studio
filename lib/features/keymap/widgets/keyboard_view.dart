@@ -1,0 +1,249 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/motion.dart';
+import '../../../app/theme.dart';
+import '../../../core/ipc/messages.dart';
+import '../../../core/keyboard/keyboard_geometry.dart';
+import '../../../core/keyboard/keycodes.dart';
+import '../keymap_controller.dart';
+
+/// 配列図（vial.json の KLE の配置どおり）にキーキャップを並べる。
+class KeyboardView extends StatelessWidget {
+  const KeyboardView({
+    super.key,
+    required this.data,
+    required this.layer,
+    required this.selected,
+    required this.onSelect,
+    this.enabled = true,
+  });
+
+  final KeymapData data;
+  final int layer;
+  final KeyPos? selected;
+  final ValueChanged<KeyPos> onSelect;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final keys = placeKeys(data.layout);
+    final size = layoutSize(keys);
+    final table = KeycodeTable(data.keycodeVersion);
+    if (keys.isEmpty) {
+      return const Center(child: Text('配列図にキーがありません'));
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 1u の大きさ。収まる範囲で最大 64px
+        final unit = math.min(
+          64.0,
+          math.min(constraints.maxWidth / size.width, constraints.maxHeight / size.height),
+        );
+        return Center(
+          child: SizedBox(
+            width: size.width * unit,
+            height: size.height * unit,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                for (final k in keys)
+                  _positioned(
+                    k,
+                    unit,
+                    KeyCap(
+                      label: table.describe(data.keycodeAt(layer, k.row, k.col)),
+                      selected: selected == (row: k.row, col: k.col),
+                      enabled: enabled,
+                      unit: unit,
+                      tooltip:
+                          '(${k.row}, ${k.col})  ${table.qmkName(data.keycodeAt(layer, k.row, k.col))}',
+                      onTap: () => onSelect((row: k.row, col: k.col)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _positioned(PlacedKey k, double unit, Widget child) {
+    final box = SizedBox(width: k.w * unit, height: k.h * unit, child: child);
+    final r = k.key.r;
+    return Positioned(
+      left: k.x * unit,
+      top: k.y * unit,
+      child: r == 0
+          ? box
+          : Transform.rotate(
+              angle: r * math.pi / 180,
+              // 回転の中心（KLE の rx, ry）をキーの左上からの位置に直す
+              origin: Offset(
+                (k.pivot.dx - k.x) * unit - k.w * unit / 2,
+                (k.pivot.dy - k.y) * unit - k.h * unit / 2,
+              ),
+              child: box,
+            ),
+    );
+  }
+}
+
+/// キーキャップ1個。選ぶと形と色が spring で変わる（M3E の shape morph の代わり）。
+class KeyCap extends StatefulWidget {
+  const KeyCap({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    required this.unit,
+    this.tooltip,
+    this.enabled = true,
+  });
+
+  final KeycodeLabel label;
+  final bool selected;
+  final VoidCallback onTap;
+  final double unit;
+  final String? tooltip;
+  final bool enabled;
+
+  @override
+  State<KeyCap> createState() => _KeyCapState();
+}
+
+class _KeyCapState extends State<KeyCap> {
+  bool _hover = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final sel = widget.selected;
+    final unknown = !widget.label.known;
+    final empty = widget.label.text.isEmpty;
+
+    final bg = sel
+        ? scheme.primary
+        : unknown
+        ? scheme.tertiaryContainer
+        : _hover
+        ? scheme.secondaryContainer
+        : scheme.surfaceContainerHigh;
+    final fg = sel
+        ? scheme.onPrimary
+        : unknown
+        ? scheme.onTertiaryContainer
+        : scheme.onSurface;
+    // 選択中は角を大きく丸める（形の変化で選択を伝える）
+    final radius = sel ? widget.unit * 0.32 : widget.unit * 0.14;
+    final spatial = SpringMotion.fastSpatial;
+    final effects = SpringMotion.defaultEffects;
+
+    Widget cap = AnimatedScale(
+      scale: _pressed ? 0.92 : 1,
+      duration: spatial.duration,
+      curve: spatial.curve,
+      child: AnimatedContainer(
+        duration: spatial.duration,
+        curve: spatial.curve,
+        margin: EdgeInsets.all(widget.unit * 0.05),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(radius),
+          border: unknown && !sel ? Border.all(color: scheme.tertiary, width: 1.5) : null,
+        ),
+        child: AnimatedDefaultTextStyle(
+          duration: effects.duration,
+          curve: effects.curve,
+          style: TextStyle(
+            fontFamily: 'Kosugi Maru',
+            color: fg,
+            fontSize: math.max(9, widget.unit * 0.2),
+            height: 1.15,
+            fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+          ),
+          child: Padding(
+            padding: EdgeInsets.all(widget.unit * 0.06),
+            child: Center(
+              child: empty
+                  ? Icon(Icons.block_rounded, size: widget.unit * 0.26, color: fg.withValues(alpha: 0.35))
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(widget.label.text, textAlign: TextAlign.center, maxLines: 2),
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    cap = MouseRegion(
+      cursor: widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() {
+        _hover = false;
+        _pressed = false;
+      }),
+      child: GestureDetector(
+        onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTap: widget.enabled ? widget.onTap : null,
+        child: cap,
+      ),
+    );
+
+    return Semantics(
+      button: true,
+      selected: sel,
+      label: widget.tooltip,
+      child: widget.tooltip == null
+          ? cap
+          : Tooltip(message: widget.tooltip!, waitDuration: const Duration(milliseconds: 500), child: cap),
+    );
+  }
+}
+
+/// キーキャップ1個ぶんの見本（ピッカーや確認ダイアログで使う）。
+class KeyCapPreview extends StatelessWidget {
+  const KeyCapPreview({super.key, required this.label, this.size = 56, this.highlighted = false});
+
+  final KeycodeLabel label;
+  final double size;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = highlighted
+        ? scheme.primary
+        : label.known
+        ? scheme.surfaceContainerHigh
+        : scheme.tertiaryContainer;
+    final fg = highlighted
+        ? scheme.onPrimary
+        : label.known
+        ? scheme.onSurface
+        : scheme.onTertiaryContainer;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: bg, borderRadius: AppShapes.large),
+      padding: const EdgeInsets.all(6),
+      child: Center(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            label.text.isEmpty ? '∅' : label.text,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: fg, fontWeight: FontWeight.w600, height: 1.15),
+          ),
+        ),
+      ),
+    );
+  }
+}

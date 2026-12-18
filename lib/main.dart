@@ -1,28 +1,18 @@
-import 'package:atelier_studio/home_page/home_page.dart';
+import 'package:atelier_studio/app/studio_app.dart';
 import 'package:bitsdojo_window/bitsdojo_window.dart';
-import 'package:detent_ui/detent_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 void main() {
-  final scope = ProviderScope(child: StudioApp());
-  runApp(scope);
+  // テーマはシステムの明暗に従う（StudioApp の themeMode: ThemeMode.system）
+  runApp(const ProviderScope(child: StudioApp()));
 
   doWhenWindowReady(() {
-    const initialSize = Size(720, 500);
-    appWindow.minSize = initialSize;
-    appWindow.size = initialSize;
+    const minSize = Size(880, 640);
+    appWindow.minSize = minSize;
+    appWindow.size = const Size(1120, 760);
     appWindow.alignment = Alignment.center;
-
+    appWindow.title = 'Atelier Studio';
     appWindow.show();
   });
-}
-
-class StudioApp extends StatelessWidget {
-  const new({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return DetentApp(home: HomePage(), themeMode: .light);
-  }
 }
