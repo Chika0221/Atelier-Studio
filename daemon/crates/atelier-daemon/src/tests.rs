@@ -97,7 +97,10 @@ fn change(layer: u8, row: u8, col: u8, keycode: u16, expected: u16) -> ApplyChan
 }
 
 fn apply(app: &mut App, changes: Vec<ApplyChange>) -> Result<Value, ErrorBody> {
-    app.handle(Request::KeymapApply(ApplyParams { changes }))
+    app.handle(Request::KeymapApply(ApplyParams {
+        changes,
+        history_goto: None,
+    }))
 }
 
 fn kc(layer: u8, row: u8, col: u8, keycode: u16) -> KeyChanged {
@@ -523,5 +526,315 @@ fn apply_device_error_disconnects() {
             .unwrap_err()
             .code,
         ErrorCode::NotConnected
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 適用済みの履歴（ipc.md §4.17〜§4.21）
+// ---------------------------------------------------------------------------
+
+use crate::history::HistoryService;
+use crate::macros::tests::TempDir;
+
+/// 履歴つきで繋がった状態。イベントの受け口は繋がった後から。
+struct HistoryEnv {
+    app: App,
+    shared: Shared,
+    st: Arc<Mutex<FakeState>>,
+    rx: Receiver<String>,
+    /// 消えるとディレクトリが消えるので持っておく。
+    _tmp: TempDir,
+}
+
+impl HistoryEnv {
+    fn new() -> Self {
+        let tmp = TempDir::new("app-history");
+        let st = keyboard_state();
+        let shared = Shared::default();
+        shared.0.lock().unwrap().devices =
+            vec![(FakeBackend::raw_hid_info("/dev/hidraw7"), Some(st.clone()))];
+        let broadcaster = Broadcaster::default();
+        let mut app = App::new(Box::new(shared.clone()), broadcaster.clone())
+            .with_history(HistoryService::load(tmp.path().to_path_buf()));
+        app.rescan(true);
+        assert_eq!(app.status().status, KeyboardState::Connected);
+        let rx = broadcaster.subscribe();
+        st.lock().unwrap().commands.clear();
+        Self {
+            app,
+            shared,
+            st,
+            rx,
+            _tmp: tmp,
+        }
+    }
+
+    fn list(&mut self) -> HistoryListResult {
+        serde_json::from_value(self.app.handle(Request::HistoryList).unwrap()).unwrap()
+    }
+
+    fn mv(&mut self, req: Request) -> Result<HistoryMoveResult, ErrorBody> {
+        self.app.handle(req).map(|v| serde_json::from_value(v).unwrap())
+    }
+
+    fn apply_goto(&mut self, changes: Vec<ApplyChange>, goto: Option<u64>) -> Result<Value, ErrorBody> {
+        self.app.handle(Request::KeymapApply(ApplyParams {
+            changes,
+            history_goto: goto,
+        }))
+    }
+
+    /// 届いた history.changed の cursor を順に。
+    fn history_events(&self) -> Vec<u64> {
+        self.rx
+            .try_iter()
+            .filter_map(|line| match Event::decode(&line).unwrap() {
+                Event::HistoryChanged(h) => {
+                    assert_eq!(h.keyboard_uid, "1122334455667788");
+                    Some(h.cursor)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn unplug(&mut self) -> Vec<(DeviceInfo, Option<Arc<Mutex<FakeState>>>)> {
+        let saved = std::mem::take(&mut self.shared.0.lock().unwrap().devices);
+        self.app.rescan(false);
+        saved
+    }
+}
+
+#[test]
+fn history_records_apply_and_set_key() {
+    let mut env = HistoryEnv::new();
+    assert_eq!(env.list().entries.len(), 0, "最初は空（基準の1件は足さない）");
+
+    env.apply_goto(
+        vec![change(0, 0, 0, 0x29, 0x04), change(1, 0, 2, 0x2A, 0x00)],
+        None,
+    )
+    .unwrap();
+    set_key(&mut env.app, 0, 0, 1, 0x2B, 0x05).unwrap();
+    // 既に同じ値（何も書いていない）なら足さない
+    set_key(&mut env.app, 0, 0, 1, 0x2B, 0x2B).unwrap();
+
+    let list = env.list();
+    assert_eq!(list.keyboard_uid, "1122334455667788");
+    assert_eq!(list.cursor, 2);
+    assert_eq!(list.entries.len(), 2);
+    let first = &list.entries[0];
+    assert_eq!((first.source, first.changed_count), (HistorySource::Gui, 2));
+    assert_eq!(first.summary, "2 キー（L0, L1）");
+    assert_eq!(list.entries[1].summary, "L0 R0C1: 0x0005 → 0x002B");
+    assert_eq!(env.history_events(), vec![1, 2]);
+
+    // before / after は全レイヤー丸ごと
+    let entry: HistoryGetResult = serde_json::from_value(
+        env.app
+            .handle(Request::HistoryGet(HistoryIdParams { id: 1 }))
+            .unwrap(),
+    )
+    .unwrap();
+    let HistoryChange::Keymap { before, after } = entry.entry.change;
+    assert_eq!(
+        before.keymap[0],
+        vec![vec![0x04, 0x05, 0x06], vec![0xE0, 0x00, 0x28]]
+    );
+    assert_eq!(after.keymap[0][0], vec![0x29, 0x05, 0x06]);
+    assert_eq!(after.keymap[1][0], vec![0x00, 0x00, 0x2A]);
+    assert_eq!(
+        env.app
+            .handle(Request::HistoryGet(HistoryIdParams { id: 9 }))
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+}
+
+#[test]
+fn history_undo_returns_state_and_apply_with_goto_moves_cursor() {
+    let mut env = HistoryEnv::new();
+    env.apply_goto(vec![change(0, 0, 0, 0x29, 0x04)], None).unwrap();
+    env.apply_goto(vec![change(0, 0, 1, 0x2A, 0x05)], None).unwrap();
+    env.history_events();
+    let writes = env.st.lock().unwrap().set_keycode_count;
+
+    // Undo はデーモンが書かずに、開くべき状態を返す
+    let r = env.mv(Request::HistoryUndo).unwrap();
+    assert_eq!(r.cursor, 1);
+    assert_eq!(r.keymap.keymap[0][0], vec![0x29, 0x05, 0x06]);
+    assert_eq!(r.entry.as_ref().unwrap().id, 2);
+    assert!(r.external.is_none());
+    assert_eq!(env.st.lock().unwrap().set_keycode_count, writes, "書いていない");
+    assert_eq!(env.list().cursor, 2, "現在地も動かない");
+    assert!(env.history_events().is_empty());
+
+    // GUI が下書きとして開いて［適用］（history_goto 付き）→ 足さずに現在地を動かす
+    env.apply_goto(vec![change(0, 0, 1, 0x05, 0x2A)], Some(r.cursor))
+        .unwrap();
+    let list = env.list();
+    assert_eq!(list.cursor, 1);
+    assert_eq!(list.entries.len(), 2, "Redo 側を残す");
+    assert_eq!(env.history_events(), vec![1]);
+
+    // Redo → 2 の状態。goto 0 → 一番前
+    let r = env.mv(Request::HistoryRedo).unwrap();
+    assert_eq!(
+        (r.cursor, r.keymap.keymap[0][0].clone()),
+        (2, vec![0x29, 0x2A, 0x06])
+    );
+    let r = env.mv(Request::HistoryGoto(HistoryIdParams { id: 0 })).unwrap();
+    assert_eq!(
+        (r.cursor, r.keymap.keymap[0][0].clone()),
+        (0, vec![0x04, 0x05, 0x06])
+    );
+
+    // Undo の後に新しく適用したら Redo 側は捨てる
+    env.apply_goto(vec![change(0, 0, 2, 0x2B, 0x06)], None).unwrap();
+    let list = env.list();
+    assert_eq!(list.entries.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(list.cursor, 3);
+    assert_eq!(
+        env.mv(Request::HistoryRedo).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+}
+
+#[test]
+fn history_undo_records_external_change_first() {
+    let mut env = HistoryEnv::new();
+    env.apply_goto(vec![change(0, 0, 0, 0x29, 0x04)], None).unwrap();
+    env.history_events();
+    // Vial で (0,0,2) を変えられた
+    env.st.lock().unwrap().set(0, 0, 2, 0x07);
+
+    let r = env.mv(Request::HistoryUndo).unwrap();
+    let ext = r.external.unwrap();
+    assert_eq!(ext.source, HistorySource::External);
+    assert_eq!(ext.summary, "外部変更 L0 R0C2: 0x0006 → 0x0007");
+    // 戻す先は外部変更の前（= 1 の後）
+    assert_eq!(r.cursor, 1);
+    assert_eq!(r.keymap.keymap[0][0], vec![0x29, 0x05, 0x06]);
+    assert_eq!(env.history_events(), vec![2]);
+}
+
+#[test]
+fn history_imports_external_change_on_replug() {
+    let mut env = HistoryEnv::new();
+    env.apply_goto(vec![change(0, 0, 0, 0x29, 0x04)], None).unwrap();
+    env.history_events();
+
+    // 抜いている間に、もう1台の PC で変えられた
+    let saved = env.unplug();
+    env.st.lock().unwrap().set(1, 1, 0, 0x2C);
+    env.shared.0.lock().unwrap().devices = saved;
+    env.app.rescan(false);
+    assert_eq!(env.app.status().status, KeyboardState::Connected);
+
+    let list = env.list();
+    assert_eq!(list.entries.len(), 2);
+    assert_eq!(list.entries[1].source, HistorySource::External);
+    assert_eq!(list.entries[1].changes[0].layer, 1);
+    assert_eq!(env.history_events(), vec![2]);
+
+    // 変わっていなければ挿し直しても足さない
+    let saved = env.unplug();
+    env.shared.0.lock().unwrap().devices = saved;
+    env.app.rescan(false);
+    assert_eq!(env.list().entries.len(), 2);
+    assert!(env.history_events().is_empty());
+}
+
+#[test]
+fn history_imports_external_change_on_daemon_start() {
+    let tmp = TempDir::new("app-history-start");
+    let path = tmp.path().to_path_buf();
+    {
+        let st = keyboard_state();
+        let shared = Shared::default();
+        shared.0.lock().unwrap().devices =
+            vec![(FakeBackend::raw_hid_info("/dev/hidraw7"), Some(st.clone()))];
+        let mut app = App::new(Box::new(shared.clone()), Broadcaster::default())
+            .with_history(HistoryService::load(path.clone()));
+        app.rescan(true);
+        app.handle(Request::KeymapApply(ApplyParams {
+            changes: vec![change(0, 0, 0, 0x29, 0x04)],
+            history_goto: None,
+        }))
+        .unwrap();
+    }
+    // デーモンを止めている間に Vial で (0,0,0) が戻され、起動し直した
+    let st = keyboard_state(); // (0,0,0) = 0x04
+    let shared = Shared::default();
+    shared.0.lock().unwrap().devices = vec![(FakeBackend::raw_hid_info("/dev/hidraw7"), Some(st))];
+    let mut app = App::new(Box::new(shared), Broadcaster::default()).with_history(HistoryService::load(path));
+    app.rescan(true);
+    let list: HistoryListResult = serde_json::from_value(app.handle(Request::HistoryList).unwrap()).unwrap();
+    assert_eq!(list.entries.len(), 2, "ファイルから読んだ1件 + 外部変更");
+    assert_eq!(list.entries[1].summary, "外部変更 L0 R0C0: 0x0029 → 0x0004");
+    drop(tmp);
+}
+
+#[test]
+fn history_is_separated_by_keyboard_uid() {
+    let mut env = HistoryEnv::new();
+    env.apply_goto(vec![change(0, 0, 0, 0x29, 0x04)], None).unwrap();
+
+    // 別のキーボード（UID 違い）に挿し替えた
+    env.unplug();
+    let other = keyboard_state();
+    other.lock().unwrap().uid = 0xAAAA_BBBB_CCCC_DDDD;
+    env.shared.0.lock().unwrap().devices = vec![(FakeBackend::raw_hid_info("/dev/hidraw8"), Some(other))];
+    env.app.rescan(false);
+    let list = env.list();
+    assert_eq!(list.keyboard_uid, "aaaabbbbccccdddd");
+    assert!(list.entries.is_empty());
+    assert_eq!(
+        env.mv(Request::HistoryUndo).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+}
+
+#[test]
+fn history_records_partial_apply_but_not_device_errors() {
+    let mut env = HistoryEnv::new();
+    env.st.lock().unwrap().ignore_writes_to = vec![(0, 0, 1)];
+    env.apply_goto(
+        vec![change(0, 0, 0, 0x29, 0x04), change(0, 0, 1, 0x2A, 0x05)],
+        None,
+    )
+    .unwrap_err();
+    let list = env.list();
+    assert_eq!(list.entries.len(), 1, "書けた分（1キー）は記録する");
+    assert_eq!(list.entries[0].changed_count, 1);
+
+    env.st.lock().unwrap().silent = true;
+    let err = env
+        .apply_goto(vec![change(0, 0, 2, 0x2B, 0x06)], None)
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::DeviceError);
+    assert_eq!(
+        env.app.handle(Request::HistoryList).unwrap_err().code,
+        ErrorCode::NotConnected
+    );
+}
+
+#[test]
+fn history_requests_need_a_keyboard_and_history() {
+    let mut env = HistoryEnv::new();
+    env.unplug();
+    for req in [
+        Request::HistoryList,
+        Request::HistoryUndo,
+        Request::HistoryGet(HistoryIdParams { id: 1 }),
+    ] {
+        assert_eq!(env.app.handle(req).unwrap_err().code, ErrorCode::NotConnected);
+    }
+    // 履歴を持たない App（テスト用）は internal
+    let (mut app, _, _) = connected();
+    assert_eq!(
+        app.handle(Request::HistoryList).unwrap_err().code,
+        ErrorCode::Internal
     );
 }

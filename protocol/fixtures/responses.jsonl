@@ -51,3 +51,16 @@
 {"id":111,"result":{"op":"approve","id":"obs-scene","status":"approved"}}
 {"id":111,"result":{"op":"remove","id":"obs-scene","status":"removed"}}
 {"id":111,"error":{"code":"conflict","message":"アクション obs-scene のファイルが plan の後に変わりました。plan からやり直してください"}}
+{"id":200,"result":{"keyboard_uid":"1122334455667788","cursor":2,"entries":[{"id":1,"at":"2026-12-19T12:04:12Z","source":"gui","target":"keymap","summary":"L0 R0C0: 0x0004 → 0x0029","changed_count":1,"changes":[{"layer":0,"row":0,"col":0,"before":4,"after":41}]},{"id":2,"at":"2026-12-19T12:10:03Z","source":"external","target":"keymap","summary":"外部変更 2 キー（L0）","changed_count":2,"changes":[{"layer":0,"row":0,"col":1,"before":5,"after":6},{"layer":0,"row":0,"col":2,"before":6,"after":7}]}]}}
+{"id":200,"result":{"keyboard_uid":"1122334455667788","cursor":0,"entries":[]}}
+{"id":200,"error":{"code":"not_connected","message":"キーボードが繋がっていません"}}
+{"id":201,"result":{"entry":{"id":2,"at":"2026-12-19T12:10:03Z","source":"external","target":"keymap","summary":"外部変更 2 キー（L0）","before":{"layers":2,"rows":2,"cols":3,"keymap":[[[41,5,6],[224,0,40]],[[0,0,0],[0,0,0]]]},"after":{"layers":2,"rows":2,"cols":3,"keymap":[[[41,6,7],[224,0,40]],[[0,0,0],[0,0,0]]]}}}}
+{"id":201,"error":{"code":"not_found","message":"履歴に id 9 の項目がありません"}}
+{"id":202,"result":{"cursor":1,"keymap":{"layers":2,"rows":2,"cols":3,"keymap":[[[41,5,6],[224,0,40]],[[0,0,0],[0,0,0]]]},"entry":{"id":2,"at":"2026-12-19T12:10:03Z","source":"external","target":"keymap","summary":"外部変更 2 キー（L0）","changed_count":2,"changes":[{"layer":0,"row":0,"col":1,"before":5,"after":6},{"layer":0,"row":0,"col":2,"before":6,"after":7}]}}}
+{"id":202,"result":{"cursor":2,"keymap":{"layers":2,"rows":2,"cols":3,"keymap":[[[41,6,7],[224,0,40]],[[0,0,0],[0,0,0]]]},"entry":{"id":3,"at":"2026-12-19T12:12:40Z","source":"external","target":"keymap","summary":"外部変更 L1 R0C0: 0x0000 → 0x0001","changed_count":1,"changes":[{"layer":1,"row":0,"col":0,"before":0,"after":1}]},"external":{"id":3,"at":"2026-12-19T12:12:40Z","source":"external","target":"keymap","summary":"外部変更 L1 R0C0: 0x0000 → 0x0001","changed_count":1,"changes":[{"layer":1,"row":0,"col":0,"before":0,"after":1}]}}}
+{"id":202,"error":{"code":"not_found","message":"戻せる変更がありません"}}
+{"id":202,"error":{"code":"vial_mode_active","message":"Vialモード中は履歴を辿れません"}}
+{"id":203,"result":{"cursor":2,"keymap":{"layers":2,"rows":2,"cols":3,"keymap":[[[41,6,7],[224,0,40]],[[0,0,0],[0,0,0]]]},"entry":{"id":2,"at":"2026-12-19T12:10:03Z","source":"external","target":"keymap","summary":"外部変更 2 キー（L0）","changed_count":2,"changes":[{"layer":0,"row":0,"col":1,"before":5,"after":6},{"layer":0,"row":0,"col":2,"before":6,"after":7}]}}}
+{"id":203,"error":{"code":"not_found","message":"やり直せる変更がありません"}}
+{"id":204,"result":{"cursor":0,"keymap":{"layers":2,"rows":2,"cols":3,"keymap":[[[4,5,6],[224,0,40]],[[0,0,0],[0,0,0]]]}}}
+{"id":205,"result":{"changes":[{"layer":0,"row":0,"col":0,"before":41,"after":4,"written":true}]}}

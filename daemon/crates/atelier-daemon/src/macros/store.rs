@@ -324,7 +324,9 @@ fn walk(
 }
 
 /// 一時ファイルに書いてから rename する。Linux では本人だけが読める `0600`。
-fn write_atomic(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+///
+/// 履歴（`history.json`）の保存でも使う。
+pub(crate) fn write_atomic(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let tmp = path.with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);

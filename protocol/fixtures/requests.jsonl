@@ -17,3 +17,9 @@
 {"id":109,"method":"action.plan","params":{"op":"approve","id":"obs-scene"}}
 {"id":110,"method":"action.plan","params":{"op":"remove","id":"obs-scene"}}
 {"id":111,"method":"action.apply","params":{"plan_id":"7215ee9c7d9dc229d2921a40e899ec5f"}}
+{"id":200,"method":"history.list","params":{}}
+{"id":201,"method":"history.get","params":{"id":2}}
+{"id":202,"method":"history.undo","params":{}}
+{"id":203,"method":"history.redo","params":{}}
+{"id":204,"method":"history.goto","params":{"id":0}}
+{"id":205,"method":"keymap.apply","params":{"changes":[{"layer":0,"row":0,"col":0,"keycode":4,"expected":41}],"history_goto":0}}

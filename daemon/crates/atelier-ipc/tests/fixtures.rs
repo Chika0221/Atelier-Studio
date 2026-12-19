@@ -77,6 +77,11 @@ fn responses_round_trip_and_match_request_types() {
                     METHOD_ACTION_GET => typed_round_trip::<ActionGetResult>(result),
                     METHOD_ACTION_PLAN => typed_round_trip::<ActionPlanResult>(result),
                     METHOD_ACTION_APPLY => typed_round_trip::<ActionApplyResult>(result),
+                    METHOD_HISTORY_LIST => typed_round_trip::<HistoryListResult>(result),
+                    METHOD_HISTORY_GET => typed_round_trip::<HistoryGetResult>(result),
+                    METHOD_HISTORY_UNDO | METHOD_HISTORY_REDO | METHOD_HISTORY_GOTO => {
+                        typed_round_trip::<HistoryMoveResult>(result)
+                    }
                     other => panic!("未知の method: {other}"),
                 }
             }
@@ -208,4 +213,62 @@ fn diagnostics_without_uinput_still_reads() {
         serde_json::from_str(r#"{"hid":{"status":"ok"},"audio":{"status":"ok"},"udev":{"status":"ok"}}"#)
             .unwrap();
     assert_eq!(d.uinput, None);
+}
+
+#[test]
+fn history_entry_is_flat_and_apply_history_goto_is_optional() {
+    // target と before / after は平らに並ぶ（ipc.md「HistoryEntry」）
+    let state = KeymapState {
+        layers: 1,
+        rows: 1,
+        cols: 2,
+        keymap: vec![vec![vec![4, 5]]],
+    };
+    let mut after = state.clone();
+    after.keymap[0][0][1] = 6;
+    let entry = HistoryEntry {
+        id: 1,
+        at: "2026-12-19T00:00:00Z".into(),
+        source: HistorySource::Gui,
+        summary: "x".into(),
+        change: HistoryChange::Keymap {
+            before: state.clone(),
+            after: after.clone(),
+        },
+        approval: None,
+    };
+    let v = serde_json::to_value(&entry).unwrap();
+    assert_eq!(v["target"], "keymap");
+    assert_eq!(v["before"]["keymap"], serde_json::json!([[[4, 5]]]));
+    assert!(v.get("approval").is_none());
+    assert_eq!(serde_json::from_value::<HistoryEntry>(v).unwrap(), entry);
+    let s = entry.to_summary();
+    assert_eq!(s.changed_count, 1);
+    assert_eq!(
+        s.changes,
+        vec![KeyDiff {
+            layer: 0,
+            row: 0,
+            col: 1,
+            before: 5,
+            after: 6
+        }]
+    );
+
+    // history_goto は無くても読める（古い GUI）
+    let d = decode_request(
+        r#"{"id":1,"method":"keymap.apply","params":{"changes":[{"layer":0,"row":0,"col":0,"keycode":4,"expected":5}]}}"#,
+    )
+    .unwrap();
+    let DecodedRequest::Ok {
+        request: Request::KeymapApply(p),
+        ..
+    } = d
+    else {
+        panic!("{d:?}");
+    };
+    assert_eq!(p.history_goto, None);
+    // goto の id は int
+    let d = decode_request(r#"{"id":2,"method":"history.goto","params":{"id":"x"}}"#).unwrap();
+    assert!(matches!(d, DecodedRequest::Invalid { .. }));
 }

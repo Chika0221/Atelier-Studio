@@ -12,7 +12,7 @@ use std::collections::HashSet;
 
 use atelier_ipc::message::{
     ApplyConflictData, ApplyParams, ApplyPartialData, ApplyResult, ErrorBody, ErrorCode, KeyConflict, KeyDto,
-    KeyLocation, KeymapResult, LabelDto, LayoutDto, SetKeyParams, SetKeyResult,
+    KeyLocation, KeymapResult, KeymapState, LabelDto, LayoutDto, SetKeyParams, SetKeyResult,
 };
 
 use crate::keyboard::ConnectedKeyboard;
@@ -73,6 +73,36 @@ pub fn read_keymap(kb: &mut ConnectedKeyboard) -> Result<KeymapResult, HidError>
         },
         keymap: keymap.to_nested(),
     })
+}
+
+/// 全レイヤーのキーマップだけを読む（履歴の照合・記録用。配列図やレイアウトオプションは読まない）。
+pub fn read_state(kb: &mut ConnectedKeyboard) -> Result<KeymapState, HidError> {
+    let (layers, rows, cols) = (kb.layers, kb.definition.rows, kb.definition.cols);
+    let bytes = via::read_keymap_buffer(kb.dev.as_mut(), Keymap::byte_len(layers, rows, cols))?;
+    let keymap =
+        Keymap::from_be_bytes(layers, rows, cols, &bytes).map_err(|e| HidError::Protocol(e.to_string()))?;
+    Ok(KeymapState {
+        layers,
+        rows,
+        cols,
+        keymap: keymap.to_nested(),
+    })
+}
+
+/// 書いた後の状態から、書く前の状態を作る（書いたキーだけ `before` に戻す）。
+pub fn state_before(after: &KeymapState, written: &[SetKeyResult]) -> KeymapState {
+    let mut before = after.clone();
+    for r in written {
+        if let Some(v) = before
+            .keymap
+            .get_mut(r.layer as usize)
+            .and_then(|l| l.get_mut(r.row as usize))
+            .and_then(|row| row.get_mut(r.col as usize))
+        {
+            *v = r.before;
+        }
+    }
+    before
 }
 
 /// 書く位置とキーコードを検証する（範囲・配列図・禁止キーコード）。キーボードとは通信しない。
