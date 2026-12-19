@@ -67,12 +67,23 @@ fn responses_round_trip_and_match_request_types() {
                     METHOD_KEYBOARD_GET => typed_round_trip::<KeyboardStatus>(result),
                     METHOD_KEYMAP_GET => typed_round_trip::<KeymapResult>(result),
                     METHOD_KEYMAP_SET_KEY => typed_round_trip::<SetKeyResult>(result),
+                    METHOD_KEYMAP_APPLY => typed_round_trip::<ApplyResult>(result),
                     other => panic!("未知の method: {other}"),
                 }
             }
             Err(e) => {
                 // ErrorCode の enum として読めること（= ipc.md §6 にあるコード）
                 let _ = e.code;
+                // data があるものは、決めた型で読めること（ipc.md §4.7）
+                if let Some(data) = &e.data {
+                    match e.code {
+                        ErrorCode::Conflict => typed_round_trip::<ApplyConflictData>(data),
+                        ErrorCode::VerifyFailed | ErrorCode::DeviceError => {
+                            typed_round_trip::<ApplyPartialData>(data)
+                        }
+                        other => panic!("data の型が決まっていないコード: {other:?}"),
+                    }
+                }
             }
         }
     }
@@ -112,4 +123,26 @@ fn invalid_params_and_unknown_method_keep_id() {
     )
     .unwrap();
     assert!(matches!(d, DecodedRequest::Invalid { id: 5, .. }));
+}
+
+#[test]
+fn apply_rejects_malformed_changes() {
+    // changes が無い
+    let d = decode_request(r#"{"id":6,"method":"keymap.apply","params":{}}"#).unwrap();
+    assert!(matches!(d, DecodedRequest::Invalid { id: 6, error } if error.code == ErrorCode::InvalidParams));
+    // expected が無い
+    let d = decode_request(
+        r#"{"id":7,"method":"keymap.apply","params":{"changes":[{"layer":0,"row":0,"col":0,"keycode":4}]}}"#,
+    )
+    .unwrap();
+    assert!(matches!(d, DecodedRequest::Invalid { id: 7, .. }));
+}
+
+#[test]
+fn error_without_data_has_no_data_key() {
+    // data は任意。無ければ書かない（古いクライアントと同じ形）
+    let line = Response::err(1, ErrorBody::new(ErrorCode::Conflict, "x")).encode();
+    assert!(!value(&line)["error"].as_object().unwrap().contains_key("data"));
+    let with = ErrorBody::new(ErrorCode::Conflict, "x").with_data(&ApplyConflictData { conflicts: vec![] });
+    assert_eq!(with.data, Some(serde_json::json!({"conflicts": []})));
 }

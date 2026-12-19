@@ -1,5 +1,6 @@
 //! 偽キーボード（atelier_hid::fake）を相手に、デーモン本体の振る舞いを確かめる。実機には触れない。
 
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 use atelier_hid::fake::{FakeBackend, FakeState};
@@ -47,11 +48,65 @@ fn keyboard_state() -> Arc<Mutex<FakeState>> {
 }
 
 fn app_with(devices: Vec<(DeviceInfo, Option<Arc<Mutex<FakeState>>>)>) -> (App, Shared) {
+    app_with_broadcaster(devices, Broadcaster::default())
+}
+
+fn app_with_broadcaster(
+    devices: Vec<(DeviceInfo, Option<Arc<Mutex<FakeState>>>)>,
+    broadcaster: Broadcaster,
+) -> (App, Shared) {
     let shared = Shared::default();
     shared.0.lock().unwrap().devices = devices;
-    let mut app = App::new(Box::new(shared.clone()), Broadcaster::default());
+    let mut app = App::new(Box::new(shared.clone()), broadcaster);
     app.rescan(true);
     (app, shared)
+}
+
+/// 繋がった状態と、繋がった**後**のイベントの受け口。
+fn connected_with_events() -> (App, Arc<Mutex<FakeState>>, Receiver<String>) {
+    let st = keyboard_state();
+    let broadcaster = Broadcaster::default();
+    let (app, _) = app_with_broadcaster(
+        vec![(FakeBackend::raw_hid_info("/dev/hidraw7"), Some(st.clone()))],
+        broadcaster.clone(),
+    );
+    assert_eq!(app.status().status, KeyboardState::Connected);
+    let rx = broadcaster.subscribe();
+    st.lock().unwrap().commands.clear();
+    (app, st, rx)
+}
+
+/// 届いた keymap.changed を順に。
+fn keymap_events(rx: &Receiver<String>) -> Vec<KeyChanged> {
+    rx.try_iter()
+        .filter_map(|line| match Event::decode(&line).unwrap() {
+            Event::KeymapChanged(k) => Some(k),
+            _ => None,
+        })
+        .collect()
+}
+
+fn change(layer: u8, row: u8, col: u8, keycode: u16, expected: u16) -> ApplyChange {
+    ApplyChange {
+        layer,
+        row,
+        col,
+        keycode,
+        expected,
+    }
+}
+
+fn apply(app: &mut App, changes: Vec<ApplyChange>) -> Result<Value, ErrorBody> {
+    app.handle(Request::KeymapApply(ApplyParams { changes }))
+}
+
+fn kc(layer: u8, row: u8, col: u8, keycode: u16) -> KeyChanged {
+    KeyChanged {
+        layer,
+        row,
+        col,
+        keycode,
+    }
 }
 
 fn connected() -> (App, Shared, Arc<Mutex<FakeState>>) {
@@ -278,5 +333,195 @@ fn device_error_disconnects() {
         st.lock().unwrap().set_keycode_count,
         0,
         "読めなかったので書いていない"
+    );
+}
+
+#[test]
+fn apply_writes_in_order_and_sends_event_per_written_key() {
+    let (mut app, st, rx) = connected_with_events();
+    let r: ApplyResult = serde_json::from_value(
+        apply(
+            &mut app,
+            vec![
+                change(0, 0, 0, 0x29, 0x04),
+                change(0, 0, 1, 0x05, 0x05), // 既に同じ → 書かない
+                change(1, 0, 2, 0x2A, 0x00),
+            ],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        r.changes,
+        vec![
+            SetKeyResult {
+                layer: 0,
+                row: 0,
+                col: 0,
+                before: 0x04,
+                after: 0x29,
+                written: true
+            },
+            SetKeyResult {
+                layer: 0,
+                row: 0,
+                col: 1,
+                before: 0x05,
+                after: 0x05,
+                written: false
+            },
+            SetKeyResult {
+                layer: 1,
+                row: 0,
+                col: 2,
+                before: 0x00,
+                after: 0x2A,
+                written: true
+            },
+        ]
+    );
+    {
+        let s = st.lock().unwrap();
+        // 全件読む → (書く → 読み直す) × 書いたキーだけ
+        assert_eq!(s.commands, vec![0x04, 0x04, 0x04, 0x05, 0x04, 0x05, 0x04]);
+        assert_eq!(s.set_keycode_count, 2);
+        assert_eq!(s.keycode(0, 0, 0), 0x29);
+        assert_eq!(s.keycode(1, 0, 2), 0x2A);
+    }
+    // 書いたキーごとに1回（書かなかったキーは送らない）
+    assert_eq!(keymap_events(&rx), vec![kc(0, 0, 0, 0x29), kc(1, 0, 2, 0x2A)]);
+}
+
+#[test]
+fn apply_conflict_writes_nothing_and_lists_conflicts() {
+    let (mut app, st, rx) = connected_with_events();
+    // (0,0,0) は合っているが、(0,0,2) は Vial で変えられていた（GUI は 0x01 だと思っている。実機は 0x06）
+    let err = apply(
+        &mut app,
+        vec![change(0, 0, 0, 0x29, 0x04), change(0, 0, 2, 0x2A, 0x01)],
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Conflict);
+    let data: ApplyConflictData = serde_json::from_value(err.data.unwrap()).unwrap();
+    assert_eq!(
+        data.conflicts,
+        vec![KeyConflict {
+            layer: 0,
+            row: 0,
+            col: 2,
+            expected: 0x01,
+            actual: 0x06
+        }]
+    );
+    let s = st.lock().unwrap();
+    assert_eq!(s.set_keycode_count, 0);
+    assert_eq!(s.keycode(0, 0, 0), 0x04, "合っていたキーも書いていない");
+    assert!(keymap_events(&rx).is_empty());
+}
+
+#[test]
+fn apply_stops_at_verify_failure_and_reports_written_keys() {
+    let (mut app, st, rx) = connected_with_events();
+    st.lock().unwrap().ignore_writes_to = vec![(0, 0, 1)];
+    let err = apply(
+        &mut app,
+        vec![
+            change(0, 0, 0, 0x29, 0x04),
+            change(0, 0, 1, 0x2A, 0x05), // ここで読み直しが合わない
+            change(0, 0, 2, 0x2B, 0x06), // ここには来ない
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::VerifyFailed);
+    let data: ApplyPartialData = serde_json::from_value(err.data.unwrap()).unwrap();
+    assert_eq!(
+        data.applied,
+        vec![SetKeyResult {
+            layer: 0,
+            row: 0,
+            col: 0,
+            before: 0x04,
+            after: 0x29,
+            written: true
+        }]
+    );
+    assert_eq!(
+        data.failed,
+        KeyLocation {
+            layer: 0,
+            row: 0,
+            col: 1
+        }
+    );
+    {
+        let s = st.lock().unwrap();
+        assert_eq!(s.set_keycode_count, 2, "3件目は書いていない");
+        assert_eq!(s.keycode(0, 0, 0), 0x29, "巻き戻さない");
+        assert_eq!(s.keycode(0, 0, 2), 0x06);
+    }
+    // 書けた分のイベントは送る
+    assert_eq!(keymap_events(&rx), vec![kc(0, 0, 0, 0x29)]);
+    // 通信は生きているので繋がったまま
+    assert_eq!(app.status().status, KeyboardState::Connected);
+}
+
+#[test]
+fn apply_rejects_bad_requests_without_touching_the_keyboard() {
+    let (mut app, st, rx) = connected_with_events();
+    let cases: Vec<(Vec<ApplyChange>, ErrorCode)> = vec![
+        (vec![], ErrorCode::InvalidParams),
+        // 同じ位置が2回
+        (
+            vec![change(0, 0, 0, 0x29, 0x04), change(0, 0, 0, 0x2A, 0x04)],
+            ErrorCode::InvalidParams,
+        ),
+        // 2件目が範囲外 / 配列図に無い
+        (
+            vec![change(0, 0, 0, 0x29, 0x04), change(2, 0, 0, 0x29, 0)],
+            ErrorCode::InvalidParams,
+        ),
+        (
+            vec![change(0, 0, 0, 0x29, 0x04), change(0, 1, 1, 0x29, 0)],
+            ErrorCode::InvalidParams,
+        ),
+        // 2件目が QK_BOOT
+        (
+            vec![change(0, 0, 0, 0x29, 0x04), change(0, 0, 1, 0x7C00, 0x05)],
+            ErrorCode::ForbiddenKeycode,
+        ),
+    ];
+    for (changes, code) in cases {
+        let err = apply(&mut app, changes.clone()).unwrap_err();
+        assert_eq!(err.code, code, "{changes:?}");
+    }
+    let s = st.lock().unwrap();
+    assert!(s.commands.is_empty(), "読みも書きもしていない: {:?}", s.commands);
+    assert!(keymap_events(&rx).is_empty());
+}
+
+#[test]
+fn apply_device_error_disconnects() {
+    let (mut app, st, rx) = connected_with_events();
+    st.lock().unwrap().silent = true;
+    let err = apply(&mut app, vec![change(0, 0, 0, 0x29, 0x04)]).unwrap_err();
+    assert_eq!(err.code, ErrorCode::DeviceError);
+    let data: ApplyPartialData = serde_json::from_value(err.data.unwrap()).unwrap();
+    assert!(data.applied.is_empty());
+    assert_eq!(
+        data.failed,
+        KeyLocation {
+            layer: 0,
+            row: 0,
+            col: 0
+        }
+    );
+    assert_eq!(app.status().status, KeyboardState::Error);
+    assert_eq!(st.lock().unwrap().set_keycode_count, 0);
+    assert!(keymap_events(&rx).is_empty());
+    assert_eq!(
+        apply(&mut app, vec![change(0, 0, 0, 0x29, 0x04)])
+            .unwrap_err()
+            .code,
+        ErrorCode::NotConnected
     );
 }

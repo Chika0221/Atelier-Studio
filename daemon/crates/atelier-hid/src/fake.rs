@@ -27,6 +27,8 @@ pub struct FakeState {
     pub definition: Vec<u8>,
     /// `true` のあいだ set_keycode を黙って無視する（unlock 中のファームや書き込み失敗の再現）。
     pub ignore_writes: bool,
+    /// この位置 `(layer, row, col)` への set_keycode だけ黙って無視する（途中のキーで書き込みに失敗する再現）。
+    pub ignore_writes_to: Vec<(u8, u8, u8)>,
     /// `true` なら Vial コマンドに対応しない（素の VIA ファーム）。
     pub via_only: bool,
     /// `true` なら一切応答しない（抜けかけ・別物のデバイス）。
@@ -54,6 +56,7 @@ impl FakeState {
             layout_options: 0,
             definition: compressed,
             ignore_writes: false,
+            ignore_writes_to: Vec::new(),
             via_only: false,
             silent: false,
             set_keycode_count: 0,
@@ -97,6 +100,7 @@ impl FakeState {
             0x05 => {
                 self.set_keycode_count += 1;
                 if !self.ignore_writes
+                    && !self.ignore_writes_to.contains(&(data[1], data[2], data[3]))
                     && let Some(o) = self.offset(data[1], data[2], data[3])
                 {
                     self.eeprom[o] = data[4];

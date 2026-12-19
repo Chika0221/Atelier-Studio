@@ -16,3 +16,8 @@
 {"id":7,"error":{"code":"conflict","message":"書く前に読んだ値 0x0004 が expected 0x0001 と違います"}}
 {"id":7,"error":{"code":"forbidden_keycode","message":"QK_BOOT は書き込めません"}}
 {"id":7,"error":{"code":"verify_failed","message":"書いた後に読み直した値 0x0001 が 0x0029 と一致しません"}}
+{"id":8,"result":{"changes":[{"layer":0,"row":0,"col":0,"before":4,"after":41,"written":true},{"layer":0,"row":0,"col":1,"before":5,"after":6,"written":true},{"layer":1,"row":0,"col":2,"before":1,"after":1,"written":false}]}}
+{"id":8,"error":{"code":"conflict","message":"書く前に読んだ値が expected と違うキーがあります（1 キー）。何も書いていません","data":{"conflicts":[{"layer":0,"row":0,"col":1,"expected":5,"actual":7}]}}}
+{"id":8,"error":{"code":"verify_failed","message":"書いた後に読み直した値 0x0005 が 0x0006 と一致しません","data":{"applied":[{"layer":0,"row":0,"col":0,"before":4,"after":41,"written":true}],"failed":{"layer":0,"row":0,"col":1}}}}
+{"id":8,"error":{"code":"device_error","message":"応答がありません","data":{"applied":[],"failed":{"layer":0,"row":0,"col":0}}}}
+{"id":8,"error":{"code":"invalid_params","message":"同じ位置が2回あります（layer=0, row=0, col=0）"}}

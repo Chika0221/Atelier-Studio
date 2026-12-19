@@ -1,4 +1,4 @@
-//! キーマップの読み出しと、キー1個の安全な書き込み（ipc.md §4.5・§4.6）。
+//! キーマップの読み出しと、安全な書き込み（ipc.md §4.5・§4.6・§4.7）。
 //!
 //! 上位仕様 6.3 の原則に沿う:
 //! - 正は EEPROM。読むたびにキーボードから読み直し、デーモンはキーマップを持たない
@@ -8,8 +8,11 @@
 use atelier_core::keycode::is_forbidden;
 use atelier_core::keymap::{KeyPos, Keymap};
 use atelier_hid::{HidError, via};
+use std::collections::HashSet;
+
 use atelier_ipc::message::{
-    ErrorBody, ErrorCode, KeyDto, KeymapResult, LabelDto, LayoutDto, SetKeyParams, SetKeyResult,
+    ApplyConflictData, ApplyParams, ApplyPartialData, ApplyResult, ErrorBody, ErrorCode, KeyConflict, KeyDto,
+    KeyLocation, KeymapResult, LabelDto, LayoutDto, SetKeyParams, SetKeyResult,
 };
 
 use crate::keyboard::ConnectedKeyboard;
@@ -72,39 +75,60 @@ pub fn read_keymap(kb: &mut ConnectedKeyboard) -> Result<KeymapResult, HidError>
     })
 }
 
+/// 書く位置とキーコードを検証する（範囲・配列図・禁止キーコード）。キーボードとは通信しない。
+fn check_target(kb: &ConnectedKeyboard, pos: KeyPos, keycode: u16) -> Result<(), ErrorBody> {
+    // 範囲
+    if pos.layer >= kb.layers || pos.row >= kb.definition.rows || pos.col >= kb.definition.cols {
+        return Err(ErrorBody::new(
+            ErrorCode::InvalidParams,
+            format!(
+                "範囲外です（layer={}, row={}, col={}。layers={}, rows={}, cols={}）",
+                pos.layer, pos.row, pos.col, kb.layers, kb.definition.rows, kb.definition.cols
+            ),
+        ));
+    }
+    if !kb.definition.has_key(pos.row, pos.col) {
+        return Err(ErrorBody::new(
+            ErrorCode::InvalidParams,
+            format!("({}, {}) は配列図に無いキーです", pos.row, pos.col),
+        ));
+    }
+
+    // 禁止キーコード
+    if is_forbidden(kb.keycode_version(), keycode) {
+        return Err(ErrorBody::new(
+            ErrorCode::ForbiddenKeycode,
+            "QK_BOOT は書き込めません（必要なら Vial 公式アプリで unlock して書いてください）",
+        ));
+    }
+    Ok(())
+}
+
+/// 書いてから読み直し、`keycode` と一致するか確かめる。
+fn write_and_verify(kb: &mut ConnectedKeyboard, pos: KeyPos, keycode: u16) -> Result<u16, SetKeyError> {
+    let dev = kb.dev.as_mut();
+    via::set_keycode(dev, pos.layer, pos.row, pos.col, keycode).map_err(SetKeyError::Device)?;
+    let after = via::get_keycode(dev, pos.layer, pos.row, pos.col).map_err(SetKeyError::Device)?;
+    if after != keycode {
+        return Err(SetKeyError::Rejected(ErrorBody::new(
+            ErrorCode::VerifyFailed,
+            format!("書いた後に読み直した値 0x{after:04X} が 0x{keycode:04X} と一致しません"),
+        )));
+    }
+    Ok(after)
+}
+
 /// キー1個を書く。書く前に読み、書いた後に読み直して一致を確かめる。
 ///
 /// 通信エラーは [`SetKeyError::Device`] で返す（呼び出し側がキーボードを切断扱いにするため）。
 pub fn set_key_verified(kb: &mut ConnectedKeyboard, p: SetKeyParams) -> Result<SetKeyResult, SetKeyError> {
-    // 1. 範囲
+    // 1・2. 範囲と禁止キーコード
     let pos = KeyPos {
         layer: p.layer,
         row: p.row,
         col: p.col,
     };
-    if pos.layer >= kb.layers || pos.row >= kb.definition.rows || pos.col >= kb.definition.cols {
-        return Err(SetKeyError::Rejected(ErrorBody::new(
-            ErrorCode::InvalidParams,
-            format!(
-                "範囲外です（layer={}, row={}, col={}。layers={}, rows={}, cols={}）",
-                p.layer, p.row, p.col, kb.layers, kb.definition.rows, kb.definition.cols
-            ),
-        )));
-    }
-    if !kb.definition.has_key(p.row, p.col) {
-        return Err(SetKeyError::Rejected(ErrorBody::new(
-            ErrorCode::InvalidParams,
-            format!("({}, {}) は配列図に無いキーです", p.row, p.col),
-        )));
-    }
-
-    // 2. 禁止キーコード
-    if is_forbidden(kb.keycode_version(), p.keycode) {
-        return Err(SetKeyError::Rejected(ErrorBody::new(
-            ErrorCode::ForbiddenKeycode,
-            "QK_BOOT は書き込めません（必要なら Vial 公式アプリで unlock して書いてください）",
-        )));
-    }
+    check_target(kb, pos, p.keycode).map_err(SetKeyError::Rejected)?;
 
     // 3. 書く前に読む
     let dev = kb.dev.as_mut();
@@ -131,20 +155,8 @@ pub fn set_key_verified(kb: &mut ConnectedKeyboard, p: SetKeyParams) -> Result<S
         });
     }
 
-    // 5. 書く
-    via::set_keycode(dev, p.layer, p.row, p.col, p.keycode).map_err(SetKeyError::Device)?;
-
-    // 6. 読み直して確かめる
-    let after = via::get_keycode(dev, p.layer, p.row, p.col).map_err(SetKeyError::Device)?;
-    if after != p.keycode {
-        return Err(SetKeyError::Rejected(ErrorBody::new(
-            ErrorCode::VerifyFailed,
-            format!(
-                "書いた後に読み直した値 0x{after:04X} が 0x{:04X} と一致しません",
-                p.keycode
-            ),
-        )));
-    }
+    // 5・6. 書いて読み直す
+    let after = write_and_verify(kb, pos, p.keycode)?;
     Ok(SetKeyResult {
         layer: p.layer,
         row: p.row,
@@ -170,5 +182,172 @@ impl SetKeyError {
             Self::Rejected(b) => b,
             Self::Device(e) => device_error(e),
         }
+    }
+}
+
+/// [`apply_verified`] の結果。途中で止まっても、それまでに処理できたキーは `changes` に入る。
+#[derive(Debug)]
+pub struct ApplyReport {
+    /// 処理できたキー（`params.changes` と同じ順。`written: false` を含む）。
+    pub changes: Vec<SetKeyResult>,
+    /// 失敗したときだけ。
+    pub failure: Option<ApplyFailure>,
+}
+
+/// [`apply_verified`] の失敗。
+#[derive(Debug)]
+pub struct ApplyFailure {
+    /// GUI に返すエラー（`data` 付き）。
+    pub body: ErrorBody,
+    /// 通信に失敗したときの元のエラー（呼び出し側がキーボードを切断扱いにするため）。
+    pub device: Option<HidError>,
+}
+
+impl ApplyReport {
+    fn rejected(body: ErrorBody) -> Self {
+        Self {
+            changes: Vec::new(),
+            failure: Some(ApplyFailure { body, device: None }),
+        }
+    }
+
+    /// 成功したときの result。失敗なら [`ApplyFailure`]。
+    pub fn into_result(self) -> Result<ApplyResult, ApplyFailure> {
+        match self.failure {
+            None => Ok(ApplyResult {
+                changes: self.changes,
+            }),
+            Some(f) => Err(f),
+        }
+    }
+}
+
+/// 複数キーをまとめて書く（ipc.md §4.7）。
+///
+/// 全件を検証 → 全件を読んで `expected` と照合 → 順に書いて読み直す。途中で失敗したらそこで止め、
+/// 巻き戻さない（書けた分は `changes` に残る）。
+pub fn apply_verified(kb: &mut ConnectedKeyboard, p: &ApplyParams) -> ApplyReport {
+    // 1. 全件を検証（何も書かない）
+    if p.changes.is_empty() {
+        return ApplyReport::rejected(ErrorBody::new(ErrorCode::InvalidParams, "changes が空です"));
+    }
+    let mut seen = HashSet::new();
+    let mut positions = Vec::with_capacity(p.changes.len());
+    for c in &p.changes {
+        let pos = KeyPos {
+            layer: c.layer,
+            row: c.row,
+            col: c.col,
+        };
+        if !seen.insert(pos) {
+            return ApplyReport::rejected(ErrorBody::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "同じ位置が2回あります（layer={}, row={}, col={}）",
+                    c.layer, c.row, c.col
+                ),
+            ));
+        }
+        if let Err(body) = check_target(kb, pos, c.keycode) {
+            return ApplyReport::rejected(body);
+        }
+        positions.push(pos);
+    }
+
+    // 2. 全件を書く前に読み、expected と照合（1件でも違えば何も書かない）
+    let mut befores = Vec::with_capacity(p.changes.len());
+    for &pos in &positions {
+        match via::get_keycode(kb.dev.as_mut(), pos.layer, pos.row, pos.col) {
+            Ok(v) => befores.push(v),
+            Err(e) => {
+                let body = device_error(e.clone()).with_data(&ApplyPartialData {
+                    applied: Vec::new(),
+                    failed: location(pos),
+                });
+                return ApplyReport {
+                    changes: Vec::new(),
+                    failure: Some(ApplyFailure {
+                        body,
+                        device: Some(e),
+                    }),
+                };
+            }
+        }
+    }
+    let conflicts: Vec<KeyConflict> = p
+        .changes
+        .iter()
+        .zip(&befores)
+        .filter(|(c, before)| **before != c.expected)
+        .map(|(c, &actual)| KeyConflict {
+            layer: c.layer,
+            row: c.row,
+            col: c.col,
+            expected: c.expected,
+            actual,
+        })
+        .collect();
+    if !conflicts.is_empty() {
+        let body = ErrorBody::new(
+            ErrorCode::Conflict,
+            format!(
+                "書く前に読んだ値が expected と違うキーがあります（{} キー）。何も書いていません",
+                conflicts.len()
+            ),
+        )
+        .with_data(&ApplyConflictData { conflicts });
+        return ApplyReport::rejected(body);
+    }
+
+    // 3・4. 順に書いて読み直す。失敗したらそこで止める
+    let mut changes = Vec::with_capacity(p.changes.len());
+    for ((c, &pos), &before) in p.changes.iter().zip(&positions).zip(&befores) {
+        if before == c.keycode {
+            changes.push(SetKeyResult {
+                layer: c.layer,
+                row: c.row,
+                col: c.col,
+                before,
+                after: before,
+                written: false,
+            });
+            continue;
+        }
+        match write_and_verify(kb, pos, c.keycode) {
+            Ok(after) => changes.push(SetKeyResult {
+                layer: c.layer,
+                row: c.row,
+                col: c.col,
+                before,
+                after,
+                written: true,
+            }),
+            Err(err) => {
+                let device = match &err {
+                    SetKeyError::Device(e) => Some(e.clone()),
+                    SetKeyError::Rejected(_) => None,
+                };
+                let body = err.into_body().with_data(&ApplyPartialData {
+                    applied: changes.clone(),
+                    failed: location(pos),
+                });
+                return ApplyReport {
+                    changes,
+                    failure: Some(ApplyFailure { body, device }),
+                };
+            }
+        }
+    }
+    ApplyReport {
+        changes,
+        failure: None,
+    }
+}
+
+fn location(pos: KeyPos) -> KeyLocation {
+    KeyLocation {
+        layer: pos.layer,
+        row: pos.row,
+        col: pos.col,
     }
 }

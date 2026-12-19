@@ -180,6 +180,36 @@ impl App {
                     }
                 }
             }
+            Request::KeymapApply(p) => {
+                if self.vial_mode {
+                    return Err(ErrorBody::new(
+                        ErrorCode::VialModeActive,
+                        "Vialモード中は書き込めません",
+                    ));
+                }
+                let Some(kb) = self.keyboard.as_mut() else {
+                    return Err(self.not_connected());
+                };
+                let report = keymap_service::apply_verified(kb, &p);
+                // 書けたキーは、途中で止まっても1キーずつ知らせる（ipc.md §4.7 手順 5）
+                for r in report.changes.iter().filter(|r| r.written) {
+                    self.broadcaster.send(&Event::KeymapChanged(KeyChanged {
+                        layer: r.layer,
+                        row: r.row,
+                        col: r.col,
+                        keycode: r.after,
+                    }));
+                }
+                match report.into_result() {
+                    Ok(r) => to_value(&r),
+                    Err(f) => {
+                        if let Some(e) = &f.device {
+                            self.on_device_error(e);
+                        }
+                        Err(f.body)
+                    }
+                }
+            }
             Request::KeymapSetKey(p) => {
                 if self.vial_mode {
                     return Err(ErrorBody::new(

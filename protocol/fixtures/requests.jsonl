@@ -4,3 +4,4 @@
 {"id":5,"method":"keyboard.get","params":{}}
 {"id":6,"method":"keymap.get","params":{}}
 {"id":7,"method":"keymap.set_key","params":{"layer":1,"row":0,"col":2,"keycode":41,"expected":1}}
+{"id":8,"method":"keymap.apply","params":{"changes":[{"layer":0,"row":0,"col":0,"keycode":41,"expected":4},{"layer":0,"row":0,"col":1,"keycode":6,"expected":5},{"layer":1,"row":0,"col":2,"keycode":1,"expected":1}]}}
