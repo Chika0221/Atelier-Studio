@@ -10,14 +10,14 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::auth::token_eq;
 use crate::message::{
-    DecodedRequest, ErrorBody, ErrorCode, Event, HelloResult, Request, Response, decode_request,
+    Caller, DecodedRequest, ErrorBody, ErrorCode, Event, HelloResult, Request, Response, decode_request,
 };
 
 /// 1 行の上限（壊れたクライアントでメモリを食わないため）。
@@ -36,11 +36,45 @@ pub struct ServerConfig {
 pub struct Connection {
     id: u64,
     tx: Sender<String>,
+    /// 接続が生きているか。`Arc` なので clone しても同じ旗を見る（Dart の共有オブジェクトの参照に近い）。
+    alive: Arc<AtomicBool>,
 }
 
 impl Connection {
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    /// 接続がまだ生きているか（承認待ちの CLI が切れていないかを見るため）。
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Relaxed)
+    }
+
+    /// TCP を通さない接続と、その受け口（デーモン本体のテスト用。受け口が落ちるまで `is_alive` は `true`）。
+    ///
+    /// 受け取るのはエンコード済みの1行（改行なし）。
+    pub fn pair() -> (Self, Receiver<String>) {
+        let (tx, rx) = mpsc::channel();
+        (
+            Self {
+                id: 0,
+                tx,
+                alive: Arc::new(AtomicBool::new(true)),
+            },
+            rx,
+        )
+    }
+
+    /// 呼び出し元が切れたことにする（テスト用）。
+    pub fn close(&self) {
+        self.alive.store(false, Ordering::Relaxed);
+    }
+
+    /// 切れた接続（`respond` は黙って捨てる）。
+    pub fn detached() -> Self {
+        let (conn, _rx) = Self::pair();
+        conn.close();
+        conn
     }
 
     /// 応答を送る。切断済みなら黙って捨てる（デーモンは切断を異常扱いしない）。
@@ -55,6 +89,8 @@ pub struct Incoming {
     pub conn: Connection,
     pub id: u64,
     pub request: Request,
+    /// hello で申告された呼び出し元。
+    pub caller: Caller,
 }
 
 /// 認証済みの全接続にイベントを送る口。
@@ -84,7 +120,11 @@ impl Broadcaster {
     /// 受け取るのはエンコード済みの1行（改行なし）。id 0 はサーバーが振らない（1 から）ので衝突しない。
     pub fn subscribe(&self) -> Receiver<String> {
         let (tx, rx) = mpsc::channel();
-        self.add(Connection { id: 0, tx });
+        self.add(Connection {
+            id: 0,
+            tx,
+            alive: Arc::new(AtomicBool::new(true)),
+        });
         rx
     }
 
@@ -167,9 +207,14 @@ fn handle_connection(
     };
     let (tx, rx) = mpsc::channel::<String>();
     spawn_writer(write_half, rx);
-    let conn = Connection { id, tx };
+    let conn = Connection {
+        id,
+        tx,
+        alive: Arc::new(AtomicBool::new(true)),
+    };
     let mut reader = BufReader::new(stream);
     let mut authed = false;
+    let mut caller = Caller::default();
 
     while let Some(line) = read_line(&mut reader) {
         if line.trim().is_empty() {
@@ -218,7 +263,8 @@ fn handle_connection(
                             daemon_version: config.daemon_version.clone(),
                         },
                     ));
-                    log::info!("IPC: 接続 {id} を認証しました（client={}）", p.client);
+                    caller = p.caller();
+                    log::info!("IPC: 接続 {id} を認証しました（client={}, {caller:?}）", p.client);
                     authed = true;
                     broadcaster.add(conn.clone());
                 }
@@ -250,6 +296,7 @@ fn handle_connection(
                         conn: conn.clone(),
                         id: rid,
                         request,
+                        caller,
                     })
                     .is_err()
                 {
@@ -262,6 +309,7 @@ fn handle_connection(
         }
     }
 
+    conn.alive.store(false, Ordering::Relaxed);
     broadcaster.remove(id);
     // conn（送信口）がここで落ちると書き込みスレッドも終わる
     log::info!("IPC: 接続 {id} が切れました");

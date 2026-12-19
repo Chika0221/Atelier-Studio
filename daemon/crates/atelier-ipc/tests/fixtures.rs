@@ -82,6 +82,14 @@ fn responses_round_trip_and_match_request_types() {
                     METHOD_HISTORY_UNDO | METHOD_HISTORY_REDO | METHOD_HISTORY_GOTO => {
                         typed_round_trip::<HistoryMoveResult>(result)
                     }
+                    METHOD_HISTORY_UNDO_NOW | METHOD_HISTORY_REDO_NOW => {
+                        typed_round_trip::<HistoryWriteResult>(result)
+                    }
+                    METHOD_APPROVAL_LIST => typed_round_trip::<ApprovalListResult>(result),
+                    METHOD_APPROVAL_APPROVE | METHOD_APPROVAL_REJECT => {
+                        typed_round_trip::<ApprovalResolved>(result)
+                    }
+                    METHOD_AUDIT_LIST => typed_round_trip::<AuditListResult>(result),
                     other => panic!("未知の method: {other}"),
                 }
             }
@@ -95,6 +103,7 @@ fn responses_round_trip_and_match_request_types() {
                         ErrorCode::VerifyFailed | ErrorCode::DeviceError => {
                             typed_round_trip::<ApplyPartialData>(data)
                         }
+                        ErrorCode::GuardrailBlocked => typed_round_trip::<GuardrailData>(data),
                         other => panic!("data の型が決まっていないコード: {other:?}"),
                     }
                 }

@@ -373,6 +373,7 @@ impl HistoryService {
     ///
     /// `before` が現在地の状態と違えば先に外部変更を足す。`goto` があり `after` がその位置の状態と同じなら、
     /// 足さずに現在地を動かす。`before == after`（何も変わっていない）なら何もしない。
+    #[cfg(test)]
     pub fn record_write(
         &mut self,
         uid: &str,
@@ -381,8 +382,22 @@ impl HistoryService {
         after: KeymapState,
         goto: Option<u64>,
     ) -> bool {
+        self.record_write_with(uid, source, before, after, goto, None)
+            .is_some()
+    }
+
+    /// [`Self::record_write`] に承認 ID を付けられる版。変えたら、記録した位置（項目の id か goto 先）を返す。
+    pub fn record_write_with(
+        &mut self,
+        uid: &str,
+        source: HistorySource,
+        before: KeymapState,
+        after: KeymapState,
+        goto: Option<u64>,
+        approval: Option<String>,
+    ) -> Option<u64> {
         if before == after {
-            return false;
+            return None;
         }
         let h = self.keyboard_mut(uid);
         let reconciled = h.reconcile(&before, now);
@@ -391,13 +406,26 @@ impl HistoryService {
             Some(pos) => h.cursor = pos,
             None => {
                 h.push(source, before, after, now());
+                if let Some(last) = h.entries.last_mut() {
+                    last.approval = approval;
+                }
             }
         }
+        let pos = h.cursor;
         if let Reconciled::Reset = reconciled {
             log::warn!("キーボード {uid} の形が履歴と違うので、履歴を捨てました");
         }
         self.save();
-        true
+        Some(pos)
+    }
+
+    /// 現在地だけを動かす（状態が変わらない移動のとき。Undo の行き先が今と同じ状態など）。
+    pub fn set_cursor(&mut self, uid: &str, pos: u64) {
+        let h = self.keyboard_mut(uid);
+        if h.has_position(pos) && h.cursor != pos {
+            h.cursor = pos;
+            self.save();
+        }
     }
 
     /// 一覧（ipc.md §4.17）。

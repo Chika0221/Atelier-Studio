@@ -11,3 +11,7 @@
 {"event":"action.changed","data":{"id":"obs-scene","status":"modified","message":"承認後にファイルが変わりました。再承認が必要です"}}
 {"event":"action.changed","data":{"id":"obs-scene","status":"removed"}}
 {"event":"history.changed","data":{"keyboard_uid":"1122334455667788","cursor":2}}
+{"event":"approval.created","data":{"id":"p1","at":"2026-12-19T12:30:00Z","expires_at":"2026-12-19T12:32:00Z","expires_in_secs":120,"source":"agent","method":"keymap.apply","command":"keymap apply km.yaml","summary":"AI がキーマップを 1 キー変更しようとしています","keyboard_uid":"1122334455667788","changed_count":1,"changes":[{"layer":0,"row":1,"col":0,"before":224,"after":44}],"findings":[]}}
+{"event":"approval.resolved","data":{"id":"p1","outcome":"approved"}}
+{"event":"approval.resolved","data":{"id":"p2","outcome":"failed","message":"呼び出し元の CLI が切れました"}}
+{"event":"history.changed","data":{"keyboard_uid":"1122334455667788","cursor":4,"source":"agent","entry_id":4,"changed_count":1}}

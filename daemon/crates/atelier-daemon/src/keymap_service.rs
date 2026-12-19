@@ -8,6 +8,7 @@
 use atelier_core::keycode::is_forbidden;
 use atelier_core::keymap::{KeyPos, Keymap};
 use atelier_hid::{HidError, via};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
 use atelier_ipc::message::{
@@ -71,8 +72,27 @@ pub fn read_keymap(kb: &mut ConnectedKeyboard) -> Result<KeymapResult, HidError>
                 .collect(),
             choices,
         },
+        revision: Some(revision_of(&keymap.to_nested())),
         keymap: keymap.to_nested(),
     })
+}
+
+/// キーマップ全体のハッシュ（先頭 16 桁の hex）。CLI の `revision`（上位仕様 7.7.4）。
+///
+/// レイヤー数・行数・列数と全キーコードを順に流し込んだ SHA-256。1キーでも変われば変わる。
+pub fn revision_of(keymap: &[Vec<Vec<u16>>]) -> String {
+    let mut h = Sha256::new();
+    h.update((keymap.len() as u32).to_be_bytes());
+    for layer in keymap {
+        h.update((layer.len() as u32).to_be_bytes());
+        for row in layer {
+            h.update((row.len() as u32).to_be_bytes());
+            for kc in row {
+                h.update(kc.to_be_bytes());
+            }
+        }
+    }
+    h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 /// 全レイヤーのキーマップだけを読む（履歴の照合・記録用。配列図やレイアウトオプションは読まない）。
@@ -105,8 +125,8 @@ pub fn state_before(after: &KeymapState, written: &[SetKeyResult]) -> KeymapStat
     before
 }
 
-/// 書く位置とキーコードを検証する（範囲・配列図・禁止キーコード）。キーボードとは通信しない。
-fn check_target(kb: &ConnectedKeyboard, pos: KeyPos, keycode: u16) -> Result<(), ErrorBody> {
+/// 書く位置を検証する（範囲・配列図）。キーボードとは通信しない。
+fn check_position(kb: &ConnectedKeyboard, pos: KeyPos) -> Result<(), ErrorBody> {
     // 範囲
     if pos.layer >= kb.layers || pos.row >= kb.definition.rows || pos.col >= kb.definition.cols {
         return Err(ErrorBody::new(
@@ -123,6 +143,12 @@ fn check_target(kb: &ConnectedKeyboard, pos: KeyPos, keycode: u16) -> Result<(),
             format!("({}, {}) は配列図に無いキーです", pos.row, pos.col),
         ));
     }
+    Ok(())
+}
+
+/// 書く位置とキーコードを検証する（範囲・配列図・禁止キーコード）。キーボードとは通信しない。
+fn check_target(kb: &ConnectedKeyboard, pos: KeyPos, keycode: u16) -> Result<(), ErrorBody> {
+    check_position(kb, pos)?;
 
     // 禁止キーコード
     if is_forbidden(kb.keycode_version(), keycode) {
@@ -246,6 +272,10 @@ impl ApplyReport {
         match self.failure {
             None => Ok(ApplyResult {
                 changes: self.changes,
+                dry_run: None,
+                guard: None,
+                approval_id: None,
+                history_id: None,
             }),
             Some(f) => Err(f),
         }
@@ -380,4 +410,67 @@ fn location(pos: KeyPos) -> KeyLocation {
         row: pos.row,
         col: pos.col,
     }
+}
+
+/// 書かずに、`p` を書いたらどうなるかを返す（`keymap.apply` の `dry_run`）。
+///
+/// 検証（空・重複・範囲・配列図）と、`state`（今の実機）との照合（`expected`）までやる。禁止キーコードは
+/// ここでは断らない（ガードレールの検査結果として返すため）。`written` は常に `false`。
+pub fn plan_apply(
+    kb: &ConnectedKeyboard,
+    state: &atelier_ipc::message::KeymapState,
+    p: &ApplyParams,
+) -> Result<Vec<SetKeyResult>, ErrorBody> {
+    if p.changes.is_empty() {
+        return Err(ErrorBody::new(ErrorCode::InvalidParams, "changes が空です"));
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(p.changes.len());
+    let mut conflicts = Vec::new();
+    for c in &p.changes {
+        let pos = KeyPos {
+            layer: c.layer,
+            row: c.row,
+            col: c.col,
+        };
+        if !seen.insert(pos) {
+            return Err(ErrorBody::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "同じ位置が2回あります（layer={}, row={}, col={}）",
+                    c.layer, c.row, c.col
+                ),
+            ));
+        }
+        check_position(kb, pos)?;
+        let actual = state.keymap[c.layer as usize][c.row as usize][c.col as usize];
+        if actual != c.expected {
+            conflicts.push(KeyConflict {
+                layer: c.layer,
+                row: c.row,
+                col: c.col,
+                expected: c.expected,
+                actual,
+            });
+        }
+        out.push(SetKeyResult {
+            layer: c.layer,
+            row: c.row,
+            col: c.col,
+            before: actual,
+            after: c.keycode,
+            written: false,
+        });
+    }
+    if !conflicts.is_empty() {
+        return Err(ErrorBody::new(
+            ErrorCode::Conflict,
+            format!(
+                "書く前に読んだ値が expected と違うキーがあります（{} キー）。何も書いていません",
+                conflicts.len()
+            ),
+        )
+        .with_data(&ApplyConflictData { conflicts }));
+    }
+    Ok(out)
 }
