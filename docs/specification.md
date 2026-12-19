@@ -34,18 +34,22 @@ Atelier Board は、4つのベイにモジュールを挿し替えて操作を�
 
 ## 3. 現在の実装状況
 
-2026-10-18 時点のソース確認結果です。
+2026-12-19 時点のソース確認結果です。配置の詳細と当初計画からのずれは[ディレクトリ構成設計 §8.5](directory-structure.md)にあります。
 
 | 区分 | 内容 |
 | --- | --- |
-| GUI | `lib/main.dart` の起動・テーマ・ウィンドウ設定、`lib/home_page/home_page.dart` の仮画面、`lib/widgets/` のタイトルバーとぼかし用部品 |
-| ウィンドウ | 初期・最小 720 × 500、中央配置、ドラッグ・最小化・最大化・終了用の部品 |
-| テーマ | `box_ui`、Black Ops One / Kosugi Maru |
-| ネイティブ | Linux / Windows ランナーに `bitsdojo_window` 設定あり |
-| 設計・配布準備 | 構成案、IPC v1 と fixtures、udev・systemd・deb 定義、同梱ビルドスクリプト |
-| 未実装 | Rust デーモン、IPC、HID、機能画面、永続化、テスト |
+| デーモン | `daemon/` の Cargo workspace（`atelier-core` / `atelier-hid` / `atelier-ipc` / `atelier-daemon` の4 crate）。`atelier-platform` は未作成 |
+| HID | usage page `0xFF60` / usage `0x61` の列挙と Vial 応答による検出（VID/PID 非依存）、約2秒ごとの再列挙、VIA `0x01/0x02/0x04/0x05/0x11/0x12`、Vial `0xFE 00/01/02`（定義の取得・xz 展開）、vial.json の KLE 解釈 |
+| IPC | TCP ループバック + JSON Lines、接続ファイル `daemon.json` とトークン認証。要求 `hello` / `diagnostics.get` / `vial_mode.get` / `keyboard.get` / `keymap.get` / `keymap.set_key`、イベント `vial_mode.changed` / `diagnostics.changed` / `keyboard.changed` / `keymap.changed`（`protocol/ipc.md` §4・§5）。GUI 側クライアントは `lib/core/ipc/` |
+| キーマップ | 全レイヤーの読み出しと配列図の表示、1キー書き込み（書く前に読む → 書く → 読み直す。`QK_BOOT` は拒否）。下書き → ［適用］でまとめて書く機能は実装中 |
+| 診断 | HID / udev / 音声（Linux は `pactl info`）の確認と GUI の診断画面。Windows の Core Audio の確認は未実装（`not_applicable` を返す） |
+| GUI | `lib/app/` のシェル（サイドバーは「キーマップ」「診断」の2画面）、`material_ui` による M3E の部品、`detent_ui` のトークンに合わせた配色、Kosugi Maru。状態管理は Riverpod（`hooks_riverpod`） |
+| ウィンドウ | 初期 1120 × 760・最小 880 × 640、中央配置、`bitsdojo_window` によるカスタムタイトルバー |
+| テスト | Rust: `atelier-core` / `atelier-ipc` / `atelier-daemon` の単体テスト、`atelier-hid`（プロトコル）/ `atelier-ipc`（fixtures・サーバ）の結合テスト、偽デバイスでのデーモン結合テスト。Flutter: `test/` 配下の IPC・キーコード・配列・アプリのテスト |
+| 配布準備 | udev ルール（Vial のシリアル番号で照合）、systemd user unit、deb 定義、同梱ビルドスクリプト |
+| 未実装 | Vialモードの切り替え（`vial_mode.get` は常に `false`）、GUI からのデーモン起動（`daemon_launcher.dart`）、トレイ、プロファイル・モジュール割り当て・音量・マクロ・OLED、自動起動、設定の永続化 |
 
-`daemon/`、`assets/keyboard/vial.json`、`assets/keyboard/keycodes.json` は未配置、`test/` は空です。Riverpod 等の依存はありますが、業務状態管理は未実装です。`HELLO` 画面は完成したホーム画面ではありません。
+`assets/keyboard/vial.json` と `assets/keyboard/keycodes.json` は置いていません。配列定義はデーモンがキーボードから読み、キーコード表は `lib/core/keyboard/keycodes.dart` に直接書いています。実機での動作は Vial ファームの市販キーボードでの手順（[Linux での準備と実機確認](linux-setup.md)）を用意した段階で、Windows での動作と Atelier Board 本体での動作は未確認です。
 
 ## 4. アーキテクチャ
 
