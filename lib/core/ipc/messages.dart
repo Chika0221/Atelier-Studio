@@ -59,6 +59,10 @@ class IpcError implements Exception {
   static const permissionDenied = 'permission_denied';
   static const executionFailed = 'execution_failed';
   static const timeout = 'timeout';
+  // 2026-12-19 追加（CLI・AI エージェント連携）
+  static const approvalRejected = 'approval_rejected';
+  static const approvalTimeout = 'approval_timeout';
+  static const guardrailBlocked = 'guardrail_blocked';
 
   factory IpcError.fromJson(Map<String, Object?> json) {
     final data = json['data'];
@@ -114,17 +118,39 @@ Map<String, Object?> _map(Object? v) => (v as Map).cast<String, Object?>();
 
 /// §4.1 `hello` の params。
 class HelloParams {
-  const HelloParams({required this.token, required this.protocolVersion, required this.client});
+  const HelloParams({
+    required this.token,
+    required this.protocolVersion,
+    required this.client,
+    this.kind,
+    this.interactive,
+    this.agentSession,
+  });
   final String token;
   final int protocolVersion;
   final String client;
+
+  /// 呼び出し元の種類 `gui` / `cli`（2026-12-19 追加。GUI は省略してよい）。
+  final String? kind;
+  final bool? interactive;
+  final bool? agentSession;
 
   factory HelloParams.fromJson(Map<String, Object?> j) => HelloParams(
     token: j['token'] as String,
     protocolVersion: j['protocol_version'] as int,
     client: j['client'] as String,
+    kind: j['kind'] as String?,
+    interactive: j['interactive'] as bool?,
+    agentSession: j['agent_session'] as bool?,
   );
-  Map<String, Object?> toJson() => {'token': token, 'protocol_version': protocolVersion, 'client': client};
+  Map<String, Object?> toJson() => {
+    'token': token,
+    'protocol_version': protocolVersion,
+    'client': client,
+    if (kind != null) 'kind': kind,
+    if (interactive != null) 'interactive': interactive,
+    if (agentSession != null) 'agent_session': agentSession,
+  };
 }
 
 /// §4.1 `hello` の result。
@@ -382,6 +408,7 @@ class KeymapData {
     required this.keycodeVersion,
     required this.layout,
     required this.keymap,
+    this.revision,
   });
 
   final int layers;
@@ -394,6 +421,9 @@ class KeymapData {
 
   /// `keymap[layer][row][col]`。
   final List<List<List<int>>> keymap;
+
+  /// キーマップ全体のハッシュ（2026-12-19 追加。古いデーモンは送らない）。
+  final String? revision;
 
   int keycodeAt(int layer, int row, int col) => keymap[layer][row][col];
 
@@ -410,6 +440,7 @@ class KeymapData {
       keycodeVersion: keycodeVersion,
       layout: layout,
       keymap: copy,
+      revision: revision,
     );
   }
 
@@ -422,6 +453,7 @@ class KeymapData {
     keymap: [
       for (final l in j['keymap'] as List) [for (final r in l as List) (r as List).cast<int>()],
     ],
+    revision: j['revision'] as String?,
   );
 
   Map<String, Object?> toJson() => {
@@ -431,6 +463,7 @@ class KeymapData {
     'keycode_version': keycodeVersion,
     'layout': layout.toJson(),
     'keymap': keymap,
+    if (revision != null) 'revision': revision,
   };
 }
 
@@ -521,31 +554,67 @@ class ApplyChange {
 
 /// §4.7 `keymap.apply` の params。
 class ApplyParams {
-  const ApplyParams({required this.changes, this.historyGoto});
+  const ApplyParams({
+    required this.changes,
+    this.historyGoto,
+    this.dryRun,
+    this.baseRevision,
+    this.command,
+    this.waitSecs,
+  });
   final List<ApplyChange> changes;
 
   /// この下書きが履歴のどの位置を開いたものか（§4.21 の `cursor`。2026-12-19 追加）。
   final int? historyGoto;
 
+  /// CLI 用（§4.7。2026-12-19 追加）。GUI は使わない。
+  final bool? dryRun;
+  final String? baseRevision;
+  final String? command;
+  final int? waitSecs;
+
   factory ApplyParams.fromJson(Map<String, Object?> j) => ApplyParams(
     changes: [for (final c in j['changes'] as List) ApplyChange.fromJson(_map(c))],
     historyGoto: j['history_goto'] as int?,
+    dryRun: j['dry_run'] as bool?,
+    baseRevision: j['base_revision'] as String?,
+    command: j['command'] as String?,
+    waitSecs: j['wait_secs'] as int?,
   );
   Map<String, Object?> toJson() => {
     'changes': [for (final c in changes) c.toJson()],
     if (historyGoto != null) 'history_goto': historyGoto,
+    if (dryRun != null) 'dry_run': dryRun,
+    if (baseRevision != null) 'base_revision': baseRevision,
+    if (command != null) 'command': command,
+    if (waitSecs != null) 'wait_secs': waitSecs,
   };
 }
 
 /// §4.7 `keymap.apply` の result。各要素の形は §4.6 の result と同じ。
 class ApplyResult {
-  const ApplyResult({required this.changes});
+  const ApplyResult({required this.changes, this.dryRun, this.guard, this.approvalId, this.historyId});
   final List<SetKeyResult> changes;
 
-  factory ApplyResult.fromJson(Map<String, Object?> j) =>
-      ApplyResult(changes: [for (final c in j['changes'] as List) SetKeyResult.fromJson(_map(c))]);
+  /// `dry_run` で呼んだときだけ true（GUI は使わない）。
+  final bool? dryRun;
+  final GuardReport? guard;
+  final String? approvalId;
+  final int? historyId;
+
+  factory ApplyResult.fromJson(Map<String, Object?> j) => ApplyResult(
+    changes: [for (final c in j['changes'] as List) SetKeyResult.fromJson(_map(c))],
+    dryRun: j['dry_run'] as bool?,
+    guard: j['guard'] is Map ? GuardReport.fromJson(_map(j['guard'])) : null,
+    approvalId: j['approval_id'] as String?,
+    historyId: j['history_id'] as int?,
+  );
   Map<String, Object?> toJson() => {
     'changes': [for (final c in changes) c.toJson()],
+    if (dryRun != null) 'dry_run': dryRun,
+    if (guard != null) 'guard': guard!.toJson(),
+    if (approvalId != null) 'approval_id': approvalId,
+    if (historyId != null) 'history_id': historyId,
   };
 }
 
@@ -1356,12 +1425,286 @@ class HistoryMoveResult {
 
 /// §5.8 `history.changed` の data。
 class HistoryChanged {
-  const HistoryChanged({required this.keyboardUid, required this.cursor});
+  const HistoryChanged({required this.keyboardUid, required this.cursor, this.source, this.entryId, this.changedCount});
   final String keyboardUid;
   final int cursor;
-  factory HistoryChanged.fromJson(Map<String, Object?> j) =>
-      HistoryChanged(keyboardUid: j['keyboard_uid'] as String, cursor: j['cursor'] as int);
-  Map<String, Object?> toJson() => {'keyboard_uid': keyboardUid, 'cursor': cursor};
+
+  /// 今回**書いた**項目の出どころ（`gui` / `cli` / `agent`。2026-12-19 追加）。`cli` / `agent` なら AI の変更。
+  final String? source;
+  final int? entryId;
+  final int? changedCount;
+
+  /// AI（CLI・エージェント）が書いた変更か。
+  bool get isAgentWrite => source == HistorySource.agent || source == HistorySource.cli;
+
+  factory HistoryChanged.fromJson(Map<String, Object?> j) => HistoryChanged(
+    keyboardUid: j['keyboard_uid'] as String,
+    cursor: j['cursor'] as int,
+    source: j['source'] as String?,
+    entryId: j['entry_id'] as int?,
+    changedCount: j['changed_count'] as int?,
+  );
+  Map<String, Object?> toJson() => {
+    'keyboard_uid': keyboardUid,
+    'cursor': cursor,
+    if (source != null) 'source': source,
+    if (entryId != null) 'entry_id': entryId,
+    if (changedCount != null) 'changed_count': changedCount,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// CLI・AI エージェント連携（§4.22〜§4.27・§5.9〜§5.10。2026-12-19 追加）
+// ---------------------------------------------------------------------------
+
+/// ガードレールの検査結果1件（§4.22）。
+class Finding {
+  const Finding({required this.guard, required this.code, required this.message, required this.blocking});
+  final String guard;
+  final String code;
+  final String message;
+  final bool blocking;
+
+  factory Finding.fromJson(Map<String, Object?> j) => Finding(
+    guard: j['guard'] as String,
+    code: j['code'] as String,
+    message: j['message'] as String,
+    blocking: j['blocking'] as bool,
+  );
+  Map<String, Object?> toJson() => {'guard': guard, 'code': code, 'message': message, 'blocking': blocking};
+}
+
+/// §4.22 `GuardReport`。
+class GuardReport {
+  const GuardReport({
+    required this.findings,
+    required this.blocked,
+    required this.approvalRequired,
+    required this.changedCount,
+    required this.maxChanges,
+  });
+  final List<Finding> findings;
+  final bool blocked;
+  final bool approvalRequired;
+  final int changedCount;
+  final int maxChanges;
+
+  factory GuardReport.fromJson(Map<String, Object?> j) => GuardReport(
+    findings: [for (final f in j['findings'] as List) Finding.fromJson(_map(f))],
+    blocked: j['blocked'] as bool,
+    approvalRequired: j['approval_required'] as bool,
+    changedCount: j['changed_count'] as int,
+    maxChanges: j['max_changes'] as int,
+  );
+  Map<String, Object?> toJson() => {
+    'findings': [for (final f in findings) f.toJson()],
+    'blocked': blocked,
+    'approval_required': approvalRequired,
+    'changed_count': changedCount,
+    'max_changes': maxChanges,
+  };
+}
+
+/// §4.23 Pending（承認待ち1件。`approval.created` の data も同じ）。
+class Pending {
+  const Pending({
+    required this.id,
+    required this.at,
+    required this.expiresAt,
+    required this.expiresInSecs,
+    required this.source,
+    required this.method,
+    required this.command,
+    required this.summary,
+    required this.keyboardUid,
+    required this.changedCount,
+    required this.changes,
+    required this.findings,
+  });
+  final String id;
+  final String at;
+  final String expiresAt;
+
+  /// このメッセージを作った時点の残り秒数。
+  final int expiresInSecs;
+  final String source;
+  final String method;
+  final String command;
+  final String summary;
+  final String keyboardUid;
+  final int changedCount;
+  final List<KeyDiff> changes;
+  final List<Finding> findings;
+
+  /// 変わるキーの位置→新しい値（配列図に重ねる用）。
+  Map<(int, int, int), int> get proposed => {for (final c in changes) (c.layer, c.row, c.col): c.after};
+
+  factory Pending.fromJson(Map<String, Object?> j) => Pending(
+    id: j['id'] as String,
+    at: j['at'] as String,
+    expiresAt: j['expires_at'] as String,
+    expiresInSecs: j['expires_in_secs'] as int,
+    source: j['source'] as String,
+    method: j['method'] as String,
+    command: j['command'] as String,
+    summary: j['summary'] as String,
+    keyboardUid: j['keyboard_uid'] as String,
+    changedCount: j['changed_count'] as int,
+    changes: [for (final c in j['changes'] as List) KeyDiff.fromJson(_map(c))],
+    findings: [for (final f in j['findings'] as List) Finding.fromJson(_map(f))],
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'at': at,
+    'expires_at': expiresAt,
+    'expires_in_secs': expiresInSecs,
+    'source': source,
+    'method': method,
+    'command': command,
+    'summary': summary,
+    'keyboard_uid': keyboardUid,
+    'changed_count': changedCount,
+    'changes': [for (final c in changes) c.toJson()],
+    'findings': [for (final f in findings) f.toJson()],
+  };
+}
+
+/// §4.23 `approval.list` の result。
+class ApprovalListResult {
+  const ApprovalListResult(this.pending);
+  final List<Pending> pending;
+  factory ApprovalListResult.fromJson(Map<String, Object?> j) =>
+      ApprovalListResult([for (final p in j['pending'] as List) Pending.fromJson(_map(p))]);
+  Map<String, Object?> toJson() => {
+    'pending': [for (final p in pending) p.toJson()],
+  };
+}
+
+/// 承認の結末（§4.24 の `outcome`）。未知の値もそのまま持つ。
+abstract final class ApprovalOutcome {
+  static const approved = 'approved';
+  static const rejected = 'rejected';
+  static const expired = 'expired';
+  static const failed = 'failed';
+}
+
+/// §4.24・§4.25 の result と §5.10 `approval.resolved` の data。
+class ApprovalResolved {
+  const ApprovalResolved({required this.id, required this.outcome, this.message});
+  final String id;
+  final String outcome;
+  final String? message;
+  factory ApprovalResolved.fromJson(Map<String, Object?> j) =>
+      ApprovalResolved(id: j['id'] as String, outcome: j['outcome'] as String, message: j['message'] as String?);
+  Map<String, Object?> toJson() => {'id': id, 'outcome': outcome, if (message != null) 'message': message};
+}
+
+/// §4.26 `history.undo_now` / `history.redo_now` の result。
+class HistoryWriteResult {
+  const HistoryWriteResult({required this.cursor, required this.changes, this.approvalId});
+  final int cursor;
+  final List<SetKeyResult> changes;
+  final String? approvalId;
+  factory HistoryWriteResult.fromJson(Map<String, Object?> j) => HistoryWriteResult(
+    cursor: j['cursor'] as int,
+    changes: [for (final c in j['changes'] as List) SetKeyResult.fromJson(_map(c))],
+    approvalId: j['approval_id'] as String?,
+  );
+  Map<String, Object?> toJson() => {
+    'cursor': cursor,
+    'changes': [for (final c in changes) c.toJson()],
+    if (approvalId != null) 'approval_id': approvalId,
+  };
+}
+
+/// 監査ログの `result` / `approval`。未知の値もそのまま持つ。
+abstract final class AuditResult {
+  static const ok = 'ok';
+  static const rejected = 'rejected';
+  static const blocked = 'blocked';
+  static const failed = 'failed';
+  static const expired = 'expired';
+}
+
+/// §4.27 AuditEntry（監査ログの1行）。
+class AuditEntry {
+  const AuditEntry({
+    required this.at,
+    required this.caller,
+    required this.command,
+    required this.summary,
+    required this.result,
+    required this.approval,
+    required this.changedCount,
+    required this.changes,
+    this.approvalId,
+    this.historyId,
+    this.errorCode,
+    this.keyboardUid,
+  });
+  final String at;
+  final String caller;
+  final String command;
+  final String summary;
+  final String result;
+  final String approval;
+  final String? approvalId;
+  final int? historyId;
+  final String? errorCode;
+  final String? keyboardUid;
+  final int changedCount;
+  final List<KeyDiff> changes;
+
+  factory AuditEntry.fromJson(Map<String, Object?> j) => AuditEntry(
+    at: j['at'] as String,
+    caller: j['caller'] as String,
+    command: j['command'] as String,
+    summary: j['summary'] as String,
+    result: j['result'] as String,
+    approval: j['approval'] as String,
+    approvalId: j['approval_id'] as String?,
+    historyId: j['history_id'] as int?,
+    errorCode: j['error_code'] as String?,
+    keyboardUid: j['keyboard_uid'] as String?,
+    changedCount: j['changed_count'] as int,
+    changes: [for (final c in j['changes'] as List) KeyDiff.fromJson(_map(c))],
+  );
+  Map<String, Object?> toJson() => {
+    'at': at,
+    'caller': caller,
+    'command': command,
+    'summary': summary,
+    'result': result,
+    'approval': approval,
+    if (approvalId != null) 'approval_id': approvalId,
+    if (historyId != null) 'history_id': historyId,
+    if (errorCode != null) 'error_code': errorCode,
+    if (keyboardUid != null) 'keyboard_uid': keyboardUid,
+    'changed_count': changedCount,
+    'changes': [for (final c in changes) c.toJson()],
+  };
+}
+
+/// §4.27 `audit.list` の result（`entries` は古い順）。
+class AuditListResult {
+  const AuditListResult(this.entries);
+  final List<AuditEntry> entries;
+  factory AuditListResult.fromJson(Map<String, Object?> j) =>
+      AuditListResult([for (final e in j['entries'] as List) AuditEntry.fromJson(_map(e))]);
+  Map<String, Object?> toJson() => {
+    'entries': [for (final e in entries) e.toJson()],
+  };
+}
+
+/// `guardrail_blocked` の `error.data`（§4.22）。
+class GuardrailData {
+  const GuardrailData(this.findings);
+  final List<Finding> findings;
+  factory GuardrailData.fromJson(Map<String, Object?> j) =>
+      GuardrailData([for (final f in j['findings'] as List) Finding.fromJson(_map(f))]);
+  Map<String, Object?> toJson() => {
+    'findings': [for (final f in findings) f.toJson()],
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1389,6 +1732,8 @@ sealed class IpcEvent {
       MacroExecutedEvent.eventName => MacroExecutedEvent(MacroExecuted.fromJson(data)),
       ActionChangedEvent.eventName => ActionChangedEvent(ActionChanged.fromJson(data)),
       HistoryChangedEvent.eventName => HistoryChangedEvent(HistoryChanged.fromJson(data)),
+      ApprovalCreatedEvent.eventName => ApprovalCreatedEvent(Pending.fromJson(data)),
+      ApprovalResolvedEvent.eventName => ApprovalResolvedEvent(ApprovalResolved.fromJson(data)),
       _ => UnknownEvent(name, data),
     };
   }
@@ -1482,6 +1827,28 @@ class HistoryChangedEvent extends IpcEvent {
   Map<String, Object?> get data => change.toJson();
 }
 
+/// §5.9
+class ApprovalCreatedEvent extends IpcEvent {
+  const ApprovalCreatedEvent(this.pending);
+  static const eventName = 'approval.created';
+  final Pending pending;
+  @override
+  String get name => eventName;
+  @override
+  Map<String, Object?> get data => pending.toJson();
+}
+
+/// §5.10
+class ApprovalResolvedEvent extends IpcEvent {
+  const ApprovalResolvedEvent(this.resolved);
+  static const eventName = 'approval.resolved';
+  final ApprovalResolved resolved;
+  @override
+  String get name => eventName;
+  @override
+  Map<String, Object?> get data => resolved.toJson();
+}
+
 /// 知らないイベント（新しいデーモン）。無視してよい。
 class UnknownEvent extends IpcEvent {
   const UnknownEvent(this.name, this.data);
@@ -1514,4 +1881,10 @@ abstract final class IpcMethods {
   static const historyUndo = 'history.undo';
   static const historyRedo = 'history.redo';
   static const historyGoto = 'history.goto';
+  static const historyUndoNow = 'history.undo_now';
+  static const historyRedoNow = 'history.redo_now';
+  static const approvalList = 'approval.list';
+  static const approvalApprove = 'approval.approve';
+  static const approvalReject = 'approval.reject';
+  static const auditList = 'audit.list';
 }

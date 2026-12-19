@@ -64,6 +64,7 @@ void main() {
           final typed = switch (error.code) {
             IpcError.conflict => ApplyConflictData.fromJson(data).toJson(),
             IpcError.verifyFailed || IpcError.deviceError => ApplyPartialData.fromJson(data).toJson(),
+            IpcError.guardrailBlocked => GuardrailData.fromJson(data).toJson(),
             final c => fail('data の型が決まっていないコード: $c'),
           };
           expect(_deepEq(_reencode(typed), data), isTrue, reason: '$line');
@@ -94,6 +95,10 @@ void main() {
         IpcMethods.historyUndo ||
         IpcMethods.historyRedo ||
         IpcMethods.historyGoto => HistoryMoveResult.fromJson(result).toJson(),
+        IpcMethods.historyUndoNow || IpcMethods.historyRedoNow => HistoryWriteResult.fromJson(result).toJson(),
+        IpcMethods.approvalList => ApprovalListResult.fromJson(result).toJson(),
+        IpcMethods.approvalApprove || IpcMethods.approvalReject => ApprovalResolved.fromJson(result).toJson(),
+        IpcMethods.auditList => AuditListResult.fromJson(result).toJson(),
         final m => fail('id ${resp.id} の要求（$m）が requests.jsonl にありません'),
       };
       expect(_deepEq(_reencode(typed), result), isTrue, reason: '$line');

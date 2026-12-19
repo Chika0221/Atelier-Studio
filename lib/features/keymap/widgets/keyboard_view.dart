@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/agent_scope.dart';
 import '../../../app/motion.dart';
 import '../../../app/theme.dart';
 import '../../../core/ipc/messages.dart';
@@ -23,6 +24,7 @@ class KeyboardView extends StatelessWidget {
     required this.onSelect,
     this.enabled = true,
     this.preview,
+    this.agentKeys = const {},
   });
 
   final KeymapDraft draft;
@@ -33,6 +35,9 @@ class KeyboardView extends StatelessWidget {
 
   /// 重ねて表示する変更（[layer] のキーだけ。位置 → 変わったキー）。
   final Map<KeyPos, KeyDiff>? preview;
+
+  /// AI が書いたキー（[layer] の位置。AGENT の色の枠と印を付ける）。
+  final Set<KeyPos> agentKeys;
 
   @override
   Widget build(BuildContext context) {
@@ -61,6 +66,7 @@ class KeyboardView extends StatelessWidget {
                       label: table.describe(p.after),
                       selected: false,
                       previewing: true,
+                      agent: agentKeys.contains((row: k.row, col: k.col)),
                       enabled: enabled,
                       unit: unit,
                       tooltip: '(${k.row}, ${k.col})  ${table.qmkName(p.before)} → ${table.qmkName(p.after)}（履歴）',
@@ -70,11 +76,13 @@ class KeyboardView extends StatelessWidget {
                       label: table.describe(draft.valueAt(layer, k.row, k.col)),
                       selected: selected == (row: k.row, col: k.col),
                       pending: draft.isPending(layer, k.row, k.col),
+                      agent: agentKeys.contains((row: k.row, col: k.col)),
                       enabled: enabled,
                       unit: unit,
                       tooltip:
                           '(${k.row}, ${k.col})  ${table.qmkName(draft.valueAt(layer, k.row, k.col))}'
-                          '${draft.isPending(layer, k.row, k.col) ? '（未適用）' : ''}',
+                          '${draft.isPending(layer, k.row, k.col) ? '（未適用）' : ''}'
+                          '${agentKeys.contains((row: k.row, col: k.col)) ? '（AI が変更）' : ''}',
                       onTap: () => onSelect((row: k.row, col: k.col)),
                     ),
                   }),
@@ -116,9 +124,13 @@ class KeyCap extends StatefulWidget {
     this.enabled = true,
     this.pending = false,
     this.previewing = false,
+    this.agent = false,
   });
 
   final KeycodeLabel label;
+
+  /// AI が書いたキー（AGENT の色の枠と「AI」の印。色だけに頼らない）。
+  final bool agent;
   final bool selected;
 
   /// 履歴の変更を重ねて表示しているキー（色と枠を変える）。
@@ -178,7 +190,9 @@ class _KeyCapState extends State<KeyCap> {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(radius),
-          border: widget.previewing
+          border: widget.agent
+              ? Border.all(color: AgentColors.of(scheme.brightness).accent, width: 2.5)
+              : widget.previewing
               ? Border.all(color: scheme.tertiary, width: 2.5)
               : widget.pending
               ? Border.all(color: sel ? scheme.onPrimaryContainer : scheme.primary, width: 2.5)
@@ -226,6 +240,37 @@ class _KeyCapState extends State<KeyCap> {
         child: cap,
       ),
     );
+
+    if (widget.agent) {
+      final c = AgentColors.of(scheme.brightness);
+      cap = Stack(
+        clipBehavior: Clip.none,
+        children: [
+          cap,
+          Positioned(
+            top: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: Container(
+                color: c.accent,
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Text(
+                  'AI',
+                  style: TextStyle(
+                    color: c.onAccent,
+                    fontFamily: 'monospace',
+                    fontSize: math.max(8, widget.unit * 0.15),
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
 
     return Semantics(
       button: true,

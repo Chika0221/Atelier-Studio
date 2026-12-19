@@ -6,11 +6,17 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../data/daemon_connection.dart';
 import '../data/keyboard_repository.dart';
+import '../features/agent/agent_controller.dart';
+import '../features/agent/approval_dialog.dart';
+import '../features/agent/audit_page.dart';
+import '../features/agent/widgets/agent_widgets.dart';
 import '../features/keymap/draft_dialogs.dart';
+import '../features/keymap/keymap_controller.dart';
 import '../features/keymap/keymap_page.dart';
 import '../features/macros/macros_page.dart';
 import '../features/settings/diagnostics/diagnostics_page.dart';
 import '../shared/widgets/window_title_bar.dart';
+import 'agent_scope.dart';
 import 'motion.dart';
 
 /// サイドバー（NavigationRail）＋コンテンツ領域の外枠。
@@ -27,7 +33,7 @@ class Shell extends ConsumerStatefulWidget {
 class _ShellState extends ConsumerState<Shell> {
   int _index = 0;
 
-  static const _pages = <Widget>[KeymapPage(), MacrosPage(), DiagnosticsPage()];
+  static const _pages = <Widget>[KeymapPage(), MacrosPage(), DiagnosticsPage(), AuditPage()];
 
   /// キーマップ画面の位置。ここから離れるときに未適用の下書きを確かめる。
   static const _keymapIndex = 0;
@@ -68,9 +74,25 @@ class _ShellState extends ConsumerState<Shell> {
     if (mounted) setState(() => _index = i);
   }
 
+  /// バナーの［元に戻す］。AI が書いた項目の1つ前の時点を、キーマップ画面で下書きとして開く（書き込みは［適用］まで起きない）。
+  Future<void> _undoAgent(int entryId) async {
+    if (_index != _keymapIndex) setState(() => _index = _keymapIndex);
+    final draft = ref.read(keymapControllerProvider).draft;
+    if (draft != null && draft.isNotEmpty && !draft.isPureJump) {
+      if (!await confirmDiscard(context, draft.count)) return;
+    }
+    final ok = await ref.read(keymapControllerProvider.notifier).openBeforeEntry(entryId);
+    if (ok) ref.read(agentControllerProvider.notifier).dismissBanner();
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final agent = ref.watch(agentControllerProvider);
+    ref.listen(agentControllerProvider.select((s) => s.notice), (prev, n) {
+      if (n == null || n.seq == prev?.seq) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(n.message)));
+    });
     final conn = ref.watch(daemonConnectionProvider);
     final kb = ref.watch(keyboardStatusProvider);
     final spatial = SpringMotion.defaultSpatial;
@@ -82,58 +104,86 @@ class _ShellState extends ConsumerState<Shell> {
       _ => (scheme.error, 'デーモン未接続'),
     };
 
-    return Scaffold(
-      body: Column(
+    final trailing = Padding(
+      padding: const EdgeInsets.only(right: 12),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          if (widget.showTitleBar)
-            WindowTitleBar(
-              title: 'Atelier Studio',
-              onClose: _close,
-              trailing: Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: _StatusPill(color: statusColor, text: statusText),
+          PendingCountChip(count: agent.pending.length, onPressed: () => showApprovalDialog(context)),
+          if (agent.pending.isNotEmpty) const SizedBox(width: 8),
+          _StatusPill(color: statusColor, text: statusText),
+        ],
+      ),
+    );
+
+    // 承認待ちがあるか AI が書いた直後は、ウィンドウ全体を AGENT の状態（アクセントの補色・点線の枠・ラベル）にする
+    return AgentScope(
+      active: agent.active,
+      fill: true,
+      labelOverlap: false,
+      padding: const EdgeInsets.all(4),
+      child: Scaffold(
+        body: Column(
+          children: [
+            if (widget.showTitleBar)
+              WindowTitleBar(title: 'Atelier Studio', onClose: _close, trailing: trailing)
+            else
+              Align(
+                alignment: Alignment.centerRight,
+                child: Padding(padding: const EdgeInsets.only(top: 4), child: trailing),
+              ),
+            if (agent.banner case final banner?)
+              AgentBannerBar(
+                banner: banner,
+                onUndo: () => _undoAgent(banner.entryId),
+                onDismiss: ref.read(agentControllerProvider.notifier).dismissBanner,
+              ),
+            Expanded(
+              child: Row(
+                children: [
+                  NavigationRail(
+                    selectedIndex: _index,
+                    onDestinationSelected: _select,
+                    groupAlignment: -0.9,
+                    destinations: const [
+                      NavigationRailDestination(
+                        icon: Icon(Icons.keyboard_outlined),
+                        selectedIcon: Icon(Icons.keyboard_rounded),
+                        label: Text('キーマップ'),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.bolt_outlined),
+                        selectedIcon: Icon(Icons.bolt_rounded),
+                        label: Text('マクロ'),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.monitor_heart_outlined),
+                        selectedIcon: Icon(Icons.monitor_heart_rounded),
+                        label: Text('診断'),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.fact_check_outlined),
+                        selectedIcon: Icon(Icons.fact_check_rounded),
+                        label: Text('監査ログ'),
+                      ),
+                    ],
+                  ),
+                  Expanded(
+                    child: AnimatedSwitcher(
+                      duration: spatial.duration,
+                      switchInCurve: spatial.curve,
+                      transitionBuilder: (child, anim) => FadeTransition(
+                        opacity: anim,
+                        child: ScaleTransition(scale: Tween(begin: 0.98, end: 1.0).animate(anim), child: child),
+                      ),
+                      child: KeyedSubtree(key: ValueKey(_index), child: _pages[_index]),
+                    ),
+                  ),
+                ],
               ),
             ),
-          Expanded(
-            child: Row(
-              children: [
-                NavigationRail(
-                  selectedIndex: _index,
-                  onDestinationSelected: _select,
-                  groupAlignment: -0.9,
-                  destinations: const [
-                    NavigationRailDestination(
-                      icon: Icon(Icons.keyboard_outlined),
-                      selectedIcon: Icon(Icons.keyboard_rounded),
-                      label: Text('キーマップ'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.bolt_outlined),
-                      selectedIcon: Icon(Icons.bolt_rounded),
-                      label: Text('マクロ'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.monitor_heart_outlined),
-                      selectedIcon: Icon(Icons.monitor_heart_rounded),
-                      label: Text('診断'),
-                    ),
-                  ],
-                ),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: spatial.duration,
-                    switchInCurve: spatial.curve,
-                    transitionBuilder: (child, anim) => FadeTransition(
-                      opacity: anim,
-                      child: ScaleTransition(scale: Tween(begin: 0.98, end: 1.0).animate(anim), child: child),
-                    ),
-                    child: KeyedSubtree(key: ValueKey(_index), child: _pages[_index]),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

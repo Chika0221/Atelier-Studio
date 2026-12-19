@@ -81,21 +81,28 @@ Future<bool> guardKeymapDraft(BuildContext context, WidgetRef ref) async {
 }
 
 /// 下書きしたキーが外で変わっていたとき、どちらを残すか聞く。下書きを残すなら `true`。
-Future<bool> askConflictChoice(BuildContext context, List<DraftConflict> conflicts, KeycodeTable table) async {
+///
+/// `byAgent` なら AI（CLI・エージェント）が先に変えたとき。同じ選び方で、文言だけ変える。
+Future<bool> askConflictChoice(
+  BuildContext context,
+  List<DraftConflict> conflicts,
+  KeycodeTable table, {
+  bool byAgent = false,
+}) async {
   final scheme = Theme.of(context).colorScheme;
   final keep = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
     builder: (ctx) => AlertDialog(
       icon: const Icon(Icons.sync_problem_rounded),
-      title: const Text('先に変更されています'),
+      title: Text(byAgent ? 'AI が先に変更しました' : '先に変更されています'),
       content: SizedBox(
         width: 420,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('下書きしたキーが、別の場所（Vial など）で変更されました。どちらを残しますか？'),
+            Text(byAgent ? '下書きしたキーを、AI が先に変更しました。どちらを残しますか？' : '下書きしたキーが、別の場所（Vial など）で変更されました。どちらを残しますか？'),
             const SizedBox(height: 12),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 220),
@@ -118,7 +125,7 @@ Future<bool> askConflictChoice(BuildContext context, List<DraftConflict> conflic
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('実機の値にする')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(byAgent ? 'AI の変更を残す' : '実機の値にする')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('下書きを残す')),
       ],
     ),
