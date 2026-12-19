@@ -8,19 +8,22 @@ import '../../../core/ipc/messages.dart';
 import '../../../core/keyboard/keyboard_geometry.dart';
 import '../../../core/keyboard/keycodes.dart';
 import '../keymap_controller.dart';
+import '../keymap_draft.dart';
 
 /// 配列図（vial.json の KLE の配置どおり）にキーキャップを並べる。
+///
+/// 表示するのは下書きの値。未適用のキーは枠で囲む。
 class KeyboardView extends StatelessWidget {
   const KeyboardView({
     super.key,
-    required this.data,
+    required this.draft,
     required this.layer,
     required this.selected,
     required this.onSelect,
     this.enabled = true,
   });
 
-  final KeymapData data;
+  final KeymapDraft draft;
   final int layer;
   final KeyPos? selected;
   final ValueChanged<KeyPos> onSelect;
@@ -28,6 +31,7 @@ class KeyboardView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final KeymapData data = draft.base;
     final keys = placeKeys(data.layout);
     final size = layoutSize(keys);
     final table = KeycodeTable(data.keycodeVersion);
@@ -54,12 +58,14 @@ class KeyboardView extends StatelessWidget {
                     k,
                     unit,
                     KeyCap(
-                      label: table.describe(data.keycodeAt(layer, k.row, k.col)),
+                      label: table.describe(draft.valueAt(layer, k.row, k.col)),
                       selected: selected == (row: k.row, col: k.col),
+                      pending: draft.isPending(layer, k.row, k.col),
                       enabled: enabled,
                       unit: unit,
                       tooltip:
-                          '(${k.row}, ${k.col})  ${table.qmkName(data.keycodeAt(layer, k.row, k.col))}',
+                          '(${k.row}, ${k.col})  ${table.qmkName(draft.valueAt(layer, k.row, k.col))}'
+                          '${draft.isPending(layer, k.row, k.col) ? '（未適用）' : ''}',
                       onTap: () => onSelect((row: k.row, col: k.col)),
                     ),
                   ),
@@ -102,10 +108,14 @@ class KeyCap extends StatefulWidget {
     required this.unit,
     this.tooltip,
     this.enabled = true,
+    this.pending = false,
   });
 
   final KeycodeLabel label;
   final bool selected;
+
+  /// 下書きにあって、まだ書き込んでいないキー（枠で囲む）。
+  final bool pending;
   final VoidCallback onTap;
   final double unit;
   final String? tooltip;
@@ -154,7 +164,11 @@ class _KeyCapState extends State<KeyCap> {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(radius),
-          border: unknown && !sel ? Border.all(color: scheme.tertiary, width: 1.5) : null,
+          border: widget.pending
+              ? Border.all(color: sel ? scheme.onPrimaryContainer : scheme.primary, width: 2.5)
+              : unknown && !sel
+              ? Border.all(color: scheme.tertiary, width: 1.5)
+              : null,
         ),
         child: AnimatedDefaultTextStyle(
           duration: effects.duration,

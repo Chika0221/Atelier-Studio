@@ -79,6 +79,15 @@ impl Broadcaster {
         self.clients.lock().unwrap().retain(|c| c.id != id);
     }
 
+    /// TCP を通さずにイベントを受け取る口を足す（デーモン本体のテスト用）。
+    ///
+    /// 受け取るのはエンコード済みの1行（改行なし）。id 0 はサーバーが振らない（1 から）ので衝突しない。
+    pub fn subscribe(&self) -> Receiver<String> {
+        let (tx, rx) = mpsc::channel();
+        self.add(Connection { id: 0, tx });
+        rx
+    }
+
     /// 接続数（テスト・ログ用）。
     pub fn len(&self) -> usize {
         self.clients.lock().unwrap().len()

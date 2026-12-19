@@ -4,8 +4,9 @@
 > 背景は仕様書 7.2.2「GUI ↔ デーモン」と `docs/directory-structure.md` §5。
 
 - プロトコルバージョン: **1**
-- 状態: 接続・診断・Vialモード・キーボード・キーマップ（全体の読み出しと1キー書き込み）。残りは §7 の TODO。
+- 状態: 接続・診断・Vialモード・キーボード・キーマップ（全体の読み出し・1キー書き込み・複数キーの［適用］）。残りは §7 の TODO。
 - 2026-12-18: §4.4〜§4.6・§5.3〜§5.4 を追加。**追加だけで既存の形は変えていない**ので、プロトコルバージョンは 1 のまま（古いデーモンは新しい要求に `unknown_method` を返す）。
+- 2026-12-19: §4.7 `keymap.apply` と、エラーオブジェクトの任意フィールド `data`（§6）を追加。これも追加だけなのでプロトコルバージョンは 1 のまま。
 
 ---
 
@@ -256,7 +257,54 @@ params: なし
 
 エラー: `invalid_params` / `not_connected` / `vial_mode_active` / `forbidden_keycode` / `conflict` / `verify_failed` / `device_error`
 
-> 上位仕様 7.3.2 は「下書き → ［適用］でまとめて書く」。本要求はその最小単位（1キー）で、［適用］は将来これを並べる形か、別の要求（`base_revision` 付き）で足す。
+> 上位仕様 7.3.2 の「下書き → ［適用］」は §4.7 `keymap.apply` を使う。本要求は CLI などから1キーだけ書く用に残している。
+
+### 4.7. `keymap.apply`
+
+**複数キー**をまとめて書く（上位仕様 7.3.2「下書きと［適用］」）。GUI の［適用］はこれを使う。
+食い違いの検出は**キーごとの `expected`** で行う（`base_revision` は使わない。デーモンはキーマップを持たないため）。
+
+デーモンの手順:
+
+1. **全件を検証する**。`changes` が空・同じ位置が2回以上・範囲外・配列図に無いキーなら `invalid_params`、`QK_BOOT` が1件でもあれば `forbidden_keycode`。どちらも**何も書かない**
+2. **全件を書く前に読む**（VIA `0x04`）。1件でも `expected` と違えば `conflict`（**何も書かない**）。`error.data.conflicts` に食い違ったキーを全部入れる
+3. `changes` の順に1件ずつ: 読んだ値が既に `keycode` なら書かない（`written: false`）。違えば書いて（VIA `0x05`）読み直し、一致を確かめる
+4. 途中で `verify_failed` / `device_error` になったら**そこで止める**（巻き戻さない）。`error.data` に、それまでに処理できたキー（`applied`）と止まったキー（`failed`）を入れる
+5. 実際に書いたキー（`written: true`）それぞれについて §5.4 を全接続に送る。**途中で止まった場合も、書けた分は送る**
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `changes` | Change[] | 書くキー（1件以上。同じ位置は1回だけ） |
+
+**Change**
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `layer` / `row` / `col` | int | 書く位置 |
+| `keycode` | int | 書くキーコード（0〜65535） |
+| `expected` | int | GUI が思っている今の値（読み込んだ実機の値）。手順 2 の照合に使う |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `changes` | Applied[] | `params.changes` と同じ順。形は §4.6 の result と同じ（`layer` / `row` / `col` / `before` / `after` / `written`） |
+
+エラー: `invalid_params` / `not_connected` / `vial_mode_active` / `forbidden_keycode` / `conflict` / `verify_failed` / `device_error`
+
+**エラーの `data`**（§6。無いこともあるので GUI は無くても動くこと）
+
+| `code` | `data` | 内容 |
+| --- | --- | --- |
+| `conflict` | `{"conflicts": Conflict[]}` | 食い違ったキー。Conflict = `layer` / `row` / `col` / `expected` / `actual`（読んだ値） |
+| `verify_failed` / `device_error` | `{"applied": Applied[], "failed": Pos}` | `applied` = 止まる前に処理できたキー（`written: false` を含む）。`failed` = 止まったキー（`layer` / `row` / `col`）。手順 2 の読み出し中に通信が切れたときも `applied: []` で入れる |
+
+```jsonc
+// 2件目の読み直しが一致しなかった（1件目は書けている）
+{"id":8,"error":{"code":"verify_failed","message":"…","data":{
+  "applied":[{"layer":0,"row":0,"col":0,"before":4,"after":41,"written":true}],
+  "failed":{"layer":0,"row":0,"col":1}}}}
+```
+
+> GUI は失敗したら `keymap.get` で読み直し、書けた分は実機側に入ったものとして下書きから外す。
 
 ---
 
@@ -284,7 +332,7 @@ Vialモードに入った / 抜けたとき。
 
 ### 5.4. `keymap.changed`
 
-`keymap.set_key` で書き込みが成功したとき（`written: true` のときだけ）。要求した接続を含む全接続に送る。
+`keymap.set_key` / `keymap.apply` で書き込みが成功したとき（`written: true` のキーだけ。`keymap.apply` は**書いたキー1個ごとに1回**送る）。要求した接続を含む全接続に送る。
 
 | data | 型 | 内容 |
 | --- | --- | --- |
@@ -295,6 +343,8 @@ Vialモードに入った / 抜けたとき。
 
 ## 6. エラーコード
 
+エラーオブジェクトは `code`・`message` に加えて、任意で `data`（object）を持てる（2026-12-19 追加）。中身は要求ごとに決める（今は §4.7 だけ）。知らない `data` は無視してよい。
+
 | `code` | 意味 |
 | --- | --- |
 | `unauthorized` | `hello` 前の要求、またはトークン不一致。デーモンは切断する |
@@ -304,9 +354,9 @@ Vialモードに入った / 抜けたとき。
 | `vial_mode_active` | Vialモード中のため実行できない（キーマップ書き込みなど） |
 | `not_connected` | キーボードが繋がっていない（見つからない・開けない・Vial 非対応） |
 | `device_error` | キーボードとの通信に失敗した（応答なし・抜けた・応答が不正） |
-| `conflict` | 書く前に読んだ値が、GUI の思っている値（`expected`）と違った。何も書いていない |
+| `conflict` | 書く前に読んだ値が、GUI の思っている値（`expected`）と違った。何も書いていない（`keymap.apply` は1件でも違えば全部書かない） |
 | `forbidden_keycode` | 本アプリからは書かせないキーコード（`QK_BOOT`）。何も書いていない |
-| `verify_failed` | 書いた後に読み直した値が、書いた値と一致しなかった |
+| `verify_failed` | 書いた後に読み直した値が、書いた値と一致しなかった（`keymap.apply` はそこで止める） |
 | `internal` | デーモン内部のエラー |
 
 ---
@@ -314,7 +364,8 @@ Vialモードに入った / 抜けたとき。
 ## 7. TODO（後で足す）
 
 - [x] キーマップ: レイヤー数 / 全体読み出し / 1キー書き込み（§4.5・§4.6）
-- [ ] キーマップ: 複数キーの［適用］（下書き・`base_revision`。上位 7.3.2）/ リセット / エンコーダ / レイアウトオプションの変更
+- [x] キーマップ: 複数キーの［適用］（キーごとの `expected` で照合。§4.7）
+- [ ] キーマップ: 適用済みの履歴（`history.*`・`history_changed`。上位 7.3.2）/ リセット / エンコーダ / レイアウトオプションの変更
 - [ ] モジュール: 4ベイの装着状態取得、挿抜イベント、入力値のライブイベント（購読制にするか）
 - [ ] レイヤー状態イベント（`0xC3` 由来）
 - [ ] プロファイル: 一覧 / 取得 / 保存 / 複製 / インポート・エクスポート

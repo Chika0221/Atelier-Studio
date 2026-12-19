@@ -33,6 +33,9 @@ pub enum ErrorCode {
 pub struct ErrorBody {
     pub code: ErrorCode,
     pub message: String,
+    /// 任意の補足（ipc.md §6、2026-12-19 追加）。中身は要求ごとに決める（[`ApplyConflictData`] など）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
 }
 
 impl ErrorBody {
@@ -40,7 +43,14 @@ impl ErrorBody {
         Self {
             code,
             message: message.into(),
+            data: None,
         }
+    }
+
+    /// `data` を付ける。
+    pub fn with_data<T: Serialize>(mut self, data: &T) -> Self {
+        self.data = Some(serde_json::to_value(data).expect("serialize"));
+        self
     }
 }
 
@@ -222,6 +232,59 @@ pub struct SetKeyResult {
     pub written: bool,
 }
 
+/// §4.7 Change（`keymap.apply` の1キーぶん）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyChange {
+    pub layer: u8,
+    pub row: u8,
+    pub col: u8,
+    pub keycode: u16,
+    pub expected: u16,
+}
+
+/// §4.7 `keymap.apply` の params。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyParams {
+    pub changes: Vec<ApplyChange>,
+}
+
+/// §4.7 `keymap.apply` の result。各要素の形は §4.6 の result と同じ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyResult {
+    pub changes: Vec<SetKeyResult>,
+}
+
+/// キーの位置（§4.7 の `failed` など）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyLocation {
+    pub layer: u8,
+    pub row: u8,
+    pub col: u8,
+}
+
+/// §4.7 Conflict（食い違ったキー1個）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyConflict {
+    pub layer: u8,
+    pub row: u8,
+    pub col: u8,
+    pub expected: u16,
+    pub actual: u16,
+}
+
+/// §4.7 `conflict` のときの `error.data`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyConflictData {
+    pub conflicts: Vec<KeyConflict>,
+}
+
+/// §4.7 途中で止まったとき（`verify_failed` / `device_error`）の `error.data`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyPartialData {
+    pub applied: Vec<SetKeyResult>,
+    pub failed: KeyLocation,
+}
+
 /// §5.4 `keymap.changed` の data。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyChanged {
@@ -241,6 +304,7 @@ pub const METHOD_VIAL_MODE_GET: &str = "vial_mode.get";
 pub const METHOD_KEYBOARD_GET: &str = "keyboard.get";
 pub const METHOD_KEYMAP_GET: &str = "keymap.get";
 pub const METHOD_KEYMAP_SET_KEY: &str = "keymap.set_key";
+pub const METHOD_KEYMAP_APPLY: &str = "keymap.apply";
 
 /// 要求（§4）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +315,7 @@ pub enum Request {
     KeyboardGet,
     KeymapGet,
     KeymapSetKey(SetKeyParams),
+    KeymapApply(ApplyParams),
 }
 
 impl Request {
@@ -262,6 +327,7 @@ impl Request {
             Self::KeyboardGet => METHOD_KEYBOARD_GET,
             Self::KeymapGet => METHOD_KEYMAP_GET,
             Self::KeymapSetKey(_) => METHOD_KEYMAP_SET_KEY,
+            Self::KeymapApply(_) => METHOD_KEYMAP_APPLY,
         }
     }
 
@@ -269,6 +335,7 @@ impl Request {
         match self {
             Self::Hello(p) => serde_json::to_value(p).expect("serialize"),
             Self::KeymapSetKey(p) => serde_json::to_value(p).expect("serialize"),
+            Self::KeymapApply(p) => serde_json::to_value(p).expect("serialize"),
             _ => Value::Object(Map::new()),
         }
     }
@@ -286,6 +353,7 @@ impl Request {
             METHOD_KEYBOARD_GET => Self::KeyboardGet,
             METHOD_KEYMAP_GET => Self::KeymapGet,
             METHOD_KEYMAP_SET_KEY => Self::KeymapSetKey(parse(params)?),
+            METHOD_KEYMAP_APPLY => Self::KeymapApply(parse(params)?),
             other => {
                 return Err(ErrorBody::new(
                     ErrorCode::UnknownMethod,

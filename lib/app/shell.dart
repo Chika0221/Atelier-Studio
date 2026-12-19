@@ -1,8 +1,12 @@
+import 'dart:ui' show AppExitResponse;
+
+import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../data/daemon_connection.dart';
 import '../data/keyboard_repository.dart';
+import '../features/keymap/draft_dialogs.dart';
 import '../features/keymap/keymap_page.dart';
 import '../features/settings/diagnostics/diagnostics_page.dart';
 import '../shared/widgets/window_title_bar.dart';
@@ -24,6 +28,45 @@ class _ShellState extends ConsumerState<Shell> {
 
   static const _pages = <Widget>[KeymapPage(), DiagnosticsPage()];
 
+  /// キーマップ画面の位置。ここから離れるときに未適用の下書きを確かめる。
+  static const _keymapIndex = 0;
+
+  /// OS からの終了要求（ウィンドウマネージャの閉じる・Alt+F4 など）を受ける。
+  late final AppLifecycleListener _lifecycle;
+
+  /// 「適用 / 破棄」を済ませて閉じるところ。もう一度聞かない。
+  bool _exitConfirmed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<AppExitResponse> _onExitRequested() async {
+    if (_exitConfirmed || !mounted) return AppExitResponse.exit;
+    return await guardKeymapDraft(context, ref) ? AppExitResponse.exit : AppExitResponse.cancel;
+  }
+
+  /// タイトルバーの閉じるボタン。
+  Future<void> _close() async {
+    if (!await guardKeymapDraft(context, ref)) return;
+    _exitConfirmed = true;
+    appWindow.close();
+  }
+
+  Future<void> _select(int i) async {
+    if (i == _index) return;
+    if (_index == _keymapIndex && !await guardKeymapDraft(context, ref)) return;
+    if (mounted) setState(() => _index = i);
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -44,6 +87,7 @@ class _ShellState extends ConsumerState<Shell> {
           if (widget.showTitleBar)
             WindowTitleBar(
               title: 'Atelier Studio',
+              onClose: _close,
               trailing: Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: _StatusPill(color: statusColor, text: statusText),
@@ -54,7 +98,7 @@ class _ShellState extends ConsumerState<Shell> {
               children: [
                 NavigationRail(
                   selectedIndex: _index,
-                  onDestinationSelected: (i) => setState(() => _index = i),
+                  onDestinationSelected: _select,
                   groupAlignment: -0.9,
                   destinations: const [
                     NavigationRailDestination(
