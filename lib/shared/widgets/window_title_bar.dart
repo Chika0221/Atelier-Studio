@@ -5,10 +5,13 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// 旧 `lib/widgets/custom_titlebar.dart` を Material の配色に合わせて置き換えたもの。
 class WindowTitleBar extends StatelessWidget {
-  const WindowTitleBar({super.key, required this.title, this.trailing});
+  const WindowTitleBar({super.key, required this.title, this.trailing, this.onClose});
 
   final String title;
   final Widget? trailing;
+
+  /// 閉じるボタンを押したとき。`null` ならすぐ閉じる（未適用の下書きを確かめたいときに渡す）。
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +55,7 @@ class WindowTitleBar extends StatelessWidget {
           ?trailing,
           MinimizeWindowButton(colors: colors),
           MaximizeWindowButton(colors: colors),
-          CloseWindowButton(colors: closeColors),
+          CloseWindowButton(colors: closeColors, onPressed: onClose),
         ],
       ),
     );

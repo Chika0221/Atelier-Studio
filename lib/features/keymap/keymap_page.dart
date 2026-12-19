@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -7,11 +8,16 @@ import '../../core/ipc/messages.dart';
 import '../../core/keyboard/keycodes.dart';
 import '../../data/keyboard_repository.dart';
 import '../home/connection_status.dart';
+import 'draft_dialogs.dart';
 import 'keycode_picker.dart';
 import 'keymap_controller.dart';
+import 'keymap_draft.dart';
 import 'widgets/keyboard_view.dart';
 
-/// ③ キーマップ画面: レイヤーごとの配列図、キーを選んでキーコードを選び、1キー書き込む。
+/// ③ キーマップ画面: レイヤーごとの配列図、キーを選んでキーコードを選ぶと下書きに入り、［適用］でまとめて書き込む。
+///
+/// ショートカット（上位仕様 7.3.2）: `Ctrl+S` 適用 / `Esc` 下書きの破棄（確認あり）/
+/// `Ctrl+Z` 戻す / `Ctrl+Shift+Z`・`Ctrl+Y` やり直す。
 class KeymapPage extends StatelessWidget {
   const KeymapPage({super.key});
 
@@ -19,17 +25,102 @@ class KeymapPage extends StatelessWidget {
   Widget build(BuildContext context) => const ConnectionGate(child: _KeymapBody());
 }
 
-class _KeymapBody extends ConsumerWidget {
+class _KeymapBody extends ConsumerStatefulWidget {
   const _KeymapBody();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_KeymapBody> createState() => _KeymapBodyState();
+}
+
+class _KeymapBodyState extends ConsumerState<_KeymapBody> {
+  /// ショートカットを受けるためのフォーカス。キーやキーコードを選んだら取り戻す。
+  final _focus = FocusNode(debugLabel: 'keymap');
+  bool _askingConflict = false;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _apply() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final iconColor = Theme.of(context).colorScheme.inversePrimary;
+    final outcome = await ref.read(keymapControllerProvider.notifier).apply();
+    showApplyOutcome(messenger, outcome, iconColor);
+  }
+
+  Future<void> _discard() async {
+    final st = ref.read(keymapControllerProvider);
+    final draft = st.draft;
+    if (draft == null || draft.isEmpty || st.applying) return;
+    if (await confirmDiscard(context, draft.count)) {
+      ref.read(keymapControllerProvider.notifier).discard();
+    }
+    _focus.requestFocus();
+  }
+
+  Future<void> _askConflicts(List<DraftConflict> conflicts, int keycodeVersion) async {
+    if (_askingConflict || conflicts.isEmpty) return;
+    _askingConflict = true;
+    try {
+      final keep = await askConflictChoice(context, conflicts, KeycodeTable(keycodeVersion));
+      ref.read(keymapControllerProvider.notifier).resolveConflicts(keepDraft: keep);
+    } finally {
+      _askingConflict = false;
+    }
+    // 答えている間に増えた分も聞く
+    if (!mounted) return;
+    final st = ref.read(keymapControllerProvider);
+    if (st.conflicts.isNotEmpty && st.data != null) {
+      await _askConflicts(st.conflicts, st.data!.keycodeVersion);
+    }
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance;
+    final ctrlKey = hw.isControlPressed || hw.isMetaPressed;
+    final key = event.logicalKey;
+    // 文字入力中（キーコードの検索欄）は、Ctrl+S 以外は入力欄に任せる
+    final inText = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
+    final ctrl = ref.read(keymapControllerProvider.notifier);
+
+    if (ctrlKey && key == LogicalKeyboardKey.keyS) {
+      if (event is KeyDownEvent) _apply();
+      return KeyEventResult.handled;
+    }
+    if (inText) return KeyEventResult.ignored;
+    if (ctrlKey && key == LogicalKeyboardKey.keyZ) {
+      hw.isShiftPressed ? ctrl.redo() : ctrl.undo();
+      return KeyEventResult.handled;
+    }
+    if (ctrlKey && key == LogicalKeyboardKey.keyY) {
+      ctrl.redo();
+      return KeyEventResult.handled;
+    }
+    if (!ctrlKey && key == LogicalKeyboardKey.escape && event is KeyDownEvent) {
+      final draft = ref.read(keymapControllerProvider).draft;
+      if (draft == null || draft.isEmpty) return KeyEventResult.ignored;
+      _discard();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(keymapControllerProvider.select((s) => s.conflicts), (_, conflicts) {
+      final data = ref.read(keymapControllerProvider).data;
+      if (conflicts.isNotEmpty && data != null) _askConflicts(conflicts, data.keycodeVersion);
+    });
     final st = ref.watch(keymapControllerProvider);
     final ctrl = ref.read(keymapControllerProvider.notifier);
     final kb = ref.watch(keyboardStatusProvider)?.keyboard;
-    final data = st.data;
+    final draft = st.draft;
+    final data = draft?.base;
 
-    if (data == null) {
+    if (draft == null || data == null) {
       if (st.error != null) {
         return StatusMessage(
           icon: Icons.error_outline_rounded,
@@ -46,46 +137,146 @@ class _KeymapBody extends ConsumerWidget {
     }
 
     final table = KeycodeTable(data.keycodeVersion);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 16, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _Header(keyboard: kb, data: data, state: st, onReload: ctrl.load),
-          const SizedBox(height: 12),
-          _LayerSelector(layers: data.layers, selected: st.layer, onSelected: ctrl.selectLayer),
-          const SizedBox(height: 12),
-          Expanded(
-            flex: 5,
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: KeyboardView(
-                  data: data,
-                  layer: st.layer,
-                  selected: st.selected,
-                  enabled: !st.writing,
-                  onSelect: (p) => ctrl.select(st.selected == p ? null : p),
+    return Focus(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: _onKey,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Header(keyboard: kb, data: data, state: st, onReload: ctrl.load),
+            const SizedBox(height: 12),
+            // 適用バーはレイヤー切り替えの右に置く（縦の余白を使わない）
+            Row(
+              children: [
+                Expanded(
+                  child: _LayerSelector(layers: data.layers, selected: st.layer, onSelected: ctrl.selectLayer),
+                ),
+                const SizedBox(width: 12),
+                _ApplyBar(state: st, onApply: _apply, onDiscard: _discard, onUndo: ctrl.undo, onRedo: ctrl.redo),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              flex: 5,
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: KeyboardView(
+                    draft: draft,
+                    layer: st.layer,
+                    selected: st.selected,
+                    enabled: !st.applying,
+                    onSelect: (p) {
+                      ctrl.select(st.selected == p ? null : p);
+                      _focus.requestFocus();
+                    },
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            flex: 4,
-            child: AnimatedSwitcher(
-              duration: SpringMotion.defaultSpatial.duration,
-              switchInCurve: SpringMotion.defaultSpatial.curve,
-              transitionBuilder: (child, anim) => FadeTransition(
-                opacity: anim,
-                child: SlideTransition(
-                  position: Tween(begin: const Offset(0, 0.06), end: Offset.zero).animate(anim),
-                  child: child,
+            const SizedBox(height: 12),
+            Expanded(
+              flex: 4,
+              child: AnimatedSwitcher(
+                duration: SpringMotion.defaultSpatial.duration,
+                switchInCurve: SpringMotion.defaultSpatial.curve,
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween(begin: const Offset(0, 0.06), end: Offset.zero).animate(anim),
+                    child: child,
+                  ),
                 ),
+                child: st.selected == null
+                    ? const _SelectHint(key: ValueKey('hint'))
+                    : _EditorPanel(
+                        key: const ValueKey('editor'),
+                        state: st,
+                        table: table,
+                        onPicked: () => _focus.requestFocus(),
+                      ),
               ),
-              child: st.selected == null
-                  ? const _SelectHint(key: ValueKey('hint'))
-                  : _EditorPanel(key: const ValueKey('editor'), state: st, table: table),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 適用バー: 「未適用 n キー」［破棄］［適用］と、下書きの戻す / やり直す。
+class _ApplyBar extends StatelessWidget {
+  const _ApplyBar({
+    required this.state,
+    required this.onApply,
+    required this.onDiscard,
+    required this.onUndo,
+    required this.onRedo,
+  });
+
+  final KeymapViewState state;
+  final VoidCallback onApply;
+  final VoidCallback onDiscard;
+  final VoidCallback onUndo;
+  final VoidCallback onRedo;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final draft = state.draft!;
+    final editable = state.editable;
+    final n = draft.count;
+    final (icon, message) = state.applying
+        ? (Icons.upload_rounded, '$n キーを書き込んでいます…')
+        : state.vialMode
+        ? (Icons.lock_rounded, 'Vialモード中は読み取り専用です')
+        : n == 0
+        ? (Icons.check_rounded, '未適用の変更はありません')
+        : (Icons.edit_note_rounded, '未適用 $n キー');
+
+    final effects = SpringMotion.defaultEffects;
+    final fg = n > 0 ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
+    return AnimatedContainer(
+      duration: effects.duration,
+      curve: effects.curve,
+      height: 48,
+      padding: const EdgeInsets.only(left: 16, right: 4),
+      decoration: ShapeDecoration(
+        color: n > 0 ? scheme.secondaryContainer : scheme.surfaceContainerHighest,
+        shape: const StadiumBorder(),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (state.applying)
+            const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5))
+          else
+            Icon(icon, size: 20, color: fg),
+          const SizedBox(width: 8),
+          Text(message, style: text.titleSmall?.copyWith(color: fg)),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: '戻す（Ctrl+Z）',
+            onPressed: editable && draft.canUndo ? onUndo : null,
+            icon: const Icon(Icons.undo_rounded),
+          ),
+          IconButton(
+            tooltip: 'やり直す（Ctrl+Shift+Z）',
+            onPressed: editable && draft.canRedo ? onRedo : null,
+            icon: const Icon(Icons.redo_rounded),
+          ),
+          TextButton(onPressed: !state.applying && n > 0 ? onDiscard : null, child: const Text('破棄')),
+          const SizedBox(width: 4),
+          Tooltip(
+            message: 'Ctrl+S',
+            child: FilledButton.icon(
+              onPressed: editable && n > 0 ? onApply : null,
+              icon: const Icon(Icons.save_rounded),
+              label: const Text('適用'),
             ),
           ),
         ],
@@ -128,14 +319,14 @@ class _Header extends StatelessWidget {
             ],
           ),
         ),
-        if (state.loading || state.writing)
+        if (state.loading || state.applying)
           const Padding(
             padding: EdgeInsets.only(right: 8),
             child: LoadingIndicator(constraints: BoxConstraints.tightFor(width: 40, height: 40)),
           ),
         IconButton.filledTonal(
           tooltip: 'キーボードから読み直す',
-          onPressed: state.loading || state.writing ? null : onReload,
+          onPressed: state.loading || state.applying ? null : onReload,
           icon: const Icon(Icons.refresh_rounded),
         ),
       ],
@@ -216,10 +407,7 @@ class _SelectHint extends StatelessWidget {
             const SizedBox(height: 12),
             Text('変えたいキーを選んでください', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
-            Text(
-              '書き込みは1キーずつ。書く前と後にキーボードから読み直して確かめます',
-              style: TextStyle(color: scheme.onSurfaceVariant),
-            ),
+            Text('選んだキーコードは下書きに入ります。［適用］（Ctrl+S）でまとめてキーボードに書き込みます', style: TextStyle(color: scheme.onSurfaceVariant)),
           ],
         ),
       ),
@@ -228,10 +416,13 @@ class _SelectHint extends StatelessWidget {
 }
 
 class _EditorPanel extends ConsumerWidget {
-  const _EditorPanel({super.key, required this.state, required this.table});
+  const _EditorPanel({super.key, required this.state, required this.table, required this.onPicked});
 
   final KeymapViewState state;
   final KeycodeTable table;
+
+  /// キーコードを選んだ後（フォーカスをショートカット用に戻す）。
+  final VoidCallback onPicked;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -239,6 +430,7 @@ class _EditorPanel extends ConsumerWidget {
     final text = Theme.of(context).textTheme;
     final sel = state.selected!;
     final current = state.selectedKeycode!;
+    final base = state.selectedBaseKeycode!;
     final label = table.describe(current);
     final data = state.data!;
 
@@ -263,6 +455,13 @@ class _EditorPanel extends ConsumerWidget {
                     '${table.qmkName(current)}  ${formatKeycode(current)}',
                     style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                   ),
+                  if (current != base) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '未適用（実機は ${table.qmkName(base)}）',
+                      style: text.bodySmall?.copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
+                    ),
+                  ],
                   if (!label.known) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -285,72 +484,13 @@ class _EditorPanel extends ConsumerWidget {
                 table: table,
                 layers: data.layers,
                 current: current,
-                enabled: !state.writing,
-                onPick: (entry) => _confirmAndWrite(context, ref, entry, current),
+                enabled: state.editable,
+                onPick: (entry) {
+                  ref.read(keymapControllerProvider.notifier).edit(entry.code);
+                  onPicked();
+                },
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _confirmAndWrite(BuildContext context, WidgetRef ref, KeycodeEntry entry, int current) async {
-    final sel = state.selected!;
-    final messenger = ScaffoldMessenger.of(context);
-    final iconColor = Theme.of(context).colorScheme.inversePrimary;
-    if (entry.code == current) {
-      messenger.showSnackBar(const SnackBar(content: Text('既に同じキーコードです')));
-      return;
-    }
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        icon: const Icon(Icons.save_as_rounded),
-        title: const Text('キーボードに書き込みますか？'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('レイヤー ${state.layer} の (${sel.row}, ${sel.col}) を書き換えます。EEPROM に保存され、すぐに効きます。'),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Column(
-                  children: [KeyCapPreview(label: table.describe(current)), Text(table.qmkName(current))],
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: Icon(Icons.arrow_forward_rounded),
-                ),
-                Column(
-                  children: [
-                    KeyCapPreview(label: KeycodeLabel(entry.label), highlighted: true),
-                    Text(entry.qmkId),
-                  ],
-                ),
-              ],
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('やめる')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('書き込む')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    final outcome = await ref.read(keymapControllerProvider.notifier).write(entry.code);
-    messenger.showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Icon(
-              outcome.ok ? Icons.check_circle_rounded : Icons.error_rounded,
-              color: iconColor,
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Text(outcome.message)),
           ],
         ),
       ),

@@ -1,0 +1,127 @@
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/keyboard/keycodes.dart';
+import 'keymap_controller.dart';
+import 'keymap_draft.dart';
+
+/// ［適用］の結果をスナックバーで出す。
+void showApplyOutcome(ScaffoldMessengerState messenger, ApplyOutcome outcome, Color iconColor) {
+  messenger.showSnackBar(
+    SnackBar(
+      content: Row(
+        children: [
+          Icon(outcome.ok ? Icons.check_circle_rounded : Icons.error_rounded, color: iconColor),
+          const SizedBox(width: 12),
+          Expanded(child: Text(outcome.message)),
+        ],
+      ),
+    ),
+  );
+}
+
+/// 下書きを捨ててよいか（`Esc`）。
+Future<bool> confirmDiscard(BuildContext context, int count) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.delete_sweep_rounded),
+      title: const Text('下書きを破棄しますか？'),
+      content: Text('未適用の $count キーの変更を捨てます。キーボードには何も書き込みません。'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('破棄')),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+enum _LeaveChoice { apply, discard }
+
+/// 下書きを持ったまま画面を離れる・ウィンドウを閉じるときに「適用 / 破棄 / キャンセル」を聞く。
+///
+/// 離れてよければ `true`（下書きが無い・適用できた・破棄した）。
+Future<bool> guardKeymapDraft(BuildContext context, WidgetRef ref) async {
+  final st = ref.read(keymapControllerProvider);
+  final draft = st.draft;
+  if (draft == null || draft.isEmpty) return true;
+  final messenger = ScaffoldMessenger.of(context);
+  final iconColor = Theme.of(context).colorScheme.inversePrimary;
+  final readOnly = st.vialMode || st.applying;
+
+  final choice = await showDialog<_LeaveChoice>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.edit_note_rounded),
+      title: const Text('未適用の変更があります'),
+      content: Text('${draft.count} キーの変更をまだキーボードに書き込んでいません。'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('キャンセル')),
+        TextButton(onPressed: () => Navigator.pop(ctx, _LeaveChoice.discard), child: const Text('破棄')),
+        FilledButton(
+          onPressed: readOnly ? null : () => Navigator.pop(ctx, _LeaveChoice.apply),
+          child: const Text('適用'),
+        ),
+      ],
+    ),
+  );
+  final ctrl = ref.read(keymapControllerProvider.notifier);
+  switch (choice) {
+    case _LeaveChoice.discard:
+      ctrl.discard();
+      return true;
+    case _LeaveChoice.apply:
+      final outcome = await ctrl.apply();
+      showApplyOutcome(messenger, outcome, iconColor);
+      return outcome.ok && (ref.read(keymapControllerProvider).draft?.isEmpty ?? true);
+    case null:
+      return false;
+  }
+}
+
+/// 下書きしたキーが外で変わっていたとき、どちらを残すか聞く。下書きを残すなら `true`。
+Future<bool> askConflictChoice(BuildContext context, List<DraftConflict> conflicts, KeycodeTable table) async {
+  final scheme = Theme.of(context).colorScheme;
+  final keep = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.sync_problem_rounded),
+      title: const Text('先に変更されています'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('下書きしたキーが、別の場所（Vial など）で変更されました。どちらを残しますか？'),
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 220),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final c in conflicts)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Text(
+                        'レイヤー ${c.key.layer} (${c.key.row}, ${c.key.col}): '
+                        '下書き ${table.qmkName(c.draft)} ／ 実機 ${table.qmkName(c.newBase)}',
+                        style: TextStyle(color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('実機の値にする')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('下書きを残す')),
+      ],
+    ),
+  );
+  return keep ?? true;
+}

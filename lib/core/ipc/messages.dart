@@ -30,10 +30,13 @@ class IpcRequest {
 
 /// エラー（ipc.md §6）。`code` は未知の値もそのまま持つ。
 class IpcError implements Exception {
-  const IpcError(this.code, this.message);
+  const IpcError(this.code, this.message, [this.data]);
 
   final String code;
   final String message;
+
+  /// 任意の補足（2026-12-19 追加）。中身は要求ごと（§4.7 の [ApplyConflictData] / [ApplyPartialData]）。
+  final Map<String, Object?>? data;
 
   static const unauthorized = 'unauthorized';
   static const versionMismatch = 'version_mismatch';
@@ -47,10 +50,16 @@ class IpcError implements Exception {
   static const verifyFailed = 'verify_failed';
   static const internal = 'internal';
 
-  factory IpcError.fromJson(Map<String, Object?> json) =>
-      IpcError(json['code'] as String, json['message'] as String? ?? '');
+  factory IpcError.fromJson(Map<String, Object?> json) {
+    final data = json['data'];
+    return IpcError(
+      json['code'] as String,
+      json['message'] as String? ?? '',
+      data is Map ? data.cast<String, Object?>() : null,
+    );
+  }
 
-  Map<String, Object?> toJson() => {'code': code, 'message': message};
+  Map<String, Object?> toJson() => {'code': code, 'message': message, if (data != null) 'data': data};
 
   @override
   String toString() => 'IpcError($code): $message';
@@ -72,10 +81,7 @@ class IpcResponse {
     return IpcResponse.ok(id, json['result'] as Object);
   }
 
-  Map<String, Object?> toJson() => {
-    'id': id,
-    if (error != null) 'error': error!.toJson() else 'result': result,
-  };
+  Map<String, Object?> toJson() => {'id': id, if (error != null) 'error': error!.toJson() else 'result': result};
 }
 
 /// 1 行のメッセージが要求・応答・イベントのどれか（ipc.md §2）。
@@ -178,8 +184,7 @@ enum KeyboardState {
   const KeyboardState(this.wire);
   final String wire;
 
-  static KeyboardState parse(String s) =>
-      values.firstWhere((v) => v.wire == s && v != unknown, orElse: () => unknown);
+  static KeyboardState parse(String s) => values.firstWhere((v) => v.wire == s && v != unknown, orElse: () => unknown);
 }
 
 /// §4.4 Keyboard。
@@ -396,8 +401,7 @@ class KeymapData {
     keycodeVersion: j['keycode_version'] as int,
     layout: KeyboardLayout.fromJson(_map(j['layout'])),
     keymap: [
-      for (final l in j['keymap'] as List)
-        [for (final r in l as List) (r as List).cast<int>()],
+      for (final l in j['keymap'] as List) [for (final r in l as List) (r as List).cast<int>()],
     ],
   );
 
@@ -433,13 +437,7 @@ class SetKeyParams {
     keycode: j['keycode'] as int,
     expected: j['expected'] as int,
   );
-  Map<String, Object?> toJson() => {
-    'layer': layer,
-    'row': row,
-    'col': col,
-    'keycode': keycode,
-    'expected': expected,
-  };
+  Map<String, Object?> toJson() => {'layer': layer, 'row': row, 'col': col, 'keycode': keycode, 'expected': expected};
 }
 
 /// §4.6 `keymap.set_key` の result。
@@ -477,6 +475,120 @@ class SetKeyResult {
   };
 }
 
+/// §4.7 Change（`keymap.apply` の1キーぶん）。
+class ApplyChange {
+  const ApplyChange({
+    required this.layer,
+    required this.row,
+    required this.col,
+    required this.keycode,
+    required this.expected,
+  });
+  final int layer;
+  final int row;
+  final int col;
+  final int keycode;
+  final int expected;
+
+  factory ApplyChange.fromJson(Map<String, Object?> j) => ApplyChange(
+    layer: j['layer'] as int,
+    row: j['row'] as int,
+    col: j['col'] as int,
+    keycode: j['keycode'] as int,
+    expected: j['expected'] as int,
+  );
+  Map<String, Object?> toJson() => {'layer': layer, 'row': row, 'col': col, 'keycode': keycode, 'expected': expected};
+}
+
+/// §4.7 `keymap.apply` の params。
+class ApplyParams {
+  const ApplyParams({required this.changes});
+  final List<ApplyChange> changes;
+
+  factory ApplyParams.fromJson(Map<String, Object?> j) =>
+      ApplyParams(changes: [for (final c in j['changes'] as List) ApplyChange.fromJson(_map(c))]);
+  Map<String, Object?> toJson() => {
+    'changes': [for (final c in changes) c.toJson()],
+  };
+}
+
+/// §4.7 `keymap.apply` の result。各要素の形は §4.6 の result と同じ。
+class ApplyResult {
+  const ApplyResult({required this.changes});
+  final List<SetKeyResult> changes;
+
+  factory ApplyResult.fromJson(Map<String, Object?> j) =>
+      ApplyResult(changes: [for (final c in j['changes'] as List) SetKeyResult.fromJson(_map(c))]);
+  Map<String, Object?> toJson() => {
+    'changes': [for (final c in changes) c.toJson()],
+  };
+}
+
+/// キーの位置（§4.7 の `failed` など）。
+class KeyLocation {
+  const KeyLocation({required this.layer, required this.row, required this.col});
+  final int layer;
+  final int row;
+  final int col;
+
+  factory KeyLocation.fromJson(Map<String, Object?> j) =>
+      KeyLocation(layer: j['layer'] as int, row: j['row'] as int, col: j['col'] as int);
+  Map<String, Object?> toJson() => {'layer': layer, 'row': row, 'col': col};
+}
+
+/// §4.7 Conflict（食い違ったキー1個）。
+class KeyConflict {
+  const KeyConflict({
+    required this.layer,
+    required this.row,
+    required this.col,
+    required this.expected,
+    required this.actual,
+  });
+  final int layer;
+  final int row;
+  final int col;
+  final int expected;
+  final int actual;
+
+  factory KeyConflict.fromJson(Map<String, Object?> j) => KeyConflict(
+    layer: j['layer'] as int,
+    row: j['row'] as int,
+    col: j['col'] as int,
+    expected: j['expected'] as int,
+    actual: j['actual'] as int,
+  );
+  Map<String, Object?> toJson() => {'layer': layer, 'row': row, 'col': col, 'expected': expected, 'actual': actual};
+}
+
+/// §4.7 `conflict` のときの `error.data`。
+class ApplyConflictData {
+  const ApplyConflictData({required this.conflicts});
+  final List<KeyConflict> conflicts;
+
+  factory ApplyConflictData.fromJson(Map<String, Object?> j) =>
+      ApplyConflictData(conflicts: [for (final c in j['conflicts'] as List) KeyConflict.fromJson(_map(c))]);
+  Map<String, Object?> toJson() => {
+    'conflicts': [for (final c in conflicts) c.toJson()],
+  };
+}
+
+/// §4.7 途中で止まったとき（`verify_failed` / `device_error`）の `error.data`。
+class ApplyPartialData {
+  const ApplyPartialData({required this.applied, required this.failed});
+  final List<SetKeyResult> applied;
+  final KeyLocation failed;
+
+  factory ApplyPartialData.fromJson(Map<String, Object?> j) => ApplyPartialData(
+    applied: [for (final c in j['applied'] as List) SetKeyResult.fromJson(_map(c))],
+    failed: KeyLocation.fromJson(_map(j['failed'])),
+  );
+  Map<String, Object?> toJson() => {
+    'applied': [for (final c in applied) c.toJson()],
+    'failed': failed.toJson(),
+  };
+}
+
 /// §5.4 `keymap.changed` の data。
 class KeyChanged {
   const KeyChanged({required this.layer, required this.row, required this.col, required this.keycode});
@@ -485,12 +597,8 @@ class KeyChanged {
   final int col;
   final int keycode;
 
-  factory KeyChanged.fromJson(Map<String, Object?> j) => KeyChanged(
-    layer: j['layer'] as int,
-    row: j['row'] as int,
-    col: j['col'] as int,
-    keycode: j['keycode'] as int,
-  );
+  factory KeyChanged.fromJson(Map<String, Object?> j) =>
+      KeyChanged(layer: j['layer'] as int, row: j['row'] as int, col: j['col'] as int, keycode: j['keycode'] as int);
   Map<String, Object?> toJson() => {'layer': layer, 'row': row, 'col': col, 'keycode': keycode};
 }
 
@@ -581,4 +689,5 @@ abstract final class IpcMethods {
   static const keyboardGet = 'keyboard.get';
   static const keymapGet = 'keymap.get';
   static const keymapSetKey = 'keymap.set_key';
+  static const keymapApply = 'keymap.apply';
 }

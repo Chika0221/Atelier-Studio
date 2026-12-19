@@ -5,11 +5,12 @@ import 'dart:io';
 import 'package:atelier_studio/core/ipc/messages.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-List<Map<String, Object?>> _lines(String name) => File('protocol/fixtures/$name')
-    .readAsLinesSync()
-    .where((l) => l.trim().isNotEmpty)
-    .map((l) => (jsonDecode(l) as Map).cast<String, Object?>())
-    .toList();
+List<Map<String, Object?>> _lines(String name) =>
+    File('protocol/fixtures/$name')
+        .readAsLinesSync()
+        .where((l) => l.trim().isNotEmpty)
+        .map((l) => (jsonDecode(l) as Map).cast<String, Object?>())
+        .toList();
 
 /// JSON の値として同じか（0 と 0.0 は同じとみなす）。
 bool _deepEq(Object? a, Object? b) {
@@ -40,6 +41,7 @@ void main() {
       final params = switch (req.method) {
         IpcMethods.hello => HelloParams.fromJson(req.params).toJson(),
         IpcMethods.keymapSetKey => SetKeyParams.fromJson(req.params).toJson(),
+        IpcMethods.keymapApply => ApplyParams.fromJson(req.params).toJson(),
         _ => req.params,
       };
       final out = IpcRequest(id: req.id, method: req.method, params: params).toJson();
@@ -52,7 +54,20 @@ void main() {
       expect(classifyMessage(line), IpcMessageKind.response);
       final resp = IpcResponse.fromJson(line);
       expect(_deepEq(_reencode(resp.toJson()), line), isTrue, reason: '$line');
-      if (resp.error != null) continue;
+      final error = resp.error;
+      if (error != null) {
+        // data があるものは決めた型で読める（ipc.md §4.7）
+        final data = error.data;
+        if (data != null) {
+          final typed = switch (error.code) {
+            IpcError.conflict => ApplyConflictData.fromJson(data).toJson(),
+            IpcError.verifyFailed || IpcError.deviceError => ApplyPartialData.fromJson(data).toJson(),
+            final c => fail('data の型が決まっていないコード: $c'),
+          };
+          expect(_deepEq(_reencode(typed), data), isTrue, reason: '$line');
+        }
+        continue;
+      }
 
       final result = (resp.result as Map).cast<String, Object?>();
       final typed = switch (methodById[resp.id]) {
@@ -62,6 +77,7 @@ void main() {
         IpcMethods.keyboardGet => KeyboardStatus.fromJson(result).toJson(),
         IpcMethods.keymapGet => KeymapData.fromJson(result).toJson(),
         IpcMethods.keymapSetKey => SetKeyResult.fromJson(result).toJson(),
+        IpcMethods.keymapApply => ApplyResult.fromJson(result).toJson(),
         final m => fail('id ${resp.id} の要求（$m）が requests.jsonl にありません'),
       };
       expect(_deepEq(_reencode(typed), result), isTrue, reason: '$line');
@@ -87,5 +103,22 @@ void main() {
     final st = KeyboardStatus.fromJson({'status': 'brand_new_state'});
     expect(st.state, KeyboardState.unknown);
     expect(st.toJson()['status'], 'brand_new_state');
+  });
+
+  test('error の data は任意で、無ければ書かない', () {
+    final plain = IpcError.fromJson({'code': 'conflict', 'message': 'x'});
+    expect(plain.data, isNull);
+    expect(plain.toJson().containsKey('data'), isFalse);
+    final withData = IpcError.fromJson({
+      'code': 'conflict',
+      'message': 'x',
+      'data': {
+        'conflicts': [
+          {'layer': 0, 'row': 1, 'col': 2, 'expected': 4, 'actual': 5},
+        ],
+      },
+    });
+    final c = ApplyConflictData.fromJson(withData.data!).conflicts.single;
+    expect((c.layer, c.row, c.col, c.expected, c.actual), (0, 1, 2, 4, 5));
   });
 }
