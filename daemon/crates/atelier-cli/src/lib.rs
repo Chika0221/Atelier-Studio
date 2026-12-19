@@ -1,0 +1,234 @@
+//! CLI `atelier`。デーモンの IPC（`protocol/ipc.md`）を話す薄いクライアント。**HID には触らない**。
+//!
+//! - [`caller`] — 呼び出し元（TTY の有無・`ATELIER_AGENT_SESSION`）の判定
+//! - [`client`] — `daemon.json` を読んで接続し、hello で申告する
+//! - [`yaml`] — キーマップの YAML（export / diff / apply の元）
+//! - [`commands`] — 各コマンド
+//! - [`error`] — エラーと終了コード
+//! - [`guide`] — `atelier guide`（エージェント向けの使い方。説明の本文はここに一本化）
+
+pub mod caller;
+pub mod client;
+pub mod commands;
+pub mod error;
+pub mod guide;
+pub mod yaml;
+
+use std::ffi::OsString;
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+
+use crate::caller::CallerInfo;
+use crate::commands::{CmdResult, Ctx};
+use crate::error::exit;
+
+const EXAMPLES: &str = "\
+使い方の例（エージェント向けの詳しい説明は `atelier guide`）:
+  atelier keymap export -o km.yaml   実機を YAML に書き出す（revision つき）
+  atelier keymap diff km.yaml        書いたらどうなるか・安全装置の結果を見る
+  atelier keymap apply km.yaml       差分だけ書く（非対話ならデスクトップの承認を待つ）
+  atelier undo                       直前の書き込みを戻す
+
+終了コード: 0 成功 / 1 その他 / 2 引数の誤り / 3 デーモンに繋がらない / 4 キーボードが無い /
+5 Vialモード中 / 6 承認が却下された / 7 承認待ちがタイムアウト / 8 安全装置に止められた / 9 競合";
+
+#[derive(Parser)]
+#[command(name = "atelier", version, about = "Atelier キーボードの CLI（デーモン経由でキーマップを読み書きする）", after_help = EXAMPLES)]
+struct Cli {
+    /// 機械向けの JSON で出力する（環境変数 ATELIER_OUTPUT=json でも切り替えられる）
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// 接続・Vialモード・承認待ち・変更履歴の状態
+    Status,
+    /// イベント（挿抜・キーマップの変更・承認結果など）を JSON Lines で流し続ける。打鍵の中身は流れない
+    Watch,
+    /// 監査ログ（誰が・いつ・何を変えたか）
+    #[command(
+        after_help = "例:\n  atelier log --limit 20\n  atelier log --since 2026-12-19T00:00:00Z --json"
+    )]
+    Log {
+        /// この時刻（RFC 3339、UTC）以降だけ
+        #[arg(long)]
+        since: Option<String>,
+        /// 新しい方から数えた件数（既定 100）
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// エージェント向けの使い方（Markdown）
+    Guide,
+    /// キーマップの操作
+    #[command(subcommand)]
+    Keymap(KeymapCmd),
+    /// 直前の書き込みを戻す（非対話でも承認は要らない）
+    #[command(after_help = "例:\n  atelier undo\n  atelier undo --yes")]
+    Undo {
+        /// 端末での y/N の確認を省く（非対話では無視される）
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// 戻した変更をやり直す（非対話ならデスクトップの承認を待つ）
+    Redo {
+        /// 端末での y/N の確認を省く（非対話では無視される）
+        #[arg(long, short)]
+        yes: bool,
+        /// 承認を待つ最大秒数（既定 120）
+        #[arg(long)]
+        timeout: Option<u32>,
+    },
+    /// 変更履歴の一覧
+    History {
+        /// 新しい方から数えた件数
+        #[arg(long)]
+        limit: Option<usize>,
+    },
+    /// 承認待ち（見るだけ。承認・却下はデスクトップの Atelier でする）
+    #[command(subcommand)]
+    Pending(PendingCmd),
+}
+
+#[derive(Subcommand)]
+enum PendingCmd {
+    /// 承認待ちの一覧
+    List,
+}
+
+#[derive(Subcommand)]
+enum KeymapCmd {
+    /// 実機のキーマップを YAML で書き出す（revision つき）
+    #[command(after_help = "例:\n  atelier keymap export -o km.yaml")]
+    Export {
+        /// 書き出すファイル（省略したら標準出力）
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// YAML と実機の差分を見る（書かない）。安全装置の結果も出る
+    #[command(after_help = "例:\n  atelier keymap diff km.yaml --json")]
+    Diff { file: PathBuf },
+    /// YAML との差分だけを書く。非対話ならデスクトップでの承認を待つ
+    #[command(
+        after_help = "例:\n  atelier keymap apply km.yaml\n  atelier keymap apply km.yaml --timeout 300"
+    )]
+    Apply {
+        file: PathBuf,
+        /// 端末での y/N の確認を省く（非対話では無視される）
+        #[arg(long, short)]
+        yes: bool,
+        /// 承認を待つ最大秒数（既定 120）
+        #[arg(long)]
+        timeout: Option<u32>,
+    },
+    /// 1キーだけ書き換える（内部的には1件の apply）
+    #[command(after_help = "例:\n  atelier keymap set 0 3,1 KC_LCTL")]
+    Set {
+        layer: u8,
+        /// `<row>,<col>`（マトリクス座標）
+        pos: String,
+        /// `KC_A` / `MO(1)` / `0x7E40`
+        keycode: String,
+        #[arg(long, short)]
+        yes: bool,
+        #[arg(long)]
+        timeout: Option<u32>,
+    },
+}
+
+/// 環境から読む値（テストで差し替える）。
+pub struct Env {
+    pub stdin_is_tty: bool,
+    pub agent_session: Option<String>,
+    pub output: Option<String>,
+    pub config_dir: Option<OsString>,
+}
+
+impl Env {
+    /// 本物の環境。
+    pub fn from_process() -> Self {
+        use std::io::IsTerminal;
+        Self {
+            stdin_is_tty: std::io::stdin().is_terminal(),
+            agent_session: std::env::var("ATELIER_AGENT_SESSION").ok(),
+            output: std::env::var("ATELIER_OUTPUT").ok(),
+            config_dir: std::env::var_os("ATELIER_CONFIG_DIR"),
+        }
+    }
+}
+
+/// 実行して終了コードを返す。
+pub fn run(
+    args: impl IntoIterator<Item = OsString>,
+    env: Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    input: &mut dyn BufRead,
+) -> i32 {
+    let cli = match Cli::try_parse_from(args) {
+        Ok(c) => c,
+        Err(e) => {
+            // --help / --version は成功、それ以外は引数の誤り（終了コード 2）
+            let code = if e.use_stderr() { exit::USAGE } else { exit::OK };
+            let text = e.to_string();
+            let _ = if e.use_stderr() {
+                write!(err, "{text}")
+            } else {
+                write!(out, "{text}")
+            };
+            return code;
+        }
+    };
+    let json = cli.json
+        || env
+            .output
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case("json"));
+    let Some(dir) = client::config_dir(env.config_dir.clone()) else {
+        let mut ctx_err = Vec::new();
+        let _ = writeln!(ctx_err, "設定ディレクトリが分かりません");
+        let _ = err.write_all(&ctx_err);
+        return exit::OTHER;
+    };
+    let mut ctx = Ctx {
+        json,
+        caller: CallerInfo::new(env.stdin_is_tty, env.agent_session.as_deref()),
+        dir,
+        out,
+        err,
+        input,
+    };
+    let result: CmdResult = match cli.command {
+        Cmd::Status => commands::status(&mut ctx),
+        Cmd::Watch => commands::watch(&mut ctx),
+        Cmd::Log { since, limit } => commands::log(&mut ctx, since, limit),
+        Cmd::Guide => commands::guide(&mut ctx),
+        Cmd::Keymap(KeymapCmd::Export { output }) => commands::keymap_export(&mut ctx, output),
+        Cmd::Keymap(KeymapCmd::Diff { file }) => commands::keymap_diff(&mut ctx, file),
+        Cmd::Keymap(KeymapCmd::Apply { file, yes, timeout }) => {
+            commands::keymap_apply(&mut ctx, file, yes, timeout)
+        }
+        Cmd::Keymap(KeymapCmd::Set {
+            layer,
+            pos,
+            keycode,
+            yes,
+            timeout,
+        }) => commands::keymap_set(&mut ctx, layer, pos, keycode, yes, timeout),
+        Cmd::Undo { yes } => commands::undo_redo(&mut ctx, false, yes, None),
+        Cmd::Redo { yes, timeout } => commands::undo_redo(&mut ctx, true, yes, timeout),
+        Cmd::History { limit } => commands::history(&mut ctx, limit),
+        Cmd::Pending(PendingCmd::List) => commands::pending_list(&mut ctx),
+    };
+    match result {
+        Ok(()) => exit::OK,
+        Err(e) => {
+            ctx.emit_error(&e);
+            e.exit
+        }
+    }
+}

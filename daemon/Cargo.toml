@@ -7,6 +7,7 @@ members = [
     "crates/atelier-hid",
     "crates/atelier-ipc",
     "crates/atelier-daemon",
+    "crates/atelier-cli",
 ]
 
 [workspace.package]
