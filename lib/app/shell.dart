@@ -8,6 +8,7 @@ import '../data/daemon_connection.dart';
 import '../data/keyboard_repository.dart';
 import '../features/keymap/draft_dialogs.dart';
 import '../features/keymap/keymap_page.dart';
+import '../features/macros/macros_page.dart';
 import '../features/settings/diagnostics/diagnostics_page.dart';
 import '../shared/widgets/window_title_bar.dart';
 import 'motion.dart';
@@ -26,7 +27,7 @@ class Shell extends ConsumerStatefulWidget {
 class _ShellState extends ConsumerState<Shell> {
   int _index = 0;
 
-  static const _pages = <Widget>[KeymapPage(), DiagnosticsPage()];
+  static const _pages = <Widget>[KeymapPage(), MacrosPage(), DiagnosticsPage()];
 
   /// キーマップ画面の位置。ここから離れるときに未適用の下書きを確かめる。
   static const _keymapIndex = 0;
@@ -105,6 +106,11 @@ class _ShellState extends ConsumerState<Shell> {
                       icon: Icon(Icons.keyboard_outlined),
                       selectedIcon: Icon(Icons.keyboard_rounded),
                       label: Text('キーマップ'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.bolt_outlined),
+                      selectedIcon: Icon(Icons.bolt_rounded),
+                      label: Text('マクロ'),
                     ),
                     NavigationRailDestination(
                       icon: Icon(Icons.monitor_heart_outlined),
