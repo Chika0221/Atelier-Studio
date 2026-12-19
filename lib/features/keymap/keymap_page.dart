@@ -12,12 +12,17 @@ import 'draft_dialogs.dart';
 import 'keycode_picker.dart';
 import 'keymap_controller.dart';
 import 'keymap_draft.dart';
+import 'keymap_history.dart';
+import 'widgets/history_panel.dart';
 import 'widgets/keyboard_view.dart';
 
 /// ③ キーマップ画面: レイヤーごとの配列図、キーを選んでキーコードを選ぶと下書きに入り、［適用］でまとめて書き込む。
 ///
 /// ショートカット（上位仕様 7.3.2）: `Ctrl+S` 適用 / `Esc` 下書きの破棄（確認あり）/
-/// `Ctrl+Z` 戻す / `Ctrl+Shift+Z`・`Ctrl+Y` やり直す。
+/// `Ctrl+Z` 戻す / `Ctrl+Shift+Z`・`Ctrl+Y` やり直す。戻す・やり直すは下書きの中を辿り、尽きたら適用済みの履歴へ続く
+/// （履歴の時点を下書きとして開くだけで、書き込みは［適用］まで起きない）。
+///
+/// 右側に履歴パネル（畳んで置く）。
 class KeymapPage extends StatelessWidget {
   const KeymapPage({super.key});
 
@@ -36,6 +41,13 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
   /// ショートカットを受けるためのフォーカス。キーやキーコードを選んだら取り戻す。
   final _focus = FocusNode(debugLabel: 'keymap');
   bool _askingConflict = false;
+
+  /// 履歴パネルを開いているか（既定は畳む）。
+  bool _historyOpen = false;
+
+  /// 履歴パネルでホバー中の項目と、その変わったキー（最初は一覧の先頭 8 件、読めたら全部）。
+  HistorySummary? _hover;
+  List<KeyDiff>? _hoverDiff;
 
   @override
   void dispose() {
@@ -58,6 +70,30 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
       ref.read(keymapControllerProvider.notifier).discard();
     }
     _focus.requestFocus();
+  }
+
+  /// 履歴の時点を下書きとして開く。手で変えた下書きがあれば、捨ててよいか先に聞く。
+  Future<void> _openHistory(int pos) async {
+    final draft = ref.read(keymapControllerProvider).draft;
+    if (draft != null && draft.isNotEmpty && !draft.isPureJump) {
+      if (!await confirmDiscard(context, draft.count)) {
+        _focus.requestFocus();
+        return;
+      }
+    }
+    await ref.read(keymapControllerProvider.notifier).openHistory(pos);
+    _focus.requestFocus();
+  }
+
+  Future<void> _onHover(HistorySummary? entry) async {
+    setState(() {
+      _hover = entry;
+      _hoverDiff = entry?.changes;
+    });
+    if (entry == null || entry.changedCount <= entry.changes.length) return;
+    final full = await ref.read(keymapControllerProvider.notifier).entryDiff(entry.id);
+    if (!mounted || _hover?.id != entry.id || full == null) return;
+    setState(() => _hoverDiff = full);
   }
 
   Future<void> _askConflicts(List<DraftConflict> conflicts, int keycodeVersion) async {
@@ -114,6 +150,11 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
       final data = ref.read(keymapControllerProvider).data;
       if (conflicts.isNotEmpty && data != null) _askConflicts(conflicts, data.keycodeVersion);
     });
+    ref.listen(keymapControllerProvider.select((s) => s.notice), (prev, notice) {
+      if (notice == null || notice.seq == prev?.seq) return;
+      final iconColor = Theme.of(context).colorScheme.inversePrimary;
+      showApplyOutcome(ScaffoldMessenger.of(context), ApplyOutcome(ok: false, message: notice.message), iconColor);
+    });
     final st = ref.watch(keymapControllerProvider);
     final ctrl = ref.read(keymapControllerProvider.notifier);
     final kb = ref.watch(keyboardStatusProvider)?.keyboard;
@@ -137,68 +178,136 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     }
 
     final table = KeycodeTable(data.keycodeVersion);
+    // ホバー中の履歴の項目を配列図に重ねる。表示中のレイヤーに無ければ、変わったキーのあるレイヤーを見せる
+    final hoverDiff = _hoverDiff ?? const <KeyDiff>[];
+    final shownLayer = hoverDiff.isEmpty || hoverDiff.any((d) => d.layer == st.layer)
+        ? st.layer
+        : hoverDiff.first.layer;
+    final preview = hoverDiff.isEmpty
+        ? null
+        : {
+            for (final d in hoverDiff)
+              if (d.layer == shownLayer) (row: d.row, col: d.col): d,
+          };
+    final main = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Header(
+          keyboard: kb,
+          data: data,
+          state: st,
+          onReload: ctrl.load,
+          historyOpen: _historyOpen,
+          onToggleHistory: () => setState(() {
+            _historyOpen = !_historyOpen;
+            if (!_historyOpen) {
+              _hover = null;
+              _hoverDiff = null;
+            }
+          }),
+        ),
+        const SizedBox(height: 12),
+        // 適用バーはレイヤー切り替えの右に置く（縦の余白を使わない）
+        Row(
+          children: [
+            Expanded(
+              child: _LayerSelector(layers: data.layers, selected: st.layer, onSelected: ctrl.selectLayer),
+            ),
+            const SizedBox(width: 12),
+            _ApplyBar(
+              state: st,
+              table: table,
+              onApply: _apply,
+              onDiscard: _discard,
+              onUndo: ctrl.undo,
+              onRedo: ctrl.redo,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          flex: 5,
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: KeyboardView(
+                draft: draft,
+                layer: shownLayer,
+                selected: shownLayer == st.layer ? st.selected : null,
+                enabled: !st.applying,
+                preview: preview,
+                onSelect: (p) {
+                  ctrl.select(st.selected == p ? null : p);
+                  _focus.requestFocus();
+                },
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          flex: 4,
+          child: AnimatedSwitcher(
+            duration: SpringMotion.defaultSpatial.duration,
+            switchInCurve: SpringMotion.defaultSpatial.curve,
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: SlideTransition(
+                position: Tween(begin: const Offset(0, 0.06), end: Offset.zero).animate(anim),
+                child: child,
+              ),
+            ),
+            child: st.selected == null
+                ? const _SelectHint(key: ValueKey('hint'))
+                : _EditorPanel(
+                    key: const ValueKey('editor'),
+                    state: st,
+                    table: table,
+                    onPicked: () => _focus.requestFocus(),
+                  ),
+          ),
+        ),
+      ],
+    );
+
+    final spatial = SpringMotion.defaultSpatial;
     return Focus(
       focusNode: _focus,
       autofocus: true,
       onKeyEvent: _onKey,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 0, 16, 16),
-        child: Column(
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _Header(keyboard: kb, data: data, state: st, onReload: ctrl.load),
-            const SizedBox(height: 12),
-            // 適用バーはレイヤー切り替えの右に置く（縦の余白を使わない）
-            Row(
-              children: [
-                Expanded(
-                  child: _LayerSelector(layers: data.layers, selected: st.layer, onSelected: ctrl.selectLayer),
-                ),
-                const SizedBox(width: 12),
-                _ApplyBar(state: st, onApply: _apply, onDiscard: _discard, onUndo: ctrl.undo, onRedo: ctrl.redo),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              flex: 5,
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: KeyboardView(
-                    draft: draft,
-                    layer: st.layer,
-                    selected: st.selected,
-                    enabled: !st.applying,
-                    onSelect: (p) {
-                      ctrl.select(st.selected == p ? null : p);
-                      _focus.requestFocus();
-                    },
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              flex: 4,
-              child: AnimatedSwitcher(
-                duration: SpringMotion.defaultSpatial.duration,
-                switchInCurve: SpringMotion.defaultSpatial.curve,
-                transitionBuilder: (child, anim) => FadeTransition(
-                  opacity: anim,
-                  child: SlideTransition(
-                    position: Tween(begin: const Offset(0, 0.06), end: Offset.zero).animate(anim),
-                    child: child,
-                  ),
-                ),
-                child: st.selected == null
-                    ? const _SelectHint(key: ValueKey('hint'))
-                    : _EditorPanel(
-                        key: const ValueKey('editor'),
-                        state: st,
-                        table: table,
-                        onPicked: () => _focus.requestFocus(),
+            Expanded(child: main),
+            // 履歴パネル（畳んで置く）。開くと右から幅が伸びる
+            AnimatedSize(
+              duration: spatial.duration,
+              curve: spatial.curve,
+              alignment: Alignment.centerLeft,
+              child: _historyOpen
+                  ? Padding(
+                      padding: const EdgeInsets.only(left: 12, top: 8),
+                      child: SizedBox(
+                        width: 320,
+                        child: HistoryPanel(
+                          timeline: st.history,
+                          supported: st.historySupported,
+                          table: table,
+                          openedAt: draft.historyCursor,
+                          enabled: st.editable && !st.historyBusy,
+                          onOpen: _openHistory,
+                          onHover: _onHover,
+                          onClose: () => setState(() {
+                            _historyOpen = false;
+                            _hover = null;
+                            _hoverDiff = null;
+                          }),
+                        ),
                       ),
-              ),
+                    )
+                  : const SizedBox.shrink(),
             ),
           ],
         ),
@@ -211,6 +320,7 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
 class _ApplyBar extends StatelessWidget {
   const _ApplyBar({
     required this.state,
+    required this.table,
     required this.onApply,
     required this.onDiscard,
     required this.onUndo,
@@ -218,6 +328,7 @@ class _ApplyBar extends StatelessWidget {
   });
 
   final KeymapViewState state;
+  final KeycodeTable table;
   final VoidCallback onApply;
   final VoidCallback onDiscard;
   final VoidCallback onUndo;
@@ -234,12 +345,25 @@ class _ApplyBar extends StatelessWidget {
         ? (Icons.upload_rounded, '$n キーを書き込んでいます…')
         : state.vialMode
         ? (Icons.lock_rounded, 'Vialモード中は読み取り専用です')
+        : draft.isHistoryJump
+        ? (Icons.history_rounded, n == 0 ? '履歴の時点（今と同じ）' : '履歴の時点・未適用 $n キー')
         : n == 0
         ? (Icons.check_rounded, '未適用の変更はありません')
         : (Icons.edit_note_rounded, '未適用 $n キー');
+    // 下書きの Undo / Redo が尽きたら、適用済みの履歴へ続く。ツールチップに戻す先を出す
+    final undoEntry = state.historyUndoEntry, redoEntry = state.historyRedoEntry;
+    final canUndo = editable && !state.historyBusy && (draft.canUndo || undoEntry != null);
+    final canRedo = editable && !state.historyBusy && (draft.canRedo || redoEntry != null);
+    final undoTip = !draft.canUndo && undoEntry != null
+        ? '戻す: ${describeHistory(undoEntry, table, reverse: true)}'
+        : '戻す（Ctrl+Z）';
+    final redoTip = !draft.canRedo && redoEntry != null
+        ? 'やり直す: ${describeHistory(redoEntry, table)}'
+        : 'やり直す（Ctrl+Shift+Z）';
 
     final effects = SpringMotion.defaultEffects;
     final fg = n > 0 ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
+    final busy = state.applying || state.historyBusy;
     return AnimatedContainer(
       duration: effects.duration,
       curve: effects.curve,
@@ -252,23 +376,15 @@ class _ApplyBar extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (state.applying)
+          if (busy)
             const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5))
           else
             Icon(icon, size: 20, color: fg),
           const SizedBox(width: 8),
           Text(message, style: text.titleSmall?.copyWith(color: fg)),
           const SizedBox(width: 4),
-          IconButton(
-            tooltip: '戻す（Ctrl+Z）',
-            onPressed: editable && draft.canUndo ? onUndo : null,
-            icon: const Icon(Icons.undo_rounded),
-          ),
-          IconButton(
-            tooltip: 'やり直す（Ctrl+Shift+Z）',
-            onPressed: editable && draft.canRedo ? onRedo : null,
-            icon: const Icon(Icons.redo_rounded),
-          ),
+          IconButton(tooltip: undoTip, onPressed: canUndo ? onUndo : null, icon: const Icon(Icons.undo_rounded)),
+          IconButton(tooltip: redoTip, onPressed: canRedo ? onRedo : null, icon: const Icon(Icons.redo_rounded)),
           TextButton(onPressed: !state.applying && n > 0 ? onDiscard : null, child: const Text('破棄')),
           const SizedBox(width: 4),
           Tooltip(
@@ -286,12 +402,21 @@ class _ApplyBar extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.keyboard, required this.data, required this.state, required this.onReload});
+  const _Header({
+    required this.keyboard,
+    required this.data,
+    required this.state,
+    required this.onReload,
+    required this.historyOpen,
+    required this.onToggleHistory,
+  });
 
   final KeyboardInfo? keyboard;
   final KeymapData data;
   final KeymapViewState state;
   final VoidCallback onReload;
+  final bool historyOpen;
+  final VoidCallback onToggleHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -328,6 +453,13 @@ class _Header extends StatelessWidget {
           tooltip: 'キーボードから読み直す',
           onPressed: state.loading || state.applying ? null : onReload,
           icon: const Icon(Icons.refresh_rounded),
+        ),
+        const SizedBox(width: 4),
+        IconButton.filledTonal(
+          tooltip: historyOpen ? '履歴パネルを閉じる' : '履歴パネルを開く',
+          isSelected: historyOpen,
+          onPressed: onToggleHistory,
+          icon: const Icon(Icons.history_rounded),
         ),
       ],
     );

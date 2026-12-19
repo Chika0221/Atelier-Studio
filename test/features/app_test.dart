@@ -1,10 +1,12 @@
 // 偽のデーモン（DaemonApi）で、接続状態ごとの表示と「キーを選ぶ → キーコードを選ぶ（下書き）→ ［適用］」を確かめる。
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:atelier_studio/app/studio_app.dart';
 import 'package:atelier_studio/core/ipc/connection_file.dart';
 import 'package:atelier_studio/core/ipc/messages.dart';
 import 'package:atelier_studio/data/daemon_connection.dart';
+import 'package:atelier_studio/features/keymap/keymap_history.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -20,6 +22,101 @@ class FakeDaemon implements DaemonApi {
   /// この位置への書き込みだけ読み直しが合わない（途中失敗の再現）。
   ({int layer, int row, int col})? failAt;
   final _events = StreamController<IpcEvent>.broadcast();
+
+  /// true なら history.* に答える（偽の履歴。false なら未対応のデーモンの振る舞い）。
+  bool historyEnabled = false;
+  final _history = <({int id, KeymapState before, KeymapState after})>[];
+
+  /// 現在地（0 = 一番古い項目より前）。
+  int cursor = 0;
+
+  KeymapState _state(KeymapData k) => KeymapState(
+    layers: k.layers,
+    rows: k.rows,
+    cols: k.cols,
+    keymap: [
+      for (final l in k.keymap)
+        [
+          for (final r in l) [...r],
+        ],
+    ],
+  );
+
+  HistorySummary _summary(({int id, KeymapState before, KeymapState after}) e) {
+    final diff = diffStates(e.before, e.after);
+    return HistorySummary(
+      id: e.id,
+      at: '2026-12-19T12:00:00+09:00',
+      source: HistorySource.gui,
+      target: 'keymap',
+      summary: '${diff.length} キー',
+      changedCount: diff.length,
+      changes: diff,
+    );
+  }
+
+  Object? _historyRequest(String method, Map<String, Object?> params) {
+    HistoryMoveResult move(int to, {HistorySummary? entry}) {
+      final at = to == 0 ? _history.first.before : _history.firstWhere((e) => e.id == to).after;
+      return HistoryMoveResult(cursor: to, keymap: at, entry: entry);
+    }
+
+    int idx(int pos) => pos == 0 ? -1 : _history.indexWhere((e) => e.id == pos);
+    switch (method) {
+      case IpcMethods.historyList:
+        return HistoryListResult(
+          keyboardUid: _kbInfo.keyboardUid,
+          cursor: cursor,
+          entries: [for (final e in _history) _summary(e)],
+        ).toJson();
+      case IpcMethods.historyGet:
+        final e = _history.firstWhere((e) => e.id == params['id']);
+        return HistoryGetResult(
+          HistoryEntry(
+            id: e.id,
+            at: '2026-12-19T12:00:00+09:00',
+            source: HistorySource.gui,
+            target: 'keymap',
+            summary: _summary(e).summary,
+            before: e.before.toJson(),
+            after: e.after.toJson(),
+          ),
+        ).toJson();
+      case IpcMethods.historyUndo:
+        final i = idx(cursor);
+        if (i < 0) throw const IpcError(IpcError.notFound, 'nothing to undo');
+        return move(i == 0 ? 0 : _history[i - 1].id, entry: _summary(_history[i])).toJson();
+      case IpcMethods.historyRedo:
+        final i = idx(cursor) + 1;
+        if (i >= _history.length) throw const IpcError(IpcError.notFound, 'nothing to redo');
+        return move(_history[i].id, entry: _summary(_history[i])).toJson();
+      case IpcMethods.historyGoto:
+        final pos = params['id'] as int;
+        if (pos != 0 && idx(pos) < 0) throw const IpcError(IpcError.notFound, 'no such position');
+        return move(pos).toJson();
+    }
+    throw IpcError(IpcError.unknownMethod, method);
+  }
+
+  /// 適用を履歴に残す（Redo 側は捨てる）。
+  void _record(KeymapData before, [int? gotoPos]) {
+    if (!historyEnabled || before.keymap.toString() == keymap!.keymap.toString()) return;
+    // 書いた結果がその位置の状態と同じなら、足さずに現在地を動かす（goto）
+    if (gotoPos != null) {
+      final at = gotoPos == 0 ? _history.first.before : _history.firstWhere((e) => e.id == gotoPos).after;
+      if (jsonEncode(at.toJson()) == jsonEncode(_state(keymap!).toJson())) {
+        cursor = gotoPos;
+        emit(HistoryChangedEvent(HistoryChanged(keyboardUid: _kbInfo.keyboardUid, cursor: cursor)));
+        return;
+      }
+    }
+    final i = _history.indexWhere((e) => e.id == cursor);
+    if (i + 1 < _history.length) _history.removeRange(i + 1, _history.length);
+    final id = (_history.isEmpty ? 0 : _history.last.id) + 1;
+    _history.add((id: id, before: _state(before), after: _state(keymap!)));
+    cursor = id;
+    emit(HistoryChangedEvent(HistoryChanged(keyboardUid: _kbInfo.keyboardUid, cursor: cursor)));
+  }
 
   void emit(IpcEvent e) => _events.add(e);
   final _done = Completer<void>();
@@ -38,6 +135,10 @@ class FakeDaemon implements DaemonApi {
   @override
   Future<Object> request(String method, [Map<String, Object?> params = const {}]) async {
     calls.add((method, params));
+    if (method.startsWith('history.')) {
+      if (!historyEnabled) throw IpcError(IpcError.unknownMethod, method);
+      return _historyRequest(method, params) as Object;
+    }
     switch (method) {
       case IpcMethods.keyboardGet:
         return keyboard.toJson();
@@ -54,7 +155,9 @@ class FakeDaemon implements DaemonApi {
         final p = SetKeyParams.fromJson(params);
         final before = keymap!.keycodeAt(p.layer, p.row, p.col);
         if (before != p.expected) throw const IpcError(IpcError.conflict, 'conflict');
+        final beforeAll = keymap!;
         keymap = keymap!.withKey(p.layer, p.row, p.col, p.keycode);
+        _record(beforeAll);
         return SetKeyResult(
           layer: p.layer,
           row: p.row,
@@ -65,6 +168,7 @@ class FakeDaemon implements DaemonApi {
         ).toJson();
       case IpcMethods.keymapApply:
         final p = ApplyParams.fromJson(params);
+        final beforeAll = keymap!;
         final conflicts = [
           for (final c in p.changes)
             if (keymap!.keycodeAt(c.layer, c.row, c.col) != c.expected)
@@ -106,6 +210,7 @@ class FakeDaemon implements DaemonApi {
             emit(KeymapChangedEvent(KeyChanged(layer: c.layer, row: c.row, col: c.col, keycode: c.keycode)));
           }
         }
+        _record(beforeAll, p.historyGoto);
         return ApplyResult(changes: done).toJson();
     }
     throw IpcError(IpcError.unknownMethod, method);
@@ -198,11 +303,11 @@ void main() {
     await _unmount(tester);
   });
 
-  Future<FakeDaemon> connectedApp(WidgetTester tester) async {
+  Future<FakeDaemon> connectedApp(WidgetTester tester, {bool history = false}) async {
     final fake = FakeDaemon(
       const KeyboardStatus(state: KeyboardState.connected, wireStatus: 'connected', keyboard: _kbInfo),
       keymap: _keymap(),
-    );
+    )..historyEnabled = history;
     await _pumpApp(tester, () async => fake);
     return fake;
   }
@@ -400,6 +505,109 @@ void main() {
     expect(writes(fake).length, 1);
     expect(find.text('未適用 1 キー'), findsNothing);
     expect(find.text('未適用の変更があります'), findsNothing);
+    await _unmount(tester);
+  });
+
+  List<String> historyCalls(FakeDaemon fake) => [
+    for (final c in fake.calls)
+      if (c.$1.startsWith('history.')) c.$1,
+  ];
+
+  testWidgets('適用すると履歴に残り、下書きが尽きたら適用済みの履歴へ続けて戻る・進む', (tester) async {
+    final fake = await connectedApp(tester, history: true);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    await tester.tap(find.text('適用'));
+    await settle(tester);
+    expect(fake.cursor, 1);
+
+    // 戻す先がツールチップに出る。下書きは空なので履歴へ続く（デーモンは書かない）
+    await tester.tap(find.byTooltip('戻す: L0 R0C0 KC_ESCAPE → KC_A'));
+    await settle(tester);
+    expect(historyCalls(fake), contains(IpcMethods.historyUndo));
+    expect(find.byTooltip('(0, 0)  KC_A（未適用）'), findsOneWidget);
+    expect(find.textContaining('履歴の時点'), findsOneWidget);
+    expect(writes(fake).length, 1);
+    expect(fake.cursor, 1);
+
+    // 進む = 現在地に戻るので下書きは空になる
+    await tester.tap(find.byTooltip('やり直す: L0 R0C0 KC_A → KC_ESCAPE'));
+    await settle(tester);
+    expect(find.byTooltip('(0, 0)  KC_ESCAPE'), findsOneWidget);
+    expect(find.textContaining('履歴の時点'), findsNothing);
+    expect(writes(fake).length, 1);
+    await _unmount(tester);
+  });
+
+  testWidgets('履歴パネル: 項目が並び、クリックで下書きとして開き、［適用］で現在地が動く', (tester) async {
+    final fake = await connectedApp(tester, history: true);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    await tester.tap(find.text('適用'));
+    await settle(tester);
+    await pick(tester, '(0, 1)  KC_B', 'KC_C', 'KC_C\n0x0006');
+    await tester.tap(find.text('適用'));
+    await settle(tester);
+    expect(fake.cursor, 2);
+
+    expect(find.text('L0 R0C1 KC_B → KC_C'), findsNothing);
+    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await settle(tester);
+    expect(find.text('L0 R0C0 KC_A → KC_ESCAPE'), findsOneWidget);
+    expect(find.text('L0 R0C1 KC_B → KC_C'), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget); // 現在地の印
+
+    // 1つ目の項目の時点 = 現在地から1つ戻るので history.undo。下書きとして開くだけ
+    await tester.tap(find.text('L0 R0C0 KC_A → KC_ESCAPE'));
+    await settle(tester);
+    expect(historyCalls(fake), contains(IpcMethods.historyUndo));
+    expect(find.byTooltip('(0, 1)  KC_B（未適用）'), findsOneWidget);
+    expect(fake.cursor, 2);
+    expect(writes(fake).length, 2);
+
+    // ［適用］で書くと、新しい1件ではなく現在地がその位置へ動く（goto）
+    await tester.tap(find.text('適用'));
+    await settle(tester);
+    expect(writes(fake).last.$2['history_goto'], 1);
+    expect(fake.cursor, 1);
+    expect(fake._history.length, 2, reason: 'Redo 側は残る');
+    await _unmount(tester);
+  });
+
+  testWidgets('キーボードが抜けても下書きを残し、同じ UID が戻ったら載せ直す', (tester) async {
+    final fake = await connectedApp(tester);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    expect(find.text('未適用 1 キー'), findsOneWidget);
+
+    fake.emit(const KeyboardChanged(KeyboardStatus(state: KeyboardState.notFound, wireStatus: 'not_found')));
+    await settle(tester);
+    fake.emit(
+      const KeyboardChanged(KeyboardStatus(state: KeyboardState.connected, wireStatus: 'connected', keyboard: _kbInfo)),
+    );
+    await settle(tester, 8);
+    expect(find.byTooltip('(0, 0)  KC_ESCAPE（未適用）'), findsOneWidget);
+    expect(find.text('未適用 1 キー'), findsOneWidget);
+    await _unmount(tester);
+  });
+
+  testWidgets('別の UID のキーボードに替わったら下書きを捨てる', (tester) async {
+    final fake = await connectedApp(tester);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+
+    fake.emit(const KeyboardChanged(KeyboardStatus(state: KeyboardState.notFound, wireStatus: 'not_found')));
+    await settle(tester);
+    const other = KeyboardInfo(
+      name: 'Other',
+      vendorId: 0xFEED,
+      productId: 2,
+      path: '/dev/hidraw8',
+      viaProtocol: 9,
+      vialProtocol: 6,
+      keyboardUid: 'aaaaaaaaaaaaaaaa',
+    );
+    fake.emit(
+      const KeyboardChanged(KeyboardStatus(state: KeyboardState.connected, wireStatus: 'connected', keyboard: other)),
+    );
+    await settle(tester, 8);
+    expect(find.textContaining('未適用 '), findsNothing);
     await _unmount(tester);
   });
 }
