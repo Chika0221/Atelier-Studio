@@ -41,7 +41,7 @@ Atelier Board は、4つのベイにモジュールを挿し替えて操作を�
 | デーモン | `daemon/` の Cargo workspace（`atelier-core` / `atelier-hid` / `atelier-ipc` / `atelier-daemon` の4 crate）。`atelier-platform` は未作成 |
 | HID | usage page `0xFF60` / usage `0x61` の列挙と Vial 応答による検出（VID/PID 非依存）、約2秒ごとの再列挙、VIA `0x01/0x02/0x04/0x05/0x11/0x12`、Vial `0xFE 00/01/02`（定義の取得・xz 展開）、vial.json の KLE 解釈 |
 | IPC | TCP ループバック + JSON Lines、接続ファイル `daemon.json` とトークン認証。要求 `hello` / `diagnostics.get` / `vial_mode.get` / `keyboard.get` / `keymap.get` / `keymap.set_key`、イベント `vial_mode.changed` / `diagnostics.changed` / `keyboard.changed` / `keymap.changed`（`protocol/ipc.md` §4・§5）。GUI 側クライアントは `lib/core/ipc/` |
-| キーマップ | 全レイヤーの読み出しと配列図の表示、1キー書き込み（書く前に読む → 書く → 読み直す。`QK_BOOT` は拒否）。下書き → ［適用］でまとめて書く機能は実装中 |
+| キーマップ | 全レイヤーの読み出しと配列図の表示、1キー書き込み（書く前に読む → 書く → 読み直す。`QK_BOOT` は拒否）。下書き → ［適用］でまとめて書く（`Ctrl+S`）、適用済みの変更履歴（デーモンが `history.json` に直近 50 件）と Undo / Redo・履歴パネルまで実装 |
 | 診断 | HID / udev / 音声（Linux は `pactl info`）の確認と GUI の診断画面。Windows の Core Audio の確認は未実装（`not_applicable` を返す） |
 | GUI | `lib/app/` のシェル（サイドバーは「キーマップ」「診断」の2画面）、`material_ui` による M3E の部品、`detent_ui` のトークンに合わせた配色、Kosugi Maru。状態管理は Riverpod（`hooks_riverpod`） |
 | マクロ | `<設定>/macros/<id>.atmacro`・`<設定>/actions/<id>/action.atact`（JSON）、承認記録 `approvals.json`（ハッシュ照合）、`macro.*` / `action.*` の plan → 承認 → apply と `macro.test`、イベント `macro.changed` / `macro.executed` / `action.changed`、GUI の④マクロ画面。OS 差分は `atelier-daemon` の `platform/`（Linux 実装・Windows は `unsupported`）。キーボードからの起動・モジュール操作子への割り当ては未実装 |
