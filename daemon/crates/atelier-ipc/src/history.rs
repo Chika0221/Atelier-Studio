@@ -183,4 +183,13 @@ pub struct HistoryMoveResult {
 pub struct HistoryChanged {
     pub keyboard_uid: String,
     pub cursor: u64,
+    /// 今回足した項目の出どころ（足したときだけ。2026-12-19 追加）。`cli` / `agent` のとき GUI は「AI が変更」を出す。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<HistorySource>,
+    /// 今回足した（または現在地を動かした先の）項目の id。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_id: Option<u64>,
+    /// 今回の項目で変わったキーの数。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_count: Option<u32>,
 }

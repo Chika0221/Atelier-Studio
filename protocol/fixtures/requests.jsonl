@@ -23,3 +23,11 @@
 {"id":203,"method":"history.redo","params":{}}
 {"id":204,"method":"history.goto","params":{"id":0}}
 {"id":205,"method":"keymap.apply","params":{"changes":[{"layer":0,"row":0,"col":0,"keycode":4,"expected":41}],"history_goto":0}}
+{"id":300,"method":"keymap.apply","params":{"changes":[{"layer":0,"row":1,"col":0,"keycode":44,"expected":224}],"dry_run":true,"base_revision":"9f3c2a1e5b7d4c80","command":"keymap diff km.yaml","wait_secs":120}}
+{"id":301,"method":"history.undo_now","params":{"command":"undo"}}
+{"id":302,"method":"history.redo_now","params":{"command":"redo","wait_secs":60}}
+{"id":303,"method":"approval.list","params":{}}
+{"id":304,"method":"approval.approve","params":{"id":"p1"}}
+{"id":305,"method":"approval.reject","params":{"id":"p2"}}
+{"id":306,"method":"audit.list","params":{"limit":50,"since":"2026-12-19T00:00:00Z"}}
+{"id":307,"method":"hello","params":{"token":"3f9c0000000000000000000000000000000000000000000000000000000000ab","protocol_version":1,"client":"atelier_cli","kind":"cli","interactive":false,"agent_session":true}}

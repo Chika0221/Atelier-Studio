@@ -9,7 +9,7 @@
 {"id":5,"result":{"status":"connected","keyboard":{"name":"Sample 2x3","manufacturer":"Fake","product":"Fake Vial Keyboard","vendor_id":65261,"product_id":1,"path":"/dev/hidraw3","via_protocol":9,"vial_protocol":6,"keyboard_uid":"1122334455667788"}}}
 {"id":5,"result":{"status":"not_found","message":"Vial キーボード（usage page 0xFF60）が見つかりません"}}
 {"id":5,"result":{"status":"permission_denied","message":"/dev/hidraw3 を開けません。udev ルールを確認してください"}}
-{"id":6,"result":{"layers":2,"rows":2,"cols":3,"keycode_version":6,"layout":{"keys":[{"row":0,"col":0,"x":0.0,"y":0.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0},{"row":0,"col":1,"x":1.0,"y":0.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0},{"row":0,"col":2,"x":2.0,"y":0.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0},{"row":1,"col":0,"x":0.0,"y":1.0,"w":1.5,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0,"layout_index":0,"layout_option":0},{"row":1,"col":1,"x":0.0,"y":1.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0,"layout_index":0,"layout_option":1},{"row":1,"col":2,"x":2.0,"y":1.0,"w":1.0,"h":1.0,"r":10.0,"rx":2.0,"ry":1.0}],"labels":[{"name":"Split Left","options":[]}],"choices":[0]},"keymap":[[[4,5,6],[224,44,40]],[[1,1,1],[1,1,0]]]}}
+{"id":6,"result":{"layers":2,"rows":2,"cols":3,"keycode_version":6,"layout":{"keys":[{"row":0,"col":0,"x":0.0,"y":0.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0},{"row":0,"col":1,"x":1.0,"y":0.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0},{"row":0,"col":2,"x":2.0,"y":0.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0},{"row":1,"col":0,"x":0.0,"y":1.0,"w":1.5,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0,"layout_index":0,"layout_option":0},{"row":1,"col":1,"x":0.0,"y":1.0,"w":1.0,"h":1.0,"r":0.0,"rx":0.0,"ry":0.0,"layout_index":0,"layout_option":1},{"row":1,"col":2,"x":2.0,"y":1.0,"w":1.0,"h":1.0,"r":10.0,"rx":2.0,"ry":1.0}],"labels":[{"name":"Split Left","options":[]}],"choices":[0]},"keymap":[[[4,5,6],[224,44,40]],[[1,1,1],[1,1,0]]],"revision":"9f3c2a1e5b7d4c80"}}
 {"id":6,"error":{"code":"not_connected","message":"キーボードが繋がっていません"}}
 {"id":7,"result":{"layer":1,"row":0,"col":2,"before":1,"after":41,"written":true}}
 {"id":7,"result":{"layer":1,"row":0,"col":2,"before":41,"after":41,"written":false}}
@@ -64,3 +64,15 @@
 {"id":203,"error":{"code":"not_found","message":"やり直せる変更がありません"}}
 {"id":204,"result":{"cursor":0,"keymap":{"layers":2,"rows":2,"cols":3,"keymap":[[[4,5,6],[224,0,40]],[[0,0,0],[0,0,0]]]}}}
 {"id":205,"result":{"changes":[{"layer":0,"row":0,"col":0,"before":41,"after":4,"written":true}]}}
+{"id":300,"result":{"changes":[{"layer":0,"row":1,"col":0,"before":224,"after":44,"written":false}],"dry_run":true,"guard":{"findings":[{"guard":"G3","code":"escape_keys_missing","message":"レイヤー0 から KC_A が無くなります。キーボードだけで `atelier undo` を打てなくなるので、レイヤー0 に残してください","blocking":false}],"blocked":false,"approval_required":true,"changed_count":1,"max_changes":24}}}
+{"id":300,"error":{"code":"guardrail_blocked","message":"ガードレールに止められました。何も書いていません: レイヤー0 から KC_A が無くなります。キーボードだけで `atelier undo` を打てなくなるので、レイヤー0 に残してください","data":{"findings":[{"guard":"G3","code":"escape_keys_missing","message":"レイヤー0 から KC_A が無くなります。キーボードだけで `atelier undo` を打てなくなるので、レイヤー0 に残してください","blocking":true}]}}}
+{"id":301,"result":{"cursor":0,"changes":[{"layer":0,"row":1,"col":0,"before":44,"after":224,"written":true}]}}
+{"id":302,"result":{"cursor":1,"changes":[{"layer":0,"row":1,"col":0,"before":224,"after":44,"written":true}],"approval_id":"p3"}}
+{"id":302,"error":{"code":"approval_timeout","message":"承認が期限内に行われませんでした。何も書いていません"}}
+{"id":303,"result":{"pending":[{"id":"p1","at":"2026-12-19T12:30:00Z","expires_at":"2026-12-19T12:32:00Z","expires_in_secs":120,"source":"agent","method":"keymap.apply","command":"keymap apply km.yaml","summary":"AI がキーマップを 1 キー変更しようとしています","keyboard_uid":"1122334455667788","changed_count":1,"changes":[{"layer":0,"row":1,"col":0,"before":224,"after":44}],"findings":[]}]}}
+{"id":304,"result":{"id":"p1","outcome":"approved"}}
+{"id":305,"result":{"id":"p2","outcome":"rejected"}}
+{"id":305,"error":{"code":"permission_denied","message":"承認・却下は設定 GUI からだけできます（CLI からは承認できません）"}}
+{"id":300,"error":{"code":"approval_rejected","message":"ユーザーが却下しました。何も書いていません。勝手にやり直さず、理由をユーザーに確認してください"}}
+{"id":306,"result":{"entries":[{"at":"2026-12-19T12:31:00Z","caller":"agent","command":"keymap apply km.yaml","summary":"L0 R1C0: 0x00E0 → 0x002C","result":"ok","approval":"approved","approval_id":"p1","history_id":4,"keyboard_uid":"1122334455667788","changed_count":1,"changes":[{"layer":0,"row":1,"col":0,"before":224,"after":44}]}]}}
+{"id":307,"result":{"protocol_version":1,"daemon_version":"0.1.0"}}

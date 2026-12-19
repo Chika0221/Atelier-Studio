@@ -3,6 +3,7 @@
 //! 契約の正は `protocol/ipc.md`。fixtures（`protocol/fixtures/*.jsonl`）を Rust と Dart の
 //! 両方のテストが読んで、往復変換できることを確かめる。
 
+pub mod agent;
 pub mod auth;
 pub mod history;
 pub mod macros;

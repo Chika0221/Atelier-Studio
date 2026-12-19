@@ -11,11 +11,15 @@
 //! Linux `~/.config/atelier/`（`XDG_CONFIG_HOME` を尊重）/ Windows `%APPDATA%\atelier\`。
 
 mod app;
+mod approval;
+mod audit;
 mod diagnostics;
+mod guardrail;
 mod history;
 mod keyboard;
 mod keymap_service;
 mod macros;
+mod notify;
 mod platform;
 
 #[cfg(test)]
@@ -79,9 +83,12 @@ fn run() -> Result<(), String> {
     let macros = macros::MacroService::new(dir.clone(), platform::default_adapter(), broadcaster.clone());
     // 適用済みの履歴（ipc.md §4.17〜）。ファイルは設定ディレクトリの history.json
     let history = history::HistoryService::load(dir.clone());
+    // 監査ログ（ipc.md §4.27）。ファイルは設定ディレクトリの audit.jsonl
     app::App::new(Box::new(backend), broadcaster)
         .with_macros(macros)
         .with_history(history)
+        .with_audit(audit::AuditLog::new(dir.clone()))
+        .with_notifier(notify::default_notifier())
         .run(rx);
     Ok(())
 }

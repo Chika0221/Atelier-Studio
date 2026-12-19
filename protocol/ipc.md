@@ -4,11 +4,12 @@
 > 背景は仕様書 7.2.2「GUI ↔ デーモン」と `docs/directory-structure.md` §5。
 
 - プロトコルバージョン: **1**
-- 状態: 接続・診断・Vialモード・キーボード・キーマップ（全体の読み出し・1キー書き込み・複数キーの［適用］・適用済みの履歴）・マクロ・ユーザー定義アクション。残りは §7 の TODO。
+- 状態: 接続・診断・Vialモード・キーボード・キーマップ（全体の読み出し・1キー書き込み・複数キーの［適用］・適用済みの履歴）・マクロ・ユーザー定義アクション・CLI／AI エージェント連携（呼び出し元の申告・ガードレール・承認キュー・監査ログ）。残りは §7 の TODO。
 - 2026-12-18: §4.4〜§4.6・§5.3〜§5.4 を追加。**追加だけで既存の形は変えていない**ので、プロトコルバージョンは 1 のまま（古いデーモンは新しい要求に `unknown_method` を返す）。
 - 2026-12-19: §4.7 `keymap.apply` と、エラーオブジェクトの任意フィールド `data`（§6）を追加。これも追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-19: マクロ・ユーザー定義アクション（§4.8〜§4.16・§5.5〜§5.7・§6 のコード）と、診断の任意フィールド `uinput`（§4.2）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-19: キーマップの適用済みの履歴（§4.17〜§4.21・§5.8）と、`keymap.apply` の任意の params `history_goto`（§4.7）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
+- 2026-12-19: CLI・AI エージェント連携（§4.22〜§4.27・§5.9〜§5.10）。hello の呼び出し元の申告（§4.1）、`keymap.get` の `revision`（§4.5）、`keymap.apply` の `dry_run` / `base_revision` / `command` / `wait_secs` と result の `guard` など（§4.7）、`history.undo_now` / `history.redo_now`、承認キュー（`approval.*`）、`audit.list`、エラーコード 3 つ（§6）、`history.changed` の任意フィールド（§5.8）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 
 ---
 
@@ -106,6 +107,11 @@ sequenceDiagram
 | `token` | string | `daemon.json` の `token` |
 | `protocol_version` | int | GUI が話すバージョン |
 | `client` | string | クライアント名（ログ用） |
+| `kind` | string? | 呼び出し元の種類 `gui` / `cli`（2026-12-19 追加。省略は `gui`） |
+| `interactive` | bool? | 標準入力が TTY か（CLI だけ。省略は `false`） |
+| `agent_session` | bool? | 環境変数 `ATELIER_AGENT_SESSION=1` があるか（CLI だけ。省略は `false`） |
+
+**呼び出し元の区別**（上位仕様 7.7.5.2）: デーモンは `kind: "cli"` かつ（`interactive: false` または `agent_session: true`）の接続を**非対話（エージェント）**として扱う。それ以外の CLI は**対話的**、`gui`（省略を含む）は人が操作する GUI。ガードレールの強さ（§4.22）・承認の要否（§4.7・§4.26）・履歴と監査ログの出どころ（`gui` / `cli` / `agent`）はこれで決まる。**申告は信用する**（悪意あるエージェントは想定しない。上位仕様 7.7.5.1）。
 
 | result | 型 | 内容 |
 | --- | --- | --- |
@@ -205,6 +211,7 @@ params: なし
 | `keycode_version` | int | キーコード表のバージョン `5` / `6`（`vial_protocol >= 6` なら 6） |
 | `layout` | Layout | 配列図 |
 | `keymap` | int[][][] | `keymap[layer][row][col]` = キーコード（16bit） |
+| `revision` | string? | キーマップ全体のハッシュ（2026-12-19 追加。16 桁の hex）。レイヤー数・行数・列数と全キーコードを順に流した SHA-256 の先頭 8 バイト。`keymap.apply` の `base_revision` に渡すと、読んだ後に実機が変わっていたら書かない（G2。CLI の `keymap export` が YAML に入れる）。古いデーモンは送らない |
 
 **Layout**
 
@@ -280,6 +287,10 @@ params: なし
 | --- | --- | --- |
 | `changes` | Change[] | 書くキー（1件以上。同じ位置は1回だけ） |
 | `history_goto` | int? | この下書きが**履歴のどの位置を開いたものか**（§4.21 の `cursor`）。2026-12-19 追加。書き終えた全体の状態がその位置の状態とちょうど同じなら、新しい1件を足さず**現在地をその位置へ動かす**（goto として記録。Redo 側を残す）。違えば無視して新しい1件にする。古いデーモンは無視する |
+| `dry_run` | bool? | `true` なら**何も書かず**、書いたらどうなるか（各キーの `before` / `after`、`written` は常に `false`）とガードレールの結果（§4.22）を返す。検証・`expected` の照合・`base_revision` の照合はやる（CLI の `keymap diff`）。2026-12-19 追加 |
+| `base_revision` | string? | §4.5 の `revision`。今の実機の revision と違えば `conflict`（`error.data` は下の表）。2026-12-19 追加 |
+| `command` | string? | CLI が付ける説明（`keymap apply km.yaml`）。承認ダイアログ・監査ログに出る。2026-12-19 追加 |
+| `wait_secs` | int? | 非対話のときの承認待ちの上限秒数（既定 120、1〜600）。2026-12-19 追加 |
 
 **Change**
 
@@ -292,6 +303,20 @@ params: なし
 | result | 型 | 内容 |
 | --- | --- | --- |
 | `changes` | Applied[] | `params.changes` と同じ順。形は §4.6 の result と同じ（`layer` / `row` / `col` / `before` / `after` / `written`） |
+| `dry_run` | bool? | `dry_run` で呼んだときだけ `true`（2026-12-19 追加） |
+| `guard` | GuardReport? | ガードレールの結果（§4.22）。**CLI からの呼び出しにだけ**付く（2026-12-19 追加） |
+| `approval_id` | string? | 承認を経て書いたときの承認 ID（§4.23。履歴の `approval` と同じ。2026-12-19 追加） |
+| `history_id` | int? | 書いた結果の履歴の項目（§4.17。履歴の記録位置。2026-12-19 追加） |
+
+**呼び出し元で変わること**（2026-12-19。詳しくは §4.22）
+
+| 呼び出し元 | `dry_run` でない `keymap.apply` の動き |
+| --- | --- |
+| GUI | 従来どおりその場で書く（ガードレールの検査は付けない。`QK_BOOT` の `forbidden_keycode` は従来どおり） |
+| 対話的な CLI | ガードレールを**警告つき**で通し、その場で書く（端末での `y/N` は CLI が済ませている）。`source` は `cli` |
+| 非対話（エージェント） | ガードレールが止める（`guardrail_blocked`）か、**承認待ちに入って応答を保留する**（§4.23。承認・却下・期限切れのときに同じ `id` で応答する）。`source` は `agent` |
+
+CLI からの `keymap.set_key` は内部的に1件の `keymap.apply` として扱う（承認・履歴・監査の経路を1本にするため）。
 
 エラー: `invalid_params` / `not_connected` / `vial_mode_active` / `forbidden_keycode` / `conflict` / `verify_failed` / `device_error`
 
@@ -300,6 +325,8 @@ params: なし
 | `code` | `data` | 内容 |
 | --- | --- | --- |
 | `conflict` | `{"conflicts": Conflict[]}` | 食い違ったキー。Conflict = `layer` / `row` / `col` / `expected` / `actual`（読んだ値） |
+| `conflict`（`base_revision` の不一致） | `{"revision_mismatch": true, "actual_revision": string}` | 2026-12-19 追加。CLI は終了コード 9 にする |
+| `guardrail_blocked` | `{"findings": Finding[]}` | 止めた検査（§4.22）。2026-12-19 追加 |
 | `verify_failed` / `device_error` | `{"applied": Applied[], "failed": Pos}` | `applied` = 止まる前に処理できたキー（`written: false` を含む）。`failed` = 止まったキー（`layer` / `row` / `col`）。手順 2 の読み出し中に通信が切れたときも `applied: []` で入れる |
 
 ```jsonc
@@ -311,7 +338,7 @@ params: なし
 
 > GUI は失敗したら `keymap.get` で読み直し、書けた分は実機側に入ったものとして下書きから外す。
 
-**履歴への記録**（§4.17。2026-12-19 追加）: 1キー以上書けたら（途中で `verify_failed` で止まった場合も、書けた分を）`source: "gui"` の1件として記録し、§5.8 を送る。§4.6 `keymap.set_key` も同じ（1キーで1件）。`device_error` で止まったときはキーボードを読めないので記録しない（次に繋がったときの外部変更の取り込みで `external` として入る）。
+**履歴への記録**（§4.17。2026-12-19 追加）: 1キー以上書けたら（途中で `verify_failed` で止まった場合も、書けた分を）呼び出し元（§4.1）に応じた `source`（GUI は `gui`、対話できる CLI は `cli`、エージェントは `agent`）の1件として記録し、§5.8 を送る。§4.6 `keymap.set_key` も同じ（1キーで1件）。`device_error` で止まったときはキーボードを読めないので記録しない（次に繋がったときの外部変更の取り込みで `external` として入る）。
 
 ### マクロ・ユーザー定義アクションの共通事項（§4.8〜§4.16）
 
@@ -635,7 +662,7 @@ params: なし
 | --- | --- | --- |
 | `id` | int | キーボードごとの通し番号 |
 | `at` | string | 記録した時刻（RFC 3339、UTC。例 `2026-12-19T12:04:12Z`） |
-| `source` | string | `gui` / `cli` / `agent` / `external` / `trial`。今記録するのは `gui` と `external` だけ（`cli` / `agent` / `trial` は CLI・AI 基盤・試し打ちで使う予定） |
+| `source` | string | `gui` / `cli` / `agent` / `external` / `trial`。今記録するのは `gui` / `cli` / `agent` / `external`（呼び出し元の申告で決まる。§4.1・§4.22。`trial` は試し打ちで使う予定） |
 | `target` | string | `keymap`（将来 `profile` / `macro` / `action` / `oled`）。`before` / `after` の形は `target` で決まる |
 | `summary` | string | 人が読む要約（デーモンが作る。キーコードは 16 進。GUI は `changes` から自分で作ってよい） |
 | `before` / `after` | KeymapState | `target: "keymap"` のとき。変更前・変更後のキーマップ全体（全レイヤー） |
@@ -705,6 +732,141 @@ GUI 向けの Undo / Redo / goto。**デーモンは書き込まない**。開�
 | `external` | HistorySummary? | 手順 2 で外部変更を記録したときだけ。GUI は `keymap.get` で読み直してから下書きを作ること |
 
 エラー: `not_connected` / `vial_mode_active` / `device_error` / `not_found` / `internal`
+
+### CLI・AI エージェント連携の共通事項（§4.22〜§4.27）
+
+上位仕様 7.7。CLI `atelier`（`daemon/crates/atelier-cli`）は HID に触らない、GUI と同じ IPC の**薄いクライアント**。ガードレールは**デーモン側の1枚**（CLI が省いても、IPC を直接叩いても同じ検査が掛かる）。
+
+- **呼び出し元**は §4.1 の申告で決まる。**承認・却下（§4.24・§4.25）は `gui` からだけ**できる（CLI からは `permission_denied`。エージェントが自分で承認する道を作らない）。
+- **CLI からのマクロ・ユーザー定義アクションの書き込みと実行**（`macro.plan` / `macro.apply` / `macro.test` / `action.plan` / `action.apply`）は今回未対応で、`permission_denied`（承認ダイアログを飛ばせてしまうため。読み取りの `*.list` / `*.get` は通る）。
+- **監査ログ**（G8）: 全ての書き込み（GUI・CLI・エージェント）と、止めた・却下した・期限切れの試みを `<config>/audit.jsonl`（JSON Lines、`0600`、追記。5 MiB を超えたら `audit.jsonl.1` に回して新しく始める）に1行ずつ残す。形は §4.27 の AuditEntry。**打鍵の中身・マクロの入力テキストは入れない**（G9）。
+- **履歴との関係**（G6）: 自動スナップショットは §4.17 の履歴と同じもの。CLI・エージェントの書き込みは `source: "cli"` / `"agent"` で記録され、承認を経たものは `approval` に承認 ID が入る。
+
+### 4.22. ガードレール（`keymap.apply` の検査）
+
+`keymap.apply` が CLI から呼ばれたとき、デーモンは書く前に次を検査して `GuardReport`（result の `guard`。`dry_run` でも同じ）を作る。**書き込み後のキーマップ**（今の実機に `changes` を重ねたもの）で判定する。
+
+| # | 検査 | 内容 | 対話的な CLI | 非対話 |
+| --- | --- | --- | --- | --- |
+| G1 | 差分書き込み | 値が変わるキーだけ書く（`keymap.apply` が既にそう） | ✅ | ✅ |
+| G2 | revision 照合 | `base_revision` が今の実機と違えば `conflict`（`revision_mismatch`） | ✅ | ✅ |
+| G3 | 脱出経路 | (a) レイヤー0 の英字 26・Enter・Esc・Backspace、(b) どのレイヤーからもレイヤー0 へ戻れる（常駐的に入れるレイヤー〔`TO` / `TG` / `DF` / `TT`〕に `TO(0)` / `DF(0)` / 自分自身の `TG` / `TT` がある）。**書く前は満たしていたものが書いた後に満たさなくなったとき**だけ咎める（最初から英字の無いマクロパッドなどを止めないため） | 警告 | **拒否** |
+| G4 | 禁止キーコード | `QK_BOOT` / `QK_REBOOT` / `QK_CLEAR_EEPROM`（v6 は `0x7C00` / `0x7C01` / `0x7C03`。v5 は `0x5C00` からの同じ並びで置いた〔v5 の番号は実機で未確認〕）。**`QK_BOOT` は GUI と同じく全員拒否**（上位仕様の「対話的は警告のみ」より厳しいが、GUI の既存の拒否と揃えた） | `QK_BOOT` は拒否、他は警告 | **拒否** |
+| G5 | 変更件数の上限 | 値が変わるキーが **24 個**を超えたら拒否 | — | **拒否** |
+
+`GuardReport`
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `findings` | Finding[] | 見つかった問題（無ければ空） |
+| `blocked` | bool | 止める検査（`blocking: true`）が1件でもあるか |
+| `approval_required` | bool | この呼び出し元だと、書く前にデスクトップでの承認が要るか（非対話なら `true`） |
+| `changed_count` | int | 値が変わるキーの数 |
+| `max_changes` | int | G5 の上限（24） |
+
+`Finding`: `guard`（`G3` / `G4` / `G5`）/ `code`（`escape_keys_missing` / `no_way_back` / `forbidden_keycode` / `too_many_changes`）/ `message`（直し方つき）/ `blocking`（この呼び出し元で止めるか）
+
+- `dry_run` のときは、`blocked: true` でもエラーにせず `GuardReport` を返す（エージェントは**承認を待つ前に案を直せる**）。
+- `dry_run` でないとき `blocked: true` なら `guardrail_blocked`（`data.findings`）で、何も書かず・承認待ちにも入れず・通知も出さない（監査ログには `blocked` で残す）。
+- 非対話で `blocked: false` かつ値が変わるキーがあれば**承認待ちに入る**（§4.23）。値が変わらなければ承認は要らず、そのまま `written: false` で返す。
+
+### 4.23. `approval.list`
+
+デーモンが持っている承認待ち（上位仕様 7.7.5.4 の `pending`）の一覧。**承認待ちはデーモンのメモリだけにあり**、デーモンが落ちたら消える（待っていた CLI の接続も切れるため）。
+
+params: なし
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `pending` | Pending[] | 古い順 |
+
+**Pending**（§5.9 `approval.created` の data も同じ）
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | 承認 ID（`p1`, `p2` …。デーモンの起動ごとに 1 から） |
+| `at` / `expires_at` | string | 登録時刻・期限（RFC 3339、UTC）。期限を過ぎたら却下扱い |
+| `expires_in_secs` | int | この応答（イベント）を作った時点の残り秒数 |
+| `source` | string | `cli` / `agent`（今は非対話だけが待つので `agent`） |
+| `method` | string | 待っている要求（`keymap.apply` / `history.redo_now`） |
+| `command` | string | CLI が付けた説明（`keymap apply km.yaml`） |
+| `summary` | string | 人が読む要約（「AI がキーマップを 6 キー変更しようとしています」） |
+| `keyboard_uid` | string | 対象のキーボード |
+| `changed_count` | int | 変わるキーの数 |
+| `changes` | KeyDiff[] | 変わるキー（**全部**。配列図に重ねて見せる） |
+| `findings` | Finding[] | ガードレールの警告（拒否のものは承認待ちに入らないので、通常は警告だけ） |
+
+**承認待ちの流れ**: 非対話の書き込みが来る → デーモンが検査して承認待ちに入れる → §5.9 を全接続に送り、`notify-send`（Linux）でデスクトップ通知を出す → **GUI が §4.24 / §4.25 で答える**か、**期限（既定 120 秒。GUI が閉じていれば開かれるまで待つ）が過ぎる**まで、**待っている CLI の要求は応答を保留する** → 結末のとき同じ `id` で応答する（承認 = 書き込みの結果、却下 = `approval_rejected`、期限切れ = `approval_timeout`）→ §5.10 を送る。待っていた CLI の接続が切れたら承認待ちは捨てる（`outcome: "failed"`）。
+
+承認のとき、デーモンは**書く直前にもう一度**全部検査・照合する（`expected`・`base_revision`・ガードレール）。承認待ちの間に実機が変わっていたら、書かずに待っていた CLI へ `conflict` を返し、§4.24 の結末は `failed`。
+
+### 4.24. `approval.approve` / 4.25. `approval.reject`
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | 承認 ID |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | 承認 ID |
+| `outcome` | string | `approved`（書けた）/ `rejected` / `expired` / `failed`（承認したが書けなかった・呼び出し元が切れていた）|
+| `message` | string? | `failed` の理由 |
+
+エラー: `permission_denied`（`gui` 以外から）/ `not_found`（未知・期限切れ・処理済み）
+
+### 4.26. `history.undo_now` / `history.redo_now`
+
+CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19・§4.20 の GUI 向けは書かない）。手順は §4.19・§4.20 と同じ（実機との照合 → 行き先を決める）の後、**行き先の状態との差を実機に書く**（`keymap.apply` と同じ読み直し・照合つき）。書けたら現在地をその位置へ動かす（新しい1件は足さない。Redo 側が残る）。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `command` | string? | CLI の説明（承認ダイアログ・監査ログ用） |
+| `wait_secs` | int? | 承認待ちの上限秒数（`history.redo_now` が非対話のときだけ） |
+
+| 呼び出し元 | `history.undo_now` | `history.redo_now` |
+| --- | --- | --- |
+| GUI・対話的な CLI | その場で書く | その場で書く |
+| 非対話 | **承認なしでその場で書く**（上位仕様 7.7.5.4「undo は不要。エージェントが自分の失敗に気づいたとき即座に戻せることに価値がある」） | **承認待ち**（§4.23。`approval.list` に出る） |
+
+ガードレール G3〜G5 は掛けない（戻す先は過去に実機にあった状態。Redo は人が承認する）。`QK_BOOT` が行き先にあれば書かず `forbidden_keycode`。
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `cursor` | int | 書いた後の現在地 |
+| `changes` | Applied[] | 書いたキー（§4.7 と同じ形。状態が同じなら空） |
+| `approval_id` | string? | 承認を経たときの承認 ID |
+
+エラー: `not_connected` / `vial_mode_active` / `device_error` / `not_found`（戻す・やり直す項目が無い）/ `conflict` / `verify_failed` / `forbidden_keycode` / `approval_rejected` / `approval_timeout` / `internal`
+
+### 4.27. `audit.list`
+
+監査ログ（`audit.jsonl`）を読む。CLI の `log` と GUI の設定画面が使う。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `limit` | int? | 新しい方から数えた件数（既定 100、1〜1000） |
+| `since` | string? | この時刻（RFC 3339、UTC）以降だけ |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `entries` | AuditEntry[] | **古い順**。読めない行は飛ばす |
+
+**AuditEntry**（`audit.jsonl` の1行と同じ）
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `at` | string | 時刻（RFC 3339、UTC） |
+| `caller` | string | 出どころ `gui` / `cli` / `agent` |
+| `command` | string | CLI の説明（`keymap apply km.yaml`）。無ければ要求名（`keymap.apply` / `keymap.set_key` / `history.undo_now` / `macro.apply` …） |
+| `summary` | string | 人が読む要約（キーマップは `L0 R1C0: 0x00E0 → 0x002C` / `3 キー（L0）`、マクロは `id: <ID>`。中身は入れない） |
+| `result` | string | `ok` / `rejected`（承認で却下）/ `blocked`（ガードレール）/ `failed` / `expired`（承認待ちの期限切れ） |
+| `approval` | string | `not_required` / `approved` / `rejected` / `expired` |
+| `approval_id` | string? | 承認 ID |
+| `history_id` | int? | 書いた結果の履歴の項目（G6） |
+| `error_code` | string? | 失敗・拒否のときのコード（§6） |
+| `keyboard_uid` | string? | 対象のキーボード |
+| `changed_count` | int | 変わったキーの数 |
+| `changes` | KeyDiff[] | 変わったキー（先頭 64 件まで） |
 
 ---
 
@@ -778,6 +940,17 @@ Vialモードに入った / 抜けたとき。
 | --- | --- | --- |
 | `keyboard_uid` | string | どのキーボードの履歴か |
 | `cursor` | int | 新しい現在地 |
+| `source` | string? | 今回**書いた**項目の出どころ（`gui` / `cli` / `agent`。2026-12-19 追加）。外部変更の取り込みや現在地だけの移動では付かない。`cli` / `agent` のとき GUI は「AI が n 件変更」を出す |
+| `entry_id` | int? | 今回の項目（または goto 先）の位置。`source` と一緒に付く |
+| `changed_count` | int? | 今回の書き込みで変わったキーの数。`source` と一緒に付く |
+
+### 5.9. `approval.created`
+
+非対話の書き込みが承認待ちに入ったとき（§4.23）。全接続に送る。data は §4.23 の Pending。GUI は**配列図に変わる予定のキーを重ねて表示**し、承認ダイアログを出す。
+
+### 5.10. `approval.resolved`
+
+承認待ちが片付いたとき（承認・却下・期限切れ・呼び出し元が切れた）。全接続に送る。data は §4.24 の result（`id` / `outcome` / `message?`）。GUI は重ね表示を消す。承認で書けたときは、別に §5.4 `keymap.changed` と §5.8 `history.changed`（`source: "agent"`）も届く。
 
 ---
 
@@ -803,9 +976,12 @@ Vialモードに入った / 抜けたとき。
 | `approval_required` | 承認されていないマクロ・アクションを実行しようとした（2026-12-19 追加） |
 | `hash_mismatch` | 承認後にファイルが書き換えられている。実行していない。再承認が必要（2026-12-19 追加） |
 | `unsupported` | この OS ではまだ使えない機能（Windows のマクロ実行など）（2026-12-19 追加） |
-| `permission_denied` | OS の権限が無い（Linux で `/dev/uinput` に書けないなど）（2026-12-19 追加） |
+| `permission_denied` | OS の権限が無い（Linux で `/dev/uinput` に書けないなど）、または CLI からは許していない操作（承認・却下、マクロ・アクションの書き込み）（2026-12-19 追加） |
 | `execution_failed` | マクロのアクションが失敗した（終了コード ≠ 0・外部コマンドが無い・選択テキストが無いなど）（2026-12-19 追加） |
 | `timeout` | コマンドがタイムアウトした（kill 済み）（2026-12-19 追加） |
+| `approval_rejected` | 承認待ちがユーザーに却下された。何も書いていない（2026-12-19 追加。CLI は終了コード 6） |
+| `approval_timeout` | 承認待ちが期限内に答えられなかった。何も書いていない（2026-12-19 追加。CLI は終了コード 7） |
+| `guardrail_blocked` | ガードレール（G3〜G5。§4.22）に止められた。何も書いていない。`data.findings`（2026-12-19 追加。CLI は終了コード 8） |
 | `internal` | デーモン内部のエラー |
 
 ---
@@ -815,7 +991,10 @@ Vialモードに入った / 抜けたとき。
 - [x] キーマップ: レイヤー数 / 全体読み出し / 1キー書き込み（§4.5・§4.6）
 - [x] キーマップ: 複数キーの［適用］（キーごとの `expected` で照合。§4.7）
 - [x] キーマップ: 適用済みの履歴（2026-12-19。上位 7.3.2）: 一覧 / 取得 / GUI 向けの undo・redo・goto（書かずに状態を返す）/ `keymap.apply` の `history_goto`。イベント `history.changed`（§4.17〜§4.21・§5.8）
-- [ ] キーマップ: 履歴の CLI・トレイ向けの即時 Undo（デーモンが書く）、プロファイル・マクロの履歴、Vialモード明けの取り込みの配線（Vialモードの切り替えが未実装）
+- [x] キーマップ: 履歴の CLI 向けの即時 Undo / Redo（デーモンが書く。2026-12-19。§4.26）
+- [ ] キーマップ: トレイ向けの即時 Undo、プロファイル・マクロの履歴、Vialモード明けの取り込みの配線（Vialモードの切り替えが未実装）
+- [x] CLI・AI エージェント連携（2026-12-19。上位 7.7）: hello の呼び出し元の申告・ガードレール G2〜G5・承認キュー（G7）・監査ログ（G8）・`approval.*`・`audit.list`（§4.22〜§4.27・§5.9〜§5.10）
+- [ ] CLI・AI エージェント: 試し打ち（`--trial`）、`--no-wait`、マクロ・アクション・プロファイルの CLI、承認のトレイメニュー、`atelier stats`、`hello` の `subscribe`
 - [ ] キーマップ: リセット / エンコーダ / レイアウトオプションの変更
 - [ ] モジュール: 4ベイの装着状態取得、挿抜イベント、入力値のライブイベント（購読制にするか）
 - [ ] レイヤー状態イベント（`0xC3` 由来）
@@ -843,4 +1022,4 @@ Vialモードに入った / 抜けたとき。
 >
 > `responses.jsonl` の `id` は `requests.jsonl` の同じ `id` の要求への応答として書く（Rust のテストは `id` から method を引いて result の型を確かめる）。`requests.jsonl` に無い `id` はエラー応答だけに使う。
 >
-> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台、履歴（§4.17〜§4.21）の例は `id` 200 番台を使う（他の節の例と番号がぶつからないように）。
+> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台、履歴（§4.17〜§4.21）の例は `id` 200 番台、CLI・AI エージェント連携（§4.22〜§4.27）の例は `id` 300 番台を使う（他の節の例と番号がぶつからないように）。

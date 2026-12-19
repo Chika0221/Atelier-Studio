@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+pub use crate::agent::*;
 pub use crate::history::*;
 pub use crate::macros::*;
 
@@ -40,6 +41,10 @@ pub enum ErrorCode {
     PermissionDenied,
     ExecutionFailed,
     Timeout,
+    // 2026-12-19 追加（CLI・AI エージェント連携）
+    ApprovalRejected,
+    ApprovalTimeout,
+    GuardrailBlocked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +82,26 @@ pub struct HelloParams {
     pub token: String,
     pub protocol_version: u32,
     pub client: String,
+    /// 呼び出し元の種類（2026-12-19 追加。省略は `gui`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ClientKind>,
+    /// 標準入力が TTY か（CLI だけ。2026-12-19 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interactive: Option<bool>,
+    /// 環境変数 `ATELIER_AGENT_SESSION=1` があるか（CLI だけ。2026-12-19 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_session: Option<bool>,
+}
+
+impl HelloParams {
+    /// 申告から呼び出し元を作る。
+    pub fn caller(&self) -> Caller {
+        Caller {
+            kind: self.kind.unwrap_or_default(),
+            interactive: self.interactive.unwrap_or(false),
+            agent_session: self.agent_session.unwrap_or(false),
+        }
+    }
 }
 
 /// §4.1 `hello` の result。
@@ -225,6 +250,9 @@ pub struct KeymapResult {
     pub keycode_version: u8,
     pub layout: LayoutDto,
     pub keymap: Vec<Vec<Vec<u16>>>,
+    /// キーマップ全体のハッシュ（2026-12-19 追加。`keymap.apply` の `base_revision` に渡す）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 /// §4.6 `keymap.set_key` の params。
@@ -259,18 +287,42 @@ pub struct ApplyChange {
 }
 
 /// §4.7 `keymap.apply` の params。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ApplyParams {
     pub changes: Vec<ApplyChange>,
     /// この下書きが履歴のどの位置を開いたものか（§4.21 の `cursor`。2026-12-19 追加）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_goto: Option<u64>,
+    /// `true` なら何も書かず、書いたらどうなるかとガードレールの結果だけを返す（2026-12-19 追加。§4.22）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dry_run: Option<bool>,
+    /// 読んだ時点のキーマップの revision（`keymap.get` の `revision`）。今の実機と違えば `conflict`（2026-12-19 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_revision: Option<String>,
+    /// CLI が付ける説明（監査ログ・承認画面用。`keymap apply km.yaml` など。2026-12-19 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// 非対話のときの承認待ちの上限秒数（既定 120、最大 600。2026-12-19 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_secs: Option<u32>,
 }
 
 /// §4.7 `keymap.apply` の result。各要素の形は §4.6 の result と同じ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApplyResult {
     pub changes: Vec<SetKeyResult>,
+    /// `dry_run` で呼んだときだけ `true`（2026-12-19 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dry_run: Option<bool>,
+    /// ガードレールの結果。CLI・エージェントからの呼び出しにだけ付く（2026-12-19 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<GuardReport>,
+    /// 承認を経て書いたときの承認 ID（2026-12-19 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_id: Option<String>,
+    /// 履歴の項目 ID（書いたとき。2026-12-19 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_id: Option<u64>,
 }
 
 /// キーの位置（§4.7 の `failed` など）。
@@ -313,6 +365,15 @@ pub struct KeyChanged {
     pub keycode: u16,
 }
 
+/// 説明（`command`）と待ち時間だけを持つ params（§4.26 `history.undo_now` / `history.redo_now`）。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CommandParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_secs: Option<u32>,
+}
+
 // ---------------------------------------------------------------------------
 // 要求
 // ---------------------------------------------------------------------------
@@ -338,6 +399,12 @@ pub const METHOD_HISTORY_GET: &str = "history.get";
 pub const METHOD_HISTORY_UNDO: &str = "history.undo";
 pub const METHOD_HISTORY_REDO: &str = "history.redo";
 pub const METHOD_HISTORY_GOTO: &str = "history.goto";
+pub const METHOD_HISTORY_UNDO_NOW: &str = "history.undo_now";
+pub const METHOD_HISTORY_REDO_NOW: &str = "history.redo_now";
+pub const METHOD_APPROVAL_LIST: &str = "approval.list";
+pub const METHOD_APPROVAL_APPROVE: &str = "approval.approve";
+pub const METHOD_APPROVAL_REJECT: &str = "approval.reject";
+pub const METHOD_AUDIT_LIST: &str = "audit.list";
 
 /// 要求（§4）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -363,6 +430,12 @@ pub enum Request {
     HistoryUndo,
     HistoryRedo,
     HistoryGoto(HistoryIdParams),
+    HistoryUndoNow(CommandParams),
+    HistoryRedoNow(CommandParams),
+    ApprovalList,
+    ApprovalApprove(ApprovalIdParams),
+    ApprovalReject(ApprovalIdParams),
+    AuditList(AuditListParams),
 }
 
 impl Request {
@@ -389,6 +462,12 @@ impl Request {
             Self::HistoryUndo => METHOD_HISTORY_UNDO,
             Self::HistoryRedo => METHOD_HISTORY_REDO,
             Self::HistoryGoto(_) => METHOD_HISTORY_GOTO,
+            Self::HistoryUndoNow(_) => METHOD_HISTORY_UNDO_NOW,
+            Self::HistoryRedoNow(_) => METHOD_HISTORY_REDO_NOW,
+            Self::ApprovalList => METHOD_APPROVAL_LIST,
+            Self::ApprovalApprove(_) => METHOD_APPROVAL_APPROVE,
+            Self::ApprovalReject(_) => METHOD_APPROVAL_REJECT,
+            Self::AuditList(_) => METHOD_AUDIT_LIST,
         }
     }
 
@@ -404,6 +483,9 @@ impl Request {
             Self::MacroApply(p) | Self::ActionApply(p) => serde_json::to_value(p).expect("serialize"),
             Self::ActionPlan(p) => serde_json::to_value(p).expect("serialize"),
             Self::HistoryGet(p) | Self::HistoryGoto(p) => serde_json::to_value(p).expect("serialize"),
+            Self::HistoryUndoNow(p) | Self::HistoryRedoNow(p) => serde_json::to_value(p).expect("serialize"),
+            Self::ApprovalApprove(p) | Self::ApprovalReject(p) => serde_json::to_value(p).expect("serialize"),
+            Self::AuditList(p) => serde_json::to_value(p).expect("serialize"),
             _ => Value::Object(Map::new()),
         }
     }
@@ -436,6 +518,12 @@ impl Request {
             METHOD_HISTORY_UNDO => Self::HistoryUndo,
             METHOD_HISTORY_REDO => Self::HistoryRedo,
             METHOD_HISTORY_GOTO => Self::HistoryGoto(parse(params)?),
+            METHOD_HISTORY_UNDO_NOW => Self::HistoryUndoNow(parse(params)?),
+            METHOD_HISTORY_REDO_NOW => Self::HistoryRedoNow(parse(params)?),
+            METHOD_APPROVAL_LIST => Self::ApprovalList,
+            METHOD_APPROVAL_APPROVE => Self::ApprovalApprove(parse(params)?),
+            METHOD_APPROVAL_REJECT => Self::ApprovalReject(parse(params)?),
+            METHOD_AUDIT_LIST => Self::AuditList(parse(params)?),
             other => {
                 return Err(ErrorBody::new(
                     ErrorCode::UnknownMethod,
@@ -572,6 +660,10 @@ pub enum Event {
     ActionChanged(ActionChanged),
     #[serde(rename = "history.changed")]
     HistoryChanged(HistoryChanged),
+    #[serde(rename = "approval.created")]
+    ApprovalCreated(PendingDto),
+    #[serde(rename = "approval.resolved")]
+    ApprovalResolved(ApprovalResolved),
 }
 
 impl Event {

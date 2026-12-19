@@ -1,0 +1,26 @@
+[package]
+name = "atelier-cli"
+description = "CLI `atelier`（デーモンの IPC を話す薄いクライアント。HID には触らない）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "atelier_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "atelier"
+path = "src/main.rs"
+
+[dependencies]
+atelier-core.workspace = true
+atelier-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs = "7"
+# 引数の解析（サブコマンド・--help・実行例）。Dart の args パッケージに近い
+clap = { version = "4", features = ["derive"] }
+# keymap の YAML（serde_yaml は公式に非推奨なので、同じ API で保守されている fork を使う）
+serde_norway = "0.9"

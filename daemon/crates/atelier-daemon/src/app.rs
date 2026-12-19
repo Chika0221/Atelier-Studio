@@ -9,22 +9,27 @@
 //!
 //! トレイ（メインスレッドで回す予定。docs/directory-structure.md §3.3）は未実装。
 
+mod agent;
+
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use atelier_hid::{HidBackend, HidError};
 use atelier_ipc::message::{
-    ErrorBody, ErrorCode, Event, HistoryChanged, HistoryGetResult, HistorySource, KeyChanged, KeyboardState,
-    KeyboardStatus, Request, Response, SetKeyResult, VialMode,
+    Caller, ErrorBody, ErrorCode, Event, HistoryChanged, HistoryGetResult, HistorySource, KeyChanged,
+    KeyboardState, KeyboardStatus, Request, SetKeyResult, VialMode,
 };
 use atelier_ipc::server::{Broadcaster, Incoming};
 use serde_json::Value;
 
+use crate::approval::ApprovalQueue;
+use crate::audit::AuditLog;
 use crate::diagnostics;
 use crate::history::{HistoryService, Move};
 use crate::keyboard::{self, ConnectedKeyboard, Discovery};
 use crate::keymap_service::{self, SetKeyError};
 use crate::macros::MacroService;
+use crate::notify::{NoNotify, Notifier};
 
 /// 抜き挿しを確かめる間隔。
 pub const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
@@ -42,6 +47,12 @@ pub struct App {
     macros: Option<MacroService>,
     /// 適用済みの履歴（ipc.md §4.17〜§4.21）。無ければ記録せず、`history.*` は `internal` を返す。
     history: Option<HistoryService>,
+    /// 監査ログ（G8。ipc.md §4.27）。無ければ記録しない。
+    audit: Option<AuditLog>,
+    /// 非対話の書き込みの承認待ち（ipc.md §4.23〜§4.25）。
+    approvals: ApprovalQueue,
+    /// 承認待ちのデスクトップ通知。
+    notifier: Box<dyn Notifier>,
 }
 
 impl App {
@@ -59,7 +70,22 @@ impl App {
             last_candidates: Vec::new(),
             macros: None,
             history: None,
+            audit: None,
+            approvals: ApprovalQueue::default(),
+            notifier: Box::new(NoNotify),
         }
+    }
+
+    /// 監査ログを持たせる。
+    pub fn with_audit(mut self, audit: AuditLog) -> Self {
+        self.audit = Some(audit);
+        self
+    }
+
+    /// 承認待ちの通知先を差し替える（既定は何もしない。main が `notify-send` を渡す）。
+    pub fn with_notifier(mut self, notifier: Box<dyn Notifier>) -> Self {
+        self.notifier = notifier;
+        self
     }
 
     /// 履歴を持たせる（main で設定ディレクトリから読んで渡す）。
@@ -92,26 +118,21 @@ impl App {
         self.rescan(true);
         let mut next_scan = Instant::now() + RESCAN_INTERVAL;
         loop {
-            let wait = next_scan.saturating_duration_since(Instant::now());
+            // 承認待ちの期限も待ち時間に入れる（期限が来たらすぐ起きて却下扱いにする）
+            let deadline = self
+                .approvals
+                .next_expiry()
+                .map_or(next_scan, |e| e.min(next_scan));
+            let wait = deadline.saturating_duration_since(Instant::now());
             match rx.recv_timeout(wait) {
-                // macro.test は実行に時間がかかるので、ここで待たずに実行スレッドへ渡す（§4.12）
-                Ok(Incoming {
-                    conn,
-                    id,
-                    request: Request::MacroTest(p),
-                }) => self.start_macro_test(
-                    p.id,
-                    Box::new(move |outcome| conn.respond(Response { id, outcome })),
-                ),
-                Ok(inc) => {
-                    let outcome = self.handle(inc.request);
-                    inc.conn.respond(Response { id: inc.id, outcome });
-                }
+                Ok(inc) => self.dispatch(inc),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
+            self.expire_approvals(Instant::now());
             if Instant::now() >= next_scan {
                 self.rescan(false);
+                self.drop_dead_approvals();
                 next_scan = Instant::now() + RESCAN_INTERVAL;
             }
         }
@@ -195,7 +216,7 @@ impl App {
         match keymap_service::read_state(kb) {
             Ok(actual) => {
                 if history.import(&uid, &actual) {
-                    self.send_history_changed(&uid);
+                    self.send_history_changed(&uid, None);
                 }
             }
             Err(e) => self.on_device_error(&e),
@@ -203,34 +224,49 @@ impl App {
     }
 
     /// 書けたキーを履歴に記録する（ipc.md「記録の規則」）。書いた後の全体を読み直して `after` にする。
-    fn record_history(&mut self, written: &[SetKeyResult], goto: Option<u64>) {
+    ///
+    /// 記録した位置（項目の id、goto なら行き先）を返す。
+    fn record_history(
+        &mut self,
+        written: &[SetKeyResult],
+        goto: Option<u64>,
+        source: HistorySource,
+        approval: Option<String>,
+    ) -> Option<u64> {
         if written.is_empty() {
-            return;
+            return None;
         }
         let (Some(history), Some(kb)) = (self.history.as_mut(), self.keyboard.as_mut()) else {
-            return;
+            return None;
         };
         let uid = kb.uid_hex();
         match keymap_service::read_state(kb) {
             Ok(after) => {
                 let before = keymap_service::state_before(&after, written);
-                if history.record_write(&uid, HistorySource::Gui, before, after, goto) {
-                    self.send_history_changed(&uid);
+                let pos = history.record_write_with(&uid, source, before, after, goto, approval);
+                if let Some(pos) = pos {
+                    self.send_history_changed(&uid, Some((source, pos, written.len() as u32)));
                 }
+                pos
             }
             Err(e) => {
                 // 書き込み自体は成功している。次に繋がったときの取り込みで external として入る
                 log::warn!("履歴のための読み直しに失敗しました: {e}");
                 self.on_device_error(&e);
+                None
             }
         }
     }
 
-    fn send_history_changed(&self, uid: &str) {
+    /// `history.changed` を送る。`added` は今回の項目の出どころ・位置・変わったキー数（取り込みなどは `None`）。
+    fn send_history_changed(&self, uid: &str, added: Option<(HistorySource, u64, u32)>) {
         let cursor = self.history.as_ref().map_or(0, |h| h.cursor(uid));
         self.broadcaster.send(&Event::HistoryChanged(HistoryChanged {
             keyboard_uid: uid.to_owned(),
             cursor,
+            source: added.map(|a| a.0),
+            entry_id: added.map(|a| a.1),
+            changed_count: added.map(|a| a.2),
         }));
     }
 
@@ -267,7 +303,7 @@ impl App {
         };
         let (result, changed) = history.plan_move(&uid, &actual, mv);
         if changed {
-            self.send_history_changed(&uid);
+            self.send_history_changed(&uid, None);
         }
         let r = result?;
         serde_json::to_value(&r).map_err(|e| ErrorBody::new(ErrorCode::Internal, e.to_string()))
@@ -281,8 +317,14 @@ impl App {
         )
     }
 
-    /// 要求1件を処理する。
+    /// GUI（人が操作する呼び出し元）からの要求1件を処理する（テスト用の近道。本番は `dispatch`）。
+    #[cfg(test)]
     pub fn handle(&mut self, request: Request) -> Result<Value, ErrorBody> {
+        self.handle_as(request, Caller::gui())
+    }
+
+    /// 呼び出し元を指定して要求1件を処理する（承認待ちにせず、その場で答えられるもの）。
+    pub fn handle_as(&mut self, request: Request, caller: Caller) -> Result<Value, ErrorBody> {
         fn to_value<T: serde::Serialize>(v: &T) -> Result<Value, ErrorBody> {
             serde_json::to_value(v).map_err(|e| ErrorBody::new(ErrorCode::Internal, e.to_string()))
         }
@@ -310,42 +352,7 @@ impl App {
                     }
                 }
             }
-            Request::KeymapApply(p) => {
-                if self.vial_mode {
-                    return Err(ErrorBody::new(
-                        ErrorCode::VialModeActive,
-                        "Vialモード中は書き込めません",
-                    ));
-                }
-                let Some(kb) = self.keyboard.as_mut() else {
-                    return Err(self.not_connected());
-                };
-                let report = keymap_service::apply_verified(kb, &p);
-                // 書けたキーは、途中で止まっても1キーずつ知らせる（ipc.md §4.7 手順 5）
-                for r in report.changes.iter().filter(|r| r.written) {
-                    self.broadcaster.send(&Event::KeymapChanged(KeyChanged {
-                        layer: r.layer,
-                        row: r.row,
-                        col: r.col,
-                        keycode: r.after,
-                    }));
-                }
-                // 履歴に記録する。通信が切れて止まったときは読めないので記録しない（次の取り込みで入る）
-                if report.failure.as_ref().is_none_or(|f| f.device.is_none()) {
-                    let written: Vec<SetKeyResult> =
-                        report.changes.iter().filter(|r| r.written).copied().collect();
-                    self.record_history(&written, p.history_goto);
-                }
-                match report.into_result() {
-                    Ok(r) => to_value(&r),
-                    Err(f) => {
-                        if let Some(e) = &f.device {
-                            self.on_device_error(e);
-                        }
-                        Err(f.body)
-                    }
-                }
-            }
+            Request::KeymapApply(p) => self.keymap_apply(p, caller, None),
             req @ (Request::MacroList
             | Request::MacroGet(_)
             | Request::MacroPlan(_)
@@ -354,10 +361,18 @@ impl App {
             | Request::ActionList
             | Request::ActionGet(_)
             | Request::ActionPlan(_)
-            | Request::ActionApply(_)) => match self.macros.as_mut() {
-                Some(m) => m.handle(req),
-                None => Err(ErrorBody::new(ErrorCode::Internal, "マクロは使えません")),
-            },
+            | Request::ActionApply(_)) => {
+                let method = req.method();
+                let writes = matches!(req, Request::MacroApply(_) | Request::ActionApply(_));
+                let result = match self.macros.as_mut() {
+                    Some(m) => m.handle(req),
+                    None => Err(ErrorBody::new(ErrorCode::Internal, "マクロは使えません")),
+                };
+                if writes {
+                    self.audit_simple(caller, method, &result);
+                }
+                result
+            }
             Request::HistoryList => {
                 let uid = self.history_uid()?;
                 let h = self.history.as_ref().expect("history_uid で確かめた");
@@ -373,6 +388,19 @@ impl App {
             Request::HistoryUndo => self.history_move(Move::Undo),
             Request::HistoryRedo => self.history_move(Move::Redo),
             Request::HistoryGoto(p) => self.history_move(Move::Goto(p.id)),
+            Request::HistoryUndoNow(p) => self.history_write(Move::Undo, caller, p.command, None),
+            Request::HistoryRedoNow(p) => self.history_write(Move::Redo, caller, p.command, None),
+            Request::ApprovalList => to_value(&atelier_ipc::message::ApprovalListResult {
+                pending: self.approvals.list(Instant::now()),
+            }),
+            Request::ApprovalApprove(p) => self.approve(&p.id, caller),
+            Request::ApprovalReject(p) => self.reject(&p.id, caller),
+            Request::AuditList(p) => to_value(&atelier_ipc::message::AuditListResult {
+                entries: self
+                    .audit
+                    .as_ref()
+                    .map_or_else(Vec::new, |a| a.list(p.limit, p.since.as_deref())),
+            }),
             Request::KeymapSetKey(p) => {
                 if self.vial_mode {
                     return Err(ErrorBody::new(
@@ -392,7 +420,8 @@ impl App {
                                 col: r.col,
                                 keycode: r.after,
                             }));
-                            self.record_history(&[r], None);
+                            let hid = self.record_history(&[r], None, caller.source(), None);
+                            self.audit_written(caller, "keymap.set_key", &[r], None, hid);
                         }
                         to_value(&r)
                     }

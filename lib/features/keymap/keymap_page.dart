@@ -2,11 +2,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../app/agent_scope.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
 import '../../core/ipc/messages.dart';
 import '../../core/keyboard/keycodes.dart';
 import '../../data/keyboard_repository.dart';
+import '../agent/agent_controller.dart';
 import '../home/connection_status.dart';
 import 'draft_dialogs.dart';
 import 'keycode_picker.dart';
@@ -100,7 +102,16 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     if (_askingConflict || conflicts.isEmpty) return;
     _askingConflict = true;
     try {
-      final keep = await askConflictChoice(context, conflicts, KeycodeTable(keycodeVersion));
+      // AI の書き込みは keymap.changed が先に届き、history.changed（AI の印）が少し後に届く。印を待ってから文言を決める
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      if (!mounted) return;
+      final agent = ref.read(agentControllerProvider);
+      final keep = await askConflictChoice(
+        context,
+        conflicts,
+        KeycodeTable(keycodeVersion),
+        byAgent: agent.recent || agent.banner != null,
+      );
       ref.read(keymapControllerProvider.notifier).resolveConflicts(keepDraft: keep);
     } finally {
       _askingConflict = false;
@@ -178,6 +189,7 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     }
 
     final table = KeycodeTable(data.keycodeVersion);
+    final agent = ref.watch(agentControllerProvider);
     // ホバー中の履歴の項目を配列図に重ねる。表示中のレイヤーに無ければ、変わったキーのあるレイヤーを見せる
     final hoverDiff = _hoverDiff ?? const <KeyDiff>[];
     final shownLayer = hoverDiff.isEmpty || hoverDiff.any((d) => d.layer == st.layer)
@@ -227,19 +239,28 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
         const SizedBox(height: 12),
         Expanded(
           flex: 5,
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: KeyboardView(
-                draft: draft,
-                layer: shownLayer,
-                selected: shownLayer == st.layer ? st.selected : null,
-                enabled: !st.applying,
-                preview: preview,
-                onSelect: (p) {
-                  ctrl.select(st.selected == p ? null : p);
-                  _focus.requestFocus();
-                },
+          // AI が触った直後・承認待ちの間は、配列図の枠を AGENT の状態にする
+          child: AgentScope(
+            active: agent.active,
+            padding: const EdgeInsets.all(6),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: KeyboardView(
+                  draft: draft,
+                  layer: shownLayer,
+                  selected: shownLayer == st.layer ? st.selected : null,
+                  enabled: !st.applying,
+                  preview: preview,
+                  agentKeys: {
+                    for (final t in agent.touched)
+                      if (t.$1 == shownLayer) (row: t.$2, col: t.$3),
+                  },
+                  onSelect: (p) {
+                    ctrl.select(st.selected == p ? null : p);
+                    _focus.requestFocus();
+                  },
+                ),
               ),
             ),
           ),

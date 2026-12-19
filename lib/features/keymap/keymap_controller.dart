@@ -396,6 +396,20 @@ class KeymapController extends Notifier<KeymapViewState> {
     }
   }
 
+  /// AI が書いた項目 `entryId` を、その1つ前の時点を下書きとして開くことで取り消す（バナーの［元に戻す］）。
+  ///
+  /// 書き込みは［適用］まで起きない（上位仕様 7.3.2 の履歴の Undo と同じ。承認不要で即時に書く経路は GUI に作らない）。
+  Future<bool> openBeforeEntry(int entryId) async {
+    if (state.history == null) await refreshHistory();
+    final prev = state.history?.prevOf(entryId);
+    if (prev == null) {
+      _notify('その変更はもう履歴にありません');
+      return false;
+    }
+    await openHistory(prev);
+    return true;
+  }
+
   /// 履歴の項目で変わったキー全部（ホバーの重ね表示用。一度読んだら覚えておく）。
   Future<List<KeyDiff>?> entryDiff(int id) async {
     final cached = _diffCache[id];

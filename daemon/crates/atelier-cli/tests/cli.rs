@@ -1,0 +1,545 @@
+//! CLI の通し試験。本物のデーモンの代わりに、`atelier-ipc` のサーバーを使った**台本どおりに答える偽デーモン**を立てる
+//! （HID にも、ユーザーのデスクトップにも触らない）。
+
+use std::ffi::OsString;
+use std::io::Cursor;
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+
+use atelier_cli::{Env, run};
+use atelier_ipc::auth::{ConnectionFile, write_connection_file};
+use atelier_ipc::message::*;
+use atelier_ipc::server::{Broadcaster, ServerConfig, spawn};
+use serde_json::{Value, json};
+
+const TOKEN: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+/// 偽デーモンが受けた要求と、その呼び出し元。
+type Seen = Arc<Mutex<Vec<(Request, Caller)>>>;
+type Handler = Box<dyn Fn(&Request, &Broadcaster) -> Result<Value, ErrorBody> + Send>;
+
+struct Mock {
+    dir: PathBuf,
+    seen: Seen,
+}
+
+fn unique_dir() -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let d = std::env::temp_dir().join(format!(
+        "atelier-cli-test-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn start(handler: Handler) -> Mock {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = mpsc::channel::<atelier_ipc::server::Incoming>();
+    let b = spawn(
+        listener,
+        ServerConfig {
+            token: TOKEN.into(),
+            protocol_version: 1,
+            daemon_version: "0.1.0".into(),
+        },
+        tx,
+    );
+    let dir = unique_dir();
+    write_connection_file(
+        &dir,
+        &ConnectionFile {
+            protocol_version: 1,
+            port,
+            token: TOKEN.into(),
+            pid: 1,
+        },
+    )
+    .unwrap();
+    let seen: Seen = Arc::default();
+    let seen2 = seen.clone();
+    std::thread::spawn(move || {
+        for inc in rx {
+            seen2.lock().unwrap().push((inc.request.clone(), inc.caller));
+            let outcome = handler(&inc.request, &b);
+            inc.conn.respond(Response { id: inc.id, outcome });
+        }
+    });
+    Mock { dir, seen }
+}
+
+struct Out {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+fn atelier(mock: &Mock, args: &[&str], tty: bool, agent_env: Option<&str>, stdin: &str) -> Out {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut input = Cursor::new(stdin.as_bytes().to_vec());
+    let argv: Vec<OsString> = std::iter::once("atelier")
+        .chain(args.iter().copied())
+        .map(OsString::from)
+        .collect();
+    let code = run(
+        argv,
+        Env {
+            stdin_is_tty: tty,
+            agent_session: agent_env.map(str::to_owned),
+            output: None,
+            config_dir: Some(mock.dir.clone().into_os_string()),
+        },
+        &mut out,
+        &mut err,
+        &mut input,
+    );
+    Out {
+        code,
+        out: String::from_utf8(out).unwrap(),
+        err: String::from_utf8(err).unwrap(),
+    }
+}
+
+/// 1 行 3 列・2 レイヤーのキーマップ。layer0 = A B C。
+fn keymap() -> KeymapResult {
+    let key = |col: u8| KeyDto {
+        row: 0,
+        col,
+        x: f64::from(col),
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+        r: 0.0,
+        rx: 0.0,
+        ry: 0.0,
+        layout_index: None,
+        layout_option: None,
+    };
+    KeymapResult {
+        layers: 2,
+        rows: 1,
+        cols: 3,
+        keycode_version: 6,
+        layout: LayoutDto {
+            keys: vec![key(0), key(1), key(2)],
+            labels: vec![],
+            choices: vec![],
+        },
+        keymap: vec![vec![vec![4, 5, 6]], vec![vec![1, 1, 1]]],
+        revision: Some("aaaabbbbccccdddd".into()),
+    }
+}
+
+fn ok<T: serde::Serialize>(v: &T) -> Result<Value, ErrorBody> {
+    Ok(serde_json::to_value(v).unwrap())
+}
+
+fn applied(changes: &[(u8, u8, u8, u16, u16)], written: bool) -> ApplyResult {
+    ApplyResult {
+        changes: changes
+            .iter()
+            .map(|&(layer, row, col, before, after)| SetKeyResult {
+                layer,
+                row,
+                col,
+                before,
+                after,
+                written,
+            })
+            .collect(),
+        dry_run: None,
+        guard: None,
+        approval_id: None,
+        history_id: None,
+    }
+}
+
+fn write_yaml(mock: &Mock, name: &str, text: &str) -> String {
+    std::fs::create_dir_all(&mock.dir).unwrap();
+    let p = mock.dir.join(name);
+    std::fs::write(&p, text).unwrap();
+    p.display().to_string()
+}
+
+const EDIT: &str = "revision: aaaabbbbccccdddd\nlayers:\n  - index: 0\n    keys:\n      R0C0: KC_B\n";
+
+fn plain_handler() -> Handler {
+    Box::new(|req, _| match req {
+        Request::KeymapGet => ok(&keymap()),
+        Request::KeymapApply(p) => {
+            let mut r = applied(&[(0, 0, 0, 4, 5)], p.dry_run != Some(true));
+            if p.dry_run == Some(true) {
+                r.dry_run = Some(true);
+            }
+            ok(&r)
+        }
+        _ => Err(ErrorBody::new(ErrorCode::Internal, "想定外の要求")),
+    })
+}
+
+#[test]
+fn no_daemon_is_exit_3_with_a_hint() {
+    let mock = Mock {
+        dir: unique_dir(),
+        seen: Arc::default(),
+    };
+    let o = atelier(&mock, &["status"], true, None, "");
+    assert_eq!(o.code, 3);
+    assert!(
+        o.err.contains("DAEMON_UNREACHABLE") && o.err.contains("ヒント"),
+        "{}",
+        o.err
+    );
+    let o = atelier(&mock, &["status", "--json"], true, None, "");
+    let v: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(
+        (v["ok"].clone(), v["schema_version"].clone()),
+        (json!(false), json!(1))
+    );
+    assert_eq!(v["error"]["code"], "DAEMON_UNREACHABLE");
+    assert!(v["error"]["hint"].as_str().unwrap().len() > 3);
+}
+
+#[test]
+fn caller_is_declared_from_tty_and_agent_session_env() {
+    let mock = start(plain_handler());
+    let o = atelier(&mock, &["keymap", "export"], false, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    atelier(&mock, &["keymap", "export"], true, None, "");
+    atelier(&mock, &["keymap", "export"], true, Some("1"), "");
+    let seen = mock.seen.lock().unwrap();
+    let agentic: Vec<bool> = seen.iter().map(|(_, c)| c.is_agentic()).collect();
+    assert_eq!(
+        agentic,
+        vec![true, false, true],
+        "TTY なし・TTY あり・TTY あり+環境変数"
+    );
+    assert!(seen.iter().all(|(_, c)| c.kind == ClientKind::Cli));
+}
+
+#[test]
+fn export_writes_yaml_with_revision_and_diff_of_the_same_file_is_empty() {
+    let mock = start(plain_handler());
+    let path = mock.dir.join("km.yaml");
+    std::fs::create_dir_all(&mock.dir).unwrap();
+    let o = atelier(
+        &mock,
+        &["keymap", "export", "-o", path.to_str().unwrap()],
+        false,
+        None,
+        "",
+    );
+    assert_eq!(o.code, 0, "{}", o.err);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains("revision: aaaabbbbccccdddd") && text.contains("R0C2: KC_C"),
+        "{text}"
+    );
+    let o = atelier(
+        &mock,
+        &["keymap", "diff", path.to_str().unwrap(), "--json"],
+        false,
+        None,
+        "",
+    );
+    assert_eq!(o.code, 0, "{}", o.err);
+    let v: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(v["changed_count"], 0);
+}
+
+#[test]
+fn diff_shows_changes_and_a_blocked_plan_is_exit_8_with_findings() {
+    let finding = FindingDto {
+        guard: "G3".into(),
+        code: "escape_keys_missing".into(),
+        message: "レイヤー0 から KC_A が無くなります".into(),
+        blocking: true,
+    };
+    let f2 = finding.clone();
+    let mock = start(Box::new(move |req, _| match req {
+        Request::KeymapGet => ok(&keymap()),
+        Request::KeymapApply(p) => {
+            assert_eq!(p.dry_run, Some(true), "diff は dry_run");
+            assert_eq!(p.base_revision.as_deref(), Some("aaaabbbbccccdddd"));
+            let mut r = applied(&[(0, 0, 0, 4, 5)], false);
+            r.dry_run = Some(true);
+            r.guard = Some(GuardReport {
+                findings: vec![f2.clone()],
+                blocked: true,
+                approval_required: true,
+                changed_count: 1,
+                max_changes: 24,
+            });
+            ok(&r)
+        }
+        _ => unreachable!(),
+    }));
+    let f = write_yaml(&mock, "km.yaml", EDIT);
+    let o = atelier(&mock, &["keymap", "diff", &f, "--json"], false, None, "");
+    assert_eq!(o.code, 8);
+    let v: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(v["error"]["code"], "GUARDRAIL_BLOCKED");
+    assert_eq!(
+        v["error"]["details"]["findings"][0]["code"],
+        "escape_keys_missing"
+    );
+    assert_eq!(v["error"]["details"]["changes"][0]["position"], "R0C0");
+    let o = atelier(&mock, &["keymap", "diff", &f], false, None, "");
+    assert_eq!(o.code, 8);
+    assert!(o.err.contains("G3") && o.err.contains("拒否"), "{}", o.err);
+}
+
+#[test]
+fn agentic_apply_waits_for_approval_ignores_yes_and_sends_wait_secs() {
+    let mock = start(Box::new(|req, b| match req {
+        Request::KeymapGet => ok(&keymap()),
+        Request::KeymapApply(p) => {
+            assert_eq!(p.wait_secs, Some(30));
+            assert_eq!(p.base_revision.as_deref(), Some("aaaabbbbccccdddd"));
+            assert_eq!(
+                p.dry_run, None,
+                "非対話はいきなり本番の apply（承認はデーモンが待たせる）"
+            );
+            // 承認待ちが出来たイベント
+            b.send(&Event::ApprovalCreated(PendingDto {
+                id: "p1".into(),
+                at: "2026-12-19T12:00:00Z".into(),
+                expires_at: "2026-12-19T12:00:30Z".into(),
+                expires_in_secs: 30,
+                source: HistorySource::Agent,
+                method: "keymap.apply".into(),
+                command: "x".into(),
+                summary: "AI がキーマップを 1 キー変更しようとしています".into(),
+                keyboard_uid: "u".into(),
+                changed_count: 1,
+                changes: vec![],
+                findings: vec![],
+            }));
+            let mut r = applied(&[(0, 0, 0, 4, 5)], true);
+            r.approval_id = Some("p1".into());
+            r.history_id = Some(2);
+            ok(&r)
+        }
+        _ => unreachable!(),
+    }));
+    let f = write_yaml(&mock, "km.yaml", EDIT);
+    let o = atelier(
+        &mock,
+        &["keymap", "apply", &f, "--yes", "--timeout", "30", "--json"],
+        false,
+        None,
+        "",
+    );
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.err.contains("--yes は無視"), "{}", o.err);
+    assert!(o.err.contains("承認を待っています"));
+    let v: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(
+        (
+            v["written"].clone(),
+            v["approval_id"].clone(),
+            v["history_id"].clone()
+        ),
+        (json!(1), json!("p1"), json!(2))
+    );
+}
+
+#[test]
+fn agentic_apply_without_revision_is_refused_before_talking_to_the_keyboard() {
+    let mock = start(plain_handler());
+    let f = write_yaml(
+        &mock,
+        "km.yaml",
+        "layers:\n  - index: 0\n    keys:\n      R0C0: KC_B\n",
+    );
+    let o = atelier(&mock, &["keymap", "apply", &f], false, None, "");
+    assert_eq!(o.code, 2);
+    assert!(o.err.contains("revision"));
+    assert!(
+        !mock
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(r, _)| matches!(r, Request::KeymapApply(_)))
+    );
+}
+
+#[test]
+fn daemon_errors_map_to_exit_codes() {
+    for (code, exit) in [
+        (ErrorCode::ApprovalRejected, 6),
+        (ErrorCode::ApprovalTimeout, 7),
+        (ErrorCode::GuardrailBlocked, 8),
+        (ErrorCode::Conflict, 9),
+        (ErrorCode::NotConnected, 4),
+        (ErrorCode::VialModeActive, 5),
+    ] {
+        let mock = start(Box::new(move |req, _| match req {
+            Request::KeymapGet => ok(&keymap()),
+            Request::KeymapApply(_) => Err(ErrorBody::new(code, "m")),
+            _ => unreachable!(),
+        }));
+        let f = write_yaml(&mock, "km.yaml", EDIT);
+        let o = atelier(&mock, &["keymap", "apply", &f], false, None, "");
+        assert_eq!(o.code, exit, "{code:?}: {}", o.err);
+        assert!(o.err.contains("ヒント"), "{code:?}");
+    }
+}
+
+#[test]
+fn interactive_apply_asks_yes_no_and_writes_only_after_yes() {
+    let mock = start(plain_handler());
+    let f = write_yaml(&mock, "km.yaml", EDIT);
+    // n → 書かない
+    let o = atelier(&mock, &["keymap", "apply", &f], true, None, "n\n");
+    assert_eq!(o.code, 1);
+    assert!(o.err.contains("[y/N]") && o.err.contains("中止"), "{}", o.err);
+    let writes = |m: &Mock| {
+        m.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(r, _)| matches!(r, Request::KeymapApply(p) if p.dry_run != Some(true)))
+            .count()
+    };
+    assert_eq!(writes(&mock), 0);
+    // y → 書く（承認待ちの wait_secs は付けない）
+    let o = atelier(&mock, &["keymap", "apply", &f], true, None, "y\n");
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert_eq!(writes(&mock), 1);
+    let seen = mock.seen.lock().unwrap();
+    let real = seen
+        .iter()
+        .find_map(|(r, _)| match r {
+            Request::KeymapApply(p) if p.dry_run != Some(true) => Some(p.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(real.wait_secs, None);
+    drop(seen);
+    // --yes は聞かない
+    let o = atelier(&mock, &["keymap", "apply", &f, "--yes"], true, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(!o.err.contains("[y/N]"));
+}
+
+#[test]
+fn set_builds_a_single_change_with_the_current_value_as_expected() {
+    let mock = start(plain_handler());
+    let o = atelier(
+        &mock,
+        &["keymap", "set", "0", "0,1", "KC_X", "--yes"],
+        true,
+        None,
+        "",
+    );
+    assert_eq!(o.code, 0, "{}", o.err);
+    let seen = mock.seen.lock().unwrap();
+    let p = seen
+        .iter()
+        .find_map(|(r, _)| match r {
+            Request::KeymapApply(p) => Some(p.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        p.changes,
+        vec![ApplyChange {
+            layer: 0,
+            row: 0,
+            col: 1,
+            keycode: 0x1B,
+            expected: 5
+        }]
+    );
+    drop(seen);
+    let o = atelier(
+        &mock,
+        &["keymap", "set", "0", "9,9", "KC_X", "--yes"],
+        true,
+        None,
+        "",
+    );
+    assert_eq!(o.code, 2);
+    let o = atelier(
+        &mock,
+        &["keymap", "set", "0", "0,1", "KC_NOPE", "--yes"],
+        true,
+        None,
+        "",
+    );
+    assert_eq!(o.code, 2);
+}
+
+#[test]
+fn undo_is_immediate_for_agents_and_redo_sends_wait_secs() {
+    let mock = start(Box::new(|req, _| match req {
+        Request::HistoryUndoNow(_) | Request::HistoryRedoNow(_) => ok(&HistoryWriteResult {
+            cursor: 1,
+            changes: vec![SetKeyResult {
+                layer: 0,
+                row: 0,
+                col: 0,
+                before: 4,
+                after: 5,
+                written: true,
+            }],
+            approval_id: None,
+        }),
+        _ => Err(ErrorBody::new(ErrorCode::Internal, "想定外")),
+    }));
+    let o = atelier(&mock, &["undo", "--json"], false, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(!o.err.contains("承認を待っています"), "undo は承認を待たない");
+    let o = atelier(&mock, &["redo", "--timeout", "45"], false, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.err.contains("承認を待っています"));
+    let seen = mock.seen.lock().unwrap();
+    let waits: Vec<Option<u32>> = seen
+        .iter()
+        .filter_map(|(r, _)| match r {
+            Request::HistoryUndoNow(p) | Request::HistoryRedoNow(p) => Some(p.wait_secs),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits, vec![None, Some(45)]);
+}
+
+#[test]
+fn guide_and_help_work_without_a_daemon() {
+    let mock = Mock {
+        dir: unique_dir(),
+        seen: Arc::default(),
+    };
+    let o = atelier(&mock, &["guide"], false, None, "");
+    assert_eq!(o.code, 0);
+    assert!(o.out.contains("export → 編集 → diff → apply") && o.out.contains("終了コード"));
+    let o = atelier(&mock, &["--help"], false, None, "");
+    assert_eq!(o.code, 0);
+    assert!(o.out.contains("keymap"));
+    let o = atelier(&mock, &["keymap", "apply", "--help"], false, None, "");
+    assert_eq!(o.code, 0);
+    assert!(o.out.contains("例:"), "全サブコマンドに実行例がある");
+    let o = atelier(&mock, &["nope"], false, None, "");
+    assert_eq!(o.code, 2);
+}
+
+#[test]
+fn watch_never_forwards_text_from_macro_events() {
+    let ev = Event::MacroExecuted(MacroExecuted {
+        id: "m1".into(),
+        ok: false,
+        error_code: Some(ErrorCode::ExecutionFailed),
+        message: Some("貼り付けたパスワード hunter2".into()),
+    });
+    let v = atelier_cli::commands::watch_line(&ev).unwrap().to_string();
+    assert!(!v.contains("hunter2") && !v.contains("message"), "{v}");
+    assert!(v.contains("m1") && v.contains("execution_failed"));
+}

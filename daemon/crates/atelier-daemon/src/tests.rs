@@ -11,6 +11,8 @@ use serde_json::Value;
 
 use crate::app::App;
 
+mod agent_tests;
+
 /// 2 行 × 3 列。(1,1) は配列図に無い（マトリクスにはある）。レイアウトオプション1つ（オン/オフ）。
 const VIAL_JSON: &str = r#"{
     "name": "Test Board",
@@ -100,6 +102,7 @@ fn apply(app: &mut App, changes: Vec<ApplyChange>) -> Result<Value, ErrorBody> {
     app.handle(Request::KeymapApply(ApplyParams {
         changes,
         history_goto: None,
+        ..Default::default()
     }))
 }
 
@@ -581,6 +584,7 @@ impl HistoryEnv {
         self.app.handle(Request::KeymapApply(ApplyParams {
             changes,
             history_goto: goto,
+            ..Default::default()
         }))
     }
 
@@ -761,6 +765,7 @@ fn history_imports_external_change_on_daemon_start() {
         app.handle(Request::KeymapApply(ApplyParams {
             changes: vec![change(0, 0, 0, 0x29, 0x04)],
             history_goto: None,
+            ..Default::default()
         }))
         .unwrap();
     }
