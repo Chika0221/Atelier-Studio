@@ -25,6 +25,22 @@ sudo udevadm trigger --subsystem-match=hidraw
 
   反映されないときはキーボードを挿し直す。
 
+### 1.1. マクロのキー送信用に `/dev/uinput` を使えるようにする（マクロを使うときだけ）
+
+マクロの `send_keys`・`paste_text`・`transform_paste` は、デーモンが `/dev/uinput` に仮想キーボード（`Atelier Macro Keyboard`）を作ってキーを送る。§1 のルールファイルに uinput の行も入っているので、§1 を済ませていれば権限は付く。あとは `uinput` モジュールを読み込む。
+
+```sh
+sudo modprobe uinput                                       # 今すぐ
+echo uinput | sudo tee /etc/modules-load.d/uinput.conf     # 次の起動から自動で
+sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput
+ls -l /dev/uinput && getfacl /dev/uinput                   # user:<自分>:rw- があれば OK
+```
+
+- GUI の「診断」の「uinput」が「問題ありません」になれば使える。
+- **uinput に書けると、どのアプリにでもキー入力を作れる**。`uaccess` なので権限が付くのは前面のセッションのユーザーだけ。
+- クリップボードは `wl-copy` / `wl-paste`（パッケージ `wl-clipboard`）、通知は `notify-send`（`libnotify`）、アプリ起動は `gio launch`（`glib2`）を使う。無ければそのアクションだけが「見つかりません」で失敗する。
+- これらは Wayland のセッションに繋ぐので、デーモンの環境に `WAYLAND_DISPLAY` が要る。ターミナルから起動するなら問題ない。systemd のユーザーユニット（§6）で動かすときは、コンポジタの起動時に `systemctl --user import-environment WAYLAND_DISPLAY`（または `dbus-update-activation-environment --systemd WAYLAND_DISPLAY`）を実行しておく。
+
 ## 2. デーモンを起動する
 
 ```sh
@@ -58,7 +74,7 @@ flutter run -d linux
 1. 左の「キーマップ」を開く。右上の丸い表示に接続中のキーボード名が出る
 2. 配列図（vial.json の KLE の配置）にキーが並ぶ。上の「レイヤー 0 / 1 / …」で切り替える
 3. 解釈できないキーコード（Tap Dance・マクロなど）は紫の枠で 16 進表示になる。**選び直さない限り触らない**
-4. 「診断」で HID / udev / 音声の状態が見られる
+4. 「診断」で HID / udev / 音声 / uinput の状態が見られる
 
 ## 4. キーを1個書いて、Vial で確かめる
 
@@ -86,7 +102,17 @@ flutter run -d linux
 | 書き込みで「読み直した値が一致しませんでした」 | キーボードが Vial の unlock 中など。挿し直して再度 |
 | `QK_BOOT` が選べない | 仕様。本アプリは unlock の UI を持たないので書かせない（Vial 公式で） |
 
-## 5. 自動起動（参考・インストール後）
+## 5. マクロを試す
+
+1. GUI の「マクロ」を開き、［追加］でマクロを作る。アクション（例: `notify`「テスト」）を足して［保存］
+2. 承認ダイアログに `.atmacro` の全文が出る。確かめて［承認して保存］。`~/.config/atelier/macros/<id>.atmacro` ができ、承認記録（`approvals.json`）にハッシュが入る
+3. ［テスト実行］で1回動かす。結果はスナックバーに出る（成否と失敗理由だけ。テキストやコマンドの出力は出さない）
+
+- `.atmacro` を直接書き換えると「承認後に変更」になって動かない。GUI で開いて［保存］し直す（承認し直す）。
+- ユーザー定義アクションは `~/.config/atelier/actions/<id>/` に `action.atact`（JSON）とスクリプト（`run.sh`）を置き、GUI の「ユーザー定義アクション」で［承認］する。ディレクトリ内のファイルを1つでも変える・足す・消すと、再承認するまで実行しない。形式は `protocol/ipc.md` の ActionFile。
+- キー送信のテストは、入力先のアプリ（テキストエディタなど）にフォーカスがある状態で行う。［テスト実行］を押した直後は GUI 自身にフォーカスがあるので、`delay` を先頭に入れて、その間に入力先へ切り替えるとよい。
+
+## 6. 自動起動（参考・インストール後）
 
 ```sh
 systemctl --user enable --now atelier-daemon.service

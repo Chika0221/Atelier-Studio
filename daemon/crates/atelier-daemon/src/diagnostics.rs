@@ -1,4 +1,4 @@
-//! 診断（ipc.md §4.2）。HID・音声・udev の状態をまとめる。
+//! 診断（ipc.md §4.2）。HID・音声・udev・uinput の状態をまとめる。
 //!
 //! 音声と udev の確認は OS 依存なので、本来は `atelier-platform` に置く予定
 //! （docs/directory-structure.md §3.2）。今は crate を作らず、ここに cfg で閉じ込めている。
@@ -21,6 +21,7 @@ pub fn collect(keyboard: &KeyboardStatus) -> Diagnostics {
         hid: hid_check(keyboard),
         audio: audio_check(),
         udev: udev_check(),
+        uinput: Some(uinput_check()),
     }
 }
 
@@ -49,6 +50,28 @@ fn udev_check() -> Check {
 
 #[cfg(not(target_os = "linux"))]
 fn udev_check() -> Check {
+    Check::not_applicable()
+}
+
+/// マクロのキー送信用に `/dev/uinput` へ書けるか（開くだけで、仮想デバイスは作らない）。
+#[cfg(target_os = "linux")]
+fn uinput_check() -> Check {
+    match std::fs::OpenOptions::new().write(true).open("/dev/uinput") {
+        Ok(_) => Check::ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Check::error(
+            "not_found",
+            "/dev/uinput がありません（uinput カーネルモジュールを読み込んでください）",
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Check::error(
+            "permission_denied",
+            "/dev/uinput に書けません。マクロのキー送信には udev ルールが必要です（docs/linux-setup.md）",
+        ),
+        Err(e) => Check::error("permission_denied", format!("/dev/uinput を開けません: {e}")),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn uinput_check() -> Check {
     Check::not_applicable()
 }
 

@@ -14,3 +14,9 @@
 #   sudo install -m 644 packaging/linux/59-atelier.rules /etc/udev/rules.d/
 #   sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
 KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{serial}=="*vial:f64c2b3c*", MODE="0660", TAG+="uaccess"
+
+# マクロのキー送信用: /dev/uinput（仮想キーボードを作る口）を、ログイン中のユーザーが root なしで開けるようにする。
+# デーモンは evdev で "Atelier Macro Keyboard" という仮想キーボードを作ってキーを送る（ipc.md「Action」の send_keys など）。
+# 注意: uinput に書けると任意のキー入力を作れる。uaccess なので、権限が付くのは前面のセッションのユーザーだけ。
+# uinput モジュールが読み込まれていないと /dev/uinput が無い（docs/linux-setup.md §1.1）。
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"

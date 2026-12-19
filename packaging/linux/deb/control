@@ -5,6 +5,7 @@ Maintainer: Chika0221 <TODO>
 Section: utils
 Priority: optional
 Depends: libgtk-3-0, libayatana-appindicator3-1, pulseaudio-utils
+Recommends: wl-clipboard, libnotify-bin, libglib2.0-bin
 Description: Companion app for the Atelier modular keyboard
  Resident daemon (Rust) and settings GUI (Flutter) for the Atelier
  modular keyboard: keymap editing over VIA/Vial, per-app volume via

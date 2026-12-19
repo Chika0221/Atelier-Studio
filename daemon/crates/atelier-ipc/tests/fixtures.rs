@@ -68,6 +68,15 @@ fn responses_round_trip_and_match_request_types() {
                     METHOD_KEYMAP_GET => typed_round_trip::<KeymapResult>(result),
                     METHOD_KEYMAP_SET_KEY => typed_round_trip::<SetKeyResult>(result),
                     METHOD_KEYMAP_APPLY => typed_round_trip::<ApplyResult>(result),
+                    METHOD_MACRO_LIST => typed_round_trip::<MacroListResult>(result),
+                    METHOD_MACRO_GET => typed_round_trip::<MacroGetResult>(result),
+                    METHOD_MACRO_PLAN => typed_round_trip::<MacroPlanResult>(result),
+                    METHOD_MACRO_APPLY => typed_round_trip::<MacroApplyResult>(result),
+                    METHOD_MACRO_TEST => typed_round_trip::<MacroTestResult>(result),
+                    METHOD_ACTION_LIST => typed_round_trip::<ActionListResult>(result),
+                    METHOD_ACTION_GET => typed_round_trip::<ActionGetResult>(result),
+                    METHOD_ACTION_PLAN => typed_round_trip::<ActionPlanResult>(result),
+                    METHOD_ACTION_APPLY => typed_round_trip::<ActionApplyResult>(result),
                     other => panic!("未知の method: {other}"),
                 }
             }
@@ -145,4 +154,58 @@ fn error_without_data_has_no_data_key() {
     assert!(!value(&line)["error"].as_object().unwrap().contains_key("data"));
     let with = ErrorBody::new(ErrorCode::Conflict, "x").with_data(&ApplyConflictData { conflicts: vec![] });
     assert_eq!(with.data, Some(serde_json::json!({"conflicts": []})));
+}
+
+#[test]
+fn macro_plan_rejects_malformed_params() {
+    // op が無い・未知の op
+    let d = decode_request(r#"{"id":1,"method":"macro.plan","params":{"id":"x"}}"#).unwrap();
+    assert!(matches!(d, DecodedRequest::Invalid { error, .. } if error.code == ErrorCode::InvalidParams));
+    let d = decode_request(r#"{"id":2,"method":"macro.plan","params":{"op":"rename","id":"x"}}"#).unwrap();
+    assert!(matches!(d, DecodedRequest::Invalid { .. }));
+    // update に base_revision が無い
+    let d = decode_request(
+        r#"{"id":3,"method":"macro.plan","params":{"op":"update","macro":{"id":"x","name":"x","actions":[]}}}"#,
+    )
+    .unwrap();
+    assert!(matches!(d, DecodedRequest::Invalid { .. }));
+    // 未知のアクション type
+    let d = decode_request(
+        r#"{"id":4,"method":"macro.plan","params":{"op":"create","macro":{"id":"x","name":"x","actions":[{"type":"shout"}]}}}"#,
+    )
+    .unwrap();
+    assert!(matches!(d, DecodedRequest::Invalid { .. }));
+    // apply に plan_id が無い（plan_id なしの書き込み口は無い）
+    let d = decode_request(r#"{"id":5,"method":"macro.apply","params":{}}"#).unwrap();
+    assert!(matches!(d, DecodedRequest::Invalid { .. }));
+    let d = decode_request(r#"{"id":6,"method":"action.apply","params":{"id":"x"}}"#).unwrap();
+    assert!(matches!(d, DecodedRequest::Invalid { .. }));
+}
+
+#[test]
+fn macro_executed_has_no_content_fields() {
+    // イベントの形に、テキストや出力を入れる場所が無いこと（G9）
+    let ev = Event::MacroExecuted(MacroExecuted {
+        id: "m".into(),
+        ok: false,
+        error_code: Some(ErrorCode::ExecutionFailed),
+        message: Some("x".into()),
+    });
+    let v = value(&ev.encode());
+    let keys: Vec<&str> = v["data"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, ["error_code", "id", "message", "ok"]);
+}
+
+#[test]
+fn diagnostics_without_uinput_still_reads() {
+    // 古いデーモン（uinput なし）の形も読める
+    let d: Diagnostics =
+        serde_json::from_str(r#"{"hid":{"status":"ok"},"audio":{"status":"ok"},"udev":{"status":"ok"}}"#)
+            .unwrap();
+    assert_eq!(d.uinput, None);
 }

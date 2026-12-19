@@ -4,3 +4,9 @@
 {"event":"keyboard.changed","data":{"status":"not_found","message":"Vial キーボード（usage page 0xFF60）が見つかりません"}}
 {"event":"keyboard.changed","data":{"status":"connected","keyboard":{"name":"Sample 2x3","vendor_id":65261,"product_id":1,"path":"/dev/hidraw3","via_protocol":9,"vial_protocol":6,"keyboard_uid":"1122334455667788"}}}
 {"event":"keymap.changed","data":{"layer":1,"row":0,"col":2,"keycode":41}}
+{"event":"macro.changed","data":{"id":"polite","change":"updated","revision":"9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f1e"}}
+{"event":"macro.changed","data":{"id":"polite","change":"deleted"}}
+{"event":"macro.executed","data":{"id":"polite","ok":true}}
+{"event":"macro.executed","data":{"id":"polite","ok":false,"error_code":"hash_mismatch","message":"マクロ polite は承認後に書き換えられています。保存し直して承認してください"}}
+{"event":"action.changed","data":{"id":"obs-scene","status":"modified","message":"承認後にファイルが変わりました。再承認が必要です"}}
+{"event":"action.changed","data":{"id":"obs-scene","status":"removed"}}
