@@ -12,9 +12,10 @@
 | --- | --- |
 | Rust デーモン | `daemon/` の Cargo workspace（4 crate）。Vial キーボードの検出（VID/PID 非依存、約2秒ごとの再列挙）、VIA / Vial コマンドでの読み書きを実装 |
 | IPC | 127.0.0.1 の TCP + JSON Lines、トークン認証を実装。`hello`・診断・キーボード情報・キーマップの取得 / 1キー書き込みと、その変更イベントまで（[IPC 仕様](protocol/ipc.md) §4・§5） |
-| GUI | M3E（`material_ui`）のシェル、カスタムタイトルバー、サイドバー（「キーマップ」「診断」）。デーモンへの接続状態・キーボードの有無を案内 |
+| GUI | M3E（`material_ui`）のシェル、カスタムタイトルバー、サイドバー（「キーマップ」「マクロ」「診断」「監査ログ」）。デーモンへの接続状態・キーボードの有無を案内 |
 | キーマップ | 全レイヤーの読み出しと配列図の表示、1キー書き込み（書く前後に読んで照合）まで実装。下書き → ［適用］でまとめて書く（`Ctrl+S`）、適用済みの変更履歴（`history.json`・直近 50 件）と Undo / Redo・履歴パネルまで実装 |
 | 診断 | HID / udev / 音声（Linux）の確認と表示を実装。Windows の音声確認は未実装 |
+| AI 連携 | CLI `atelier`（状態・キーマップの書き出し / 差分 / 適用・Undo / Redo・履歴・監視・監査ログ）と、デーモン側のガードレール・承認キュー・監査ログ、GUI の承認ダイアログ・変更バナー・監査ログ画面を実装。エージェント（非対話）からの書き込みは GUI とデスクトップ通知で承認する。CLI のマクロ操作・`--trial`・組み込み端末は未実装 |
 | Vialモード・トレイ・GUI からのデーモン起動 | 未実装（デーモンは手で起動します） |
 | マクロ | PC 側のマクロ（キー送信・テキスト入力・アプリ起動・コマンド実行・変換して貼り付け・待機・通知・ユーザー定義アクション）の保存・編集・承認（plan → 承認 → apply）・テスト実行を実装。Linux（Wayland）は `/dev/uinput`・`wl-copy` / `wl-paste`・`notify-send` を使用、Windows は未対応。キーボードからの起動とモジュール操作子への割り当ては未実装 |
 | モジュール設定・プロファイル・音量・OLED・自動起動 | 未実装 |
@@ -22,6 +23,22 @@
 | テスト | Rust（`daemon/` の単体・結合テスト、偽デバイス使用）と Flutter（`test/`）の自動テストあり |
 
 キーマップ画面を使うにはデーモンの起動と Vial ファームのキーボードが必要です。Linux での手順は [Linux での準備と実機確認](docs/linux-setup.md) にあります。Windows での動作と Atelier Board 本体での動作は未確認です。
+
+### CLI（`atelier`）
+
+デーモンが動いている状態で、`cd daemon && cargo run -p atelier-cli -- <コマンド>`（または `cargo build -p atelier-cli` で作った `atelier`）を使います。`--json` で機械可読な出力、`--help` で例つきの説明が出ます。
+
+```sh
+atelier status                       # デーモン・キーボードの状態
+atelier keymap export > km.yaml      # 全レイヤーを YAML で書き出す（revision 付き）
+atelier keymap diff km.yaml          # 実機との差分だけ見る（書かない）
+atelier keymap apply km.yaml         # 差分を確認して適用（端末なら y/N、--yes で省略）
+atelier undo / redo / history        # 履歴を辿る
+atelier watch                        # 変更イベントを流す（キー入力の内容は出さない）
+atelier log                          # 監査ログ
+```
+
+端末につながっていない呼び出し（エージェントなど）や環境変数 `ATELIER_AGENT_SESSION=1` のときは、書き込みを GUI の承認ダイアログとデスクトップ通知で待ちます（`--yes` は無効、期限は既定 120 秒で、過ぎると却下）。終了コード: 0 成功 / 2 使い方 / 3 デーモンに繋がらない / 4 キーボードなし / 5 Vialモード / 6 却下 / 7 期限切れ / 8 ガードレール・禁止キー / 9 競合。
 
 ## 開発環境
 
