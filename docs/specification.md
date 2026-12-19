@@ -44,10 +44,11 @@ Atelier Board は、4つのベイにモジュールを挿し替えて操作を�
 | キーマップ | 全レイヤーの読み出しと配列図の表示、1キー書き込み（書く前に読む → 書く → 読み直す。`QK_BOOT` は拒否）。下書き → ［適用］でまとめて書く機能は実装中 |
 | 診断 | HID / udev / 音声（Linux は `pactl info`）の確認と GUI の診断画面。Windows の Core Audio の確認は未実装（`not_applicable` を返す） |
 | GUI | `lib/app/` のシェル（サイドバーは「キーマップ」「診断」の2画面）、`material_ui` による M3E の部品、`detent_ui` のトークンに合わせた配色、Kosugi Maru。状態管理は Riverpod（`hooks_riverpod`） |
+| マクロ | `<設定>/macros/<id>.atmacro`・`<設定>/actions/<id>/action.atact`（JSON）、承認記録 `approvals.json`（ハッシュ照合）、`macro.*` / `action.*` の plan → 承認 → apply と `macro.test`、イベント `macro.changed` / `macro.executed` / `action.changed`、GUI の④マクロ画面。OS 差分は `atelier-daemon` の `platform/`（Linux 実装・Windows は `unsupported`）。キーボードからの起動・モジュール操作子への割り当ては未実装 |
 | ウィンドウ | 初期 1120 × 760・最小 880 × 640、中央配置、`bitsdojo_window` によるカスタムタイトルバー |
 | テスト | Rust: `atelier-core` / `atelier-ipc` / `atelier-daemon` の単体テスト、`atelier-hid`（プロトコル）/ `atelier-ipc`（fixtures・サーバ）の結合テスト、偽デバイスでのデーモン結合テスト。Flutter: `test/` 配下の IPC・キーコード・配列・アプリのテスト |
 | 配布準備 | udev ルール（Vial のシリアル番号で照合）、systemd user unit、deb 定義、同梱ビルドスクリプト |
-| 未実装 | Vialモードの切り替え（`vial_mode.get` は常に `false`）、GUI からのデーモン起動（`daemon_launcher.dart`）、トレイ、プロファイル・モジュール割り当て・音量・マクロ・OLED、自動起動、設定の永続化 |
+| 未実装 | Vialモードの切り替え（`vial_mode.get` は常に `false`）、GUI からのデーモン起動（`daemon_launcher.dart`）、トレイ、プロファイル・モジュール割り当て・音量・OLED、マクロのキーボードからの起動、自動起動、設定の永続化 |
 
 `assets/keyboard/vial.json` と `assets/keyboard/keycodes.json` は置いていません。配列定義はデーモンがキーボードから読み、キーコード表は `lib/core/keyboard/keycodes.dart` に直接書いています。実機での動作は Vial ファームの市販キーボードでの手順（[Linux での準備と実機確認](linux-setup.md)）を用意した段階で、Windows での動作と Atelier Board 本体での動作は未確認です。
 
