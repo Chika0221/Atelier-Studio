@@ -5,3 +5,15 @@
 {"id":6,"method":"keymap.get","params":{}}
 {"id":7,"method":"keymap.set_key","params":{"layer":1,"row":0,"col":2,"keycode":41,"expected":1}}
 {"id":8,"method":"keymap.apply","params":{"changes":[{"layer":0,"row":0,"col":0,"keycode":41,"expected":4},{"layer":0,"row":0,"col":1,"keycode":6,"expected":5},{"layer":1,"row":0,"col":2,"keycode":1,"expected":1}]}}
+{"id":100,"method":"macro.list","params":{}}
+{"id":101,"method":"macro.get","params":{"id":"polite"}}
+{"id":102,"method":"macro.plan","params":{"op":"create","macro":{"id":"copy-and-note","name":"コピーしてメモアプリへ","actions":[{"type":"send_keys","keys":["LCTL","C"]},{"type":"delay","ms":100},{"type":"open_app","app":"obsidian"},{"type":"paste_text","text":"# メモ"},{"type":"run_command","command":"echo done >> ~/log.txt","timeout_ms":5000},{"type":"transform_paste","command":"claude -p \"敬語にして\""},{"type":"notify","text":"コピーしました","title":"Atelier"},{"type":"custom","action":"obs-scene","params":{"scene":"作業中","fade":300}}]}}}
+{"id":103,"method":"macro.plan","params":{"op":"update","macro":{"id":"polite","name":"選択した文を敬語に","actions":[{"type":"transform_paste","command":"claude -p \"敬語にして\"","timeout_ms":90000}]},"base_revision":"9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f1e"}}
+{"id":104,"method":"macro.plan","params":{"op":"delete","id":"polite","base_revision":"9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f1e"}}
+{"id":105,"method":"macro.apply","params":{"plan_id":"5d41402abc4b2a76b9719d911017c592"}}
+{"id":106,"method":"macro.test","params":{"id":"polite"}}
+{"id":107,"method":"action.list","params":{}}
+{"id":108,"method":"action.get","params":{"id":"obs-scene"}}
+{"id":109,"method":"action.plan","params":{"op":"approve","id":"obs-scene"}}
+{"id":110,"method":"action.plan","params":{"op":"remove","id":"obs-scene"}}
+{"id":111,"method":"action.apply","params":{"plan_id":"7215ee9c7d9dc229d2921a40e899ec5f"}}

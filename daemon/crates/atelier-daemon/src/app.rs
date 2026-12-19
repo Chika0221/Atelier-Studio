@@ -22,6 +22,7 @@ use serde_json::Value;
 use crate::diagnostics;
 use crate::keyboard::{self, ConnectedKeyboard, Discovery};
 use crate::keymap_service::{self, SetKeyError};
+use crate::macros::MacroService;
 
 /// 抜き挿しを確かめる間隔。
 pub const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
@@ -35,6 +36,8 @@ pub struct App {
     vial_mode: bool,
     /// 前回試した候補のパス。変わっていなければ（権限エラー以外は）試し直さない。
     last_candidates: Vec<String>,
+    /// マクロ・ユーザー定義アクション（ipc.md §4.8〜§4.16）。無ければそれらの要求は `internal` を返す。
+    macros: Option<MacroService>,
 }
 
 impl App {
@@ -50,6 +53,21 @@ impl App {
             broadcaster,
             vial_mode: false,
             last_candidates: Vec::new(),
+            macros: None,
+        }
+    }
+
+    /// マクロの処理を持たせる（main で設定ディレクトリと PlatformAdapter を渡して作る）。
+    pub fn with_macros(mut self, macros: MacroService) -> Self {
+        self.macros = Some(macros);
+        self
+    }
+
+    /// `macro.test` を実行スレッドに渡す。応答は実行が終わってから `reply` で返る（このスレッドは待たない）。
+    pub fn start_macro_test(&mut self, id: String, reply: crate::macros::exec::Reply) {
+        match &self.macros {
+            Some(m) => m.test(id, reply),
+            None => reply(Err(ErrorBody::new(ErrorCode::Internal, "マクロは使えません"))),
         }
     }
 
@@ -65,6 +83,15 @@ impl App {
         loop {
             let wait = next_scan.saturating_duration_since(Instant::now());
             match rx.recv_timeout(wait) {
+                // macro.test は実行に時間がかかるので、ここで待たずに実行スレッドへ渡す（§4.12）
+                Ok(Incoming {
+                    conn,
+                    id,
+                    request: Request::MacroTest(p),
+                }) => self.start_macro_test(
+                    p.id,
+                    Box::new(move |outcome| conn.respond(Response { id, outcome })),
+                ),
                 Ok(inc) => {
                     let outcome = self.handle(inc.request);
                     inc.conn.respond(Response { id: inc.id, outcome });
@@ -210,6 +237,18 @@ impl App {
                     }
                 }
             }
+            req @ (Request::MacroList
+            | Request::MacroGet(_)
+            | Request::MacroPlan(_)
+            | Request::MacroApply(_)
+            | Request::MacroTest(_)
+            | Request::ActionList
+            | Request::ActionGet(_)
+            | Request::ActionPlan(_)
+            | Request::ActionApply(_)) => match self.macros.as_mut() {
+                Some(m) => m.handle(req),
+                None => Err(ErrorBody::new(ErrorCode::Internal, "マクロは使えません")),
+            },
             Request::KeymapSetKey(p) => {
                 if self.vial_mode {
                     return Err(ErrorBody::new(

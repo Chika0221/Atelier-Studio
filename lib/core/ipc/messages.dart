@@ -49,6 +49,16 @@ class IpcError implements Exception {
   static const forbiddenKeycode = 'forbidden_keycode';
   static const verifyFailed = 'verify_failed';
   static const internal = 'internal';
+  // 2026-12-19 追加（マクロ・ユーザー定義アクション）
+  static const notFound = 'not_found';
+  static const invalidDefinition = 'invalid_definition';
+  static const planExpired = 'plan_expired';
+  static const approvalRequired = 'approval_required';
+  static const hashMismatch = 'hash_mismatch';
+  static const unsupported = 'unsupported';
+  static const permissionDenied = 'permission_denied';
+  static const executionFailed = 'execution_failed';
+  static const timeout = 'timeout';
 
   factory IpcError.fromJson(Map<String, Object?> json) {
     final data = json['data'];
@@ -149,17 +159,26 @@ class Check {
 
 /// §4.2 `diagnostics.get` の result。
 class Diagnostics {
-  const Diagnostics({required this.hid, required this.audio, required this.udev});
+  const Diagnostics({required this.hid, required this.audio, required this.udev, this.uinput});
   final Check hid;
   final Check audio;
   final Check udev;
+
+  /// マクロのキー送信用 `/dev/uinput`（2026-12-19 追加。古いデーモンは送らない）。
+  final Check? uinput;
 
   factory Diagnostics.fromJson(Map<String, Object?> j) => Diagnostics(
     hid: Check.fromJson(_map(j['hid'])),
     audio: Check.fromJson(_map(j['audio'])),
     udev: Check.fromJson(_map(j['udev'])),
+    uinput: j['uinput'] is Map ? Check.fromJson(_map(j['uinput'])) : null,
   );
-  Map<String, Object?> toJson() => {'hid': hid.toJson(), 'audio': audio.toJson(), 'udev': udev.toJson()};
+  Map<String, Object?> toJson() => {
+    'hid': hid.toJson(),
+    'audio': audio.toJson(),
+    'udev': udev.toJson(),
+    if (uinput != null) 'uinput': uinput!.toJson(),
+  };
 }
 
 /// §4.3 `vial_mode.get` の result。
@@ -603,6 +622,538 @@ class KeyChanged {
 }
 
 // ---------------------------------------------------------------------------
+// マクロ・ユーザー定義アクション（§4.8〜§4.16）
+// ---------------------------------------------------------------------------
+
+/// MacroStatus / ActionStatus（ipc.md「状態」）。未知の値もそのまま文字列で持つ。
+abstract final class ApprovalStatus {
+  static const approved = 'approved';
+  static const unapproved = 'unapproved';
+  static const modified = 'modified';
+  static const invalid = 'invalid';
+
+  /// §5.7 `action.changed` だけ。
+  static const removed = 'removed';
+}
+
+/// Action（ipc.md「Action」）。`type` 以外のフィールドは [fields] にそのまま持つ（知らない type も壊さない）。
+class MacroAction {
+  const MacroAction(this.type, [this.fields = const {}]);
+
+  final String type;
+
+  /// `type` 以外のキー（`keys` / `text` / `command` / `timeout_ms` など）。
+  final Map<String, Object?> fields;
+
+  static const sendKeys = 'send_keys';
+  static const pasteText = 'paste_text';
+  static const openApp = 'open_app';
+  static const runCommand = 'run_command';
+  static const transformPaste = 'transform_paste';
+  static const delay = 'delay';
+  static const notify = 'notify';
+  static const custom = 'custom';
+
+  /// 組み込みの type（GUI の「アクションを追加」の並び）。
+  static const types = [sendKeys, pasteText, openApp, runCommand, transformPaste, delay, notify, custom];
+
+  Object? operator [](String key) => fields[key];
+
+  String? str(String key) => fields[key] as String?;
+  int? integer(String key) => (fields[key] as num?)?.toInt();
+
+  /// 1 つのフィールドを差し替えた写し。`value` が null ならキーを消す。
+  MacroAction withField(String key, Object? value) {
+    final next = Map<String, Object?>.of(fields);
+    if (value == null) {
+      next.remove(key);
+    } else {
+      next[key] = value;
+    }
+    return MacroAction(type, Map.unmodifiable(next));
+  }
+
+  factory MacroAction.fromJson(Map<String, Object?> j) =>
+      MacroAction(j['type'] as String, Map.unmodifiable({...j}..remove('type')));
+
+  Map<String, Object?> toJson() => {'type': type, ...fields};
+}
+
+/// Macro（`{id, name, actions}`）。
+class MacroDef {
+  const MacroDef({required this.id, required this.name, required this.actions});
+  final String id;
+  final String name;
+  final List<MacroAction> actions;
+
+  factory MacroDef.fromJson(Map<String, Object?> j) => MacroDef(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    actions: [for (final a in j['actions'] as List) MacroAction.fromJson(_map(a))],
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'actions': [for (final a in actions) a.toJson()],
+  };
+}
+
+/// §4.8 MacroSummary。
+class MacroSummary {
+  const MacroSummary({
+    required this.id,
+    required this.name,
+    required this.revision,
+    required this.status,
+    required this.actionCount,
+    this.message,
+  });
+  final String id;
+  final String name;
+  final String revision;
+  final String status;
+  final int actionCount;
+  final String? message;
+
+  factory MacroSummary.fromJson(Map<String, Object?> j) => MacroSummary(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    revision: j['revision'] as String,
+    status: j['status'] as String,
+    actionCount: j['action_count'] as int,
+    message: j['message'] as String?,
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'revision': revision,
+    'status': status,
+    'action_count': actionCount,
+    if (message != null) 'message': message,
+  };
+}
+
+/// §4.8 `macro.list` の result。
+class MacroListResult {
+  const MacroListResult(this.macros);
+  final List<MacroSummary> macros;
+  factory MacroListResult.fromJson(Map<String, Object?> j) =>
+      MacroListResult([for (final m in j['macros'] as List) MacroSummary.fromJson(_map(m))]);
+  Map<String, Object?> toJson() => {
+    'macros': [for (final m in macros) m.toJson()],
+  };
+}
+
+/// §4.9 `macro.get` の result。
+class MacroGetResult {
+  const MacroGetResult({required this.macro, required this.revision, required this.status});
+  final MacroDef macro;
+  final String revision;
+  final String status;
+  factory MacroGetResult.fromJson(Map<String, Object?> j) => MacroGetResult(
+    macro: MacroDef.fromJson(_map(j['macro'])),
+    revision: j['revision'] as String,
+    status: j['status'] as String,
+  );
+  Map<String, Object?> toJson() => {'macro': macro.toJson(), 'revision': revision, 'status': status};
+}
+
+/// §4.10 の `op`。
+abstract final class MacroOp {
+  static const create = 'create';
+  static const update = 'update';
+  static const delete = 'delete';
+}
+
+/// §4.10 `macro.plan` の params。
+class MacroPlanParams {
+  const MacroPlanParams._(this.op, {this.macro, this.id, this.baseRevision});
+  const MacroPlanParams.create(MacroDef macro) : this._(MacroOp.create, macro: macro);
+  const MacroPlanParams.update(MacroDef macro, String baseRevision)
+    : this._(MacroOp.update, macro: macro, baseRevision: baseRevision);
+  const MacroPlanParams.delete(String id, String baseRevision)
+    : this._(MacroOp.delete, id: id, baseRevision: baseRevision);
+
+  final String op;
+  final MacroDef? macro;
+  final String? id;
+  final String? baseRevision;
+
+  factory MacroPlanParams.fromJson(Map<String, Object?> j) => MacroPlanParams._(
+    j['op'] as String,
+    macro: j['macro'] is Map ? MacroDef.fromJson(_map(j['macro'])) : null,
+    id: j['id'] as String?,
+    baseRevision: j['base_revision'] as String?,
+  );
+  Map<String, Object?> toJson() => {
+    'op': op,
+    if (macro != null) 'macro': macro!.toJson(),
+    if (id != null) 'id': id,
+    if (baseRevision != null) 'base_revision': baseRevision,
+  };
+}
+
+/// §4.10 `macro.plan` の result。
+class MacroPlanResult {
+  const MacroPlanResult({
+    required this.planId,
+    required this.op,
+    required this.id,
+    this.baseRevision,
+    required this.expiresInMs,
+    this.before,
+    this.after,
+    required this.actions,
+  });
+  final String planId;
+  final String op;
+  final String id;
+  final String? baseRevision;
+  final int expiresInMs;
+
+  /// 今のファイルの全文（create は無し）。
+  final String? before;
+
+  /// 書く全文（delete は無し）。承認ダイアログはこれをそのまま見せる。
+  final String? after;
+
+  /// `after` が呼ぶユーザー定義アクションの全文。
+  final List<ActionDetail> actions;
+
+  factory MacroPlanResult.fromJson(Map<String, Object?> j) => MacroPlanResult(
+    planId: j['plan_id'] as String,
+    op: j['op'] as String,
+    id: j['id'] as String,
+    baseRevision: j['base_revision'] as String?,
+    expiresInMs: j['expires_in_ms'] as int,
+    before: j['before'] as String?,
+    after: j['after'] as String?,
+    actions: [for (final a in j['actions'] as List) ActionDetail.fromJson(_map(a))],
+  );
+  Map<String, Object?> toJson() => {
+    'plan_id': planId,
+    'op': op,
+    'id': id,
+    if (baseRevision != null) 'base_revision': baseRevision,
+    'expires_in_ms': expiresInMs,
+    if (before != null) 'before': before,
+    if (after != null) 'after': after,
+    'actions': [for (final a in actions) a.toJson()],
+  };
+}
+
+/// §4.11 `macro.apply` の result。
+class MacroApplyResult {
+  const MacroApplyResult({required this.op, required this.id, this.revision});
+  final String op;
+  final String id;
+  final String? revision;
+  factory MacroApplyResult.fromJson(Map<String, Object?> j) =>
+      MacroApplyResult(op: j['op'] as String, id: j['id'] as String, revision: j['revision'] as String?);
+  Map<String, Object?> toJson() => {'op': op, 'id': id, if (revision != null) 'revision': revision};
+}
+
+/// §4.12 `macro.test` の result。
+class MacroTestResult {
+  const MacroTestResult({required this.id, required this.durationMs});
+  final String id;
+  final int durationMs;
+  factory MacroTestResult.fromJson(Map<String, Object?> j) =>
+      MacroTestResult(id: j['id'] as String, durationMs: j['duration_ms'] as int);
+  Map<String, Object?> toJson() => {'id': id, 'duration_ms': durationMs};
+}
+
+/// Param の `type`。
+abstract final class ParamType {
+  static const string = 'string';
+  static const number = 'number';
+  static const boolean = 'boolean';
+  static const choice = 'choice';
+}
+
+/// Param（ユーザー定義アクションの引数の定義1個）。
+class ParamDef {
+  const ParamDef({
+    required this.name,
+    required this.type,
+    this.required = false,
+    this.description,
+    this.defaultValue,
+    this.choices,
+  });
+  final String name;
+  final String type;
+  final bool required;
+  final String? description;
+  final Object? defaultValue;
+  final List<String>? choices;
+
+  factory ParamDef.fromJson(Map<String, Object?> j) => ParamDef(
+    name: j['name'] as String,
+    type: j['type'] as String,
+    required: j['required'] as bool? ?? false,
+    description: j['description'] as String?,
+    defaultValue: j['default'],
+    choices: (j['choices'] as List?)?.cast<String>(),
+  );
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'type': type,
+    'required': required,
+    if (description != null) 'description': description,
+    if (defaultValue != null) 'default': defaultValue,
+    if (choices != null) 'choices': choices,
+  };
+}
+
+/// §4.13 ActionSummary。
+class ActionSummary {
+  const ActionSummary({
+    required this.id,
+    required this.name,
+    this.description,
+    required this.status,
+    this.hash,
+    this.message,
+  });
+  final String id;
+  final String name;
+  final String? description;
+  final String status;
+  final String? hash;
+  final String? message;
+
+  factory ActionSummary.fromJson(Map<String, Object?> j) => ActionSummary(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    description: j['description'] as String?,
+    status: j['status'] as String,
+    hash: j['hash'] as String?,
+    message: j['message'] as String?,
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    if (description != null) 'description': description,
+    'status': status,
+    if (hash != null) 'hash': hash,
+    if (message != null) 'message': message,
+  };
+}
+
+/// §4.13 `action.list` の result。
+class ActionListResult {
+  const ActionListResult(this.actions);
+  final List<ActionSummary> actions;
+  factory ActionListResult.fromJson(Map<String, Object?> j) =>
+      ActionListResult([for (final a in j['actions'] as List) ActionSummary.fromJson(_map(a))]);
+  Map<String, Object?> toJson() => {
+    'actions': [for (final a in actions) a.toJson()],
+  };
+}
+
+/// §4.14 FileEntry。
+class FileEntry {
+  const FileEntry({required this.path, required this.size, this.content});
+  final String path;
+  final int size;
+
+  /// UTF-8 で 256 KiB 以下なら全文。
+  final String? content;
+  factory FileEntry.fromJson(Map<String, Object?> j) =>
+      FileEntry(path: j['path'] as String, size: j['size'] as int, content: j['content'] as String?);
+  Map<String, Object?> toJson() => {'path': path, 'size': size, if (content != null) 'content': content};
+}
+
+/// §4.14 FileChange。`change` は `added` / `removed` / `modified`。
+class FileChange {
+  const FileChange({required this.path, required this.change});
+  final String path;
+  final String change;
+  factory FileChange.fromJson(Map<String, Object?> j) =>
+      FileChange(path: j['path'] as String, change: j['change'] as String);
+  Map<String, Object?> toJson() => {'path': path, 'change': change};
+}
+
+/// §4.14 ActionDetail。
+class ActionDetail {
+  const ActionDetail({
+    required this.id,
+    required this.name,
+    this.description,
+    required this.status,
+    this.hash,
+    this.message,
+    required this.params,
+    this.runLinux,
+    this.runWindows,
+    this.timeoutMs,
+    required this.files,
+    required this.changedFiles,
+  });
+  final String id;
+  final String name;
+  final String? description;
+  final String status;
+  final String? hash;
+  final String? message;
+  final List<ParamDef> params;
+  final String? runLinux;
+  final String? runWindows;
+  final int? timeoutMs;
+  final List<FileEntry> files;
+  final List<FileChange> changedFiles;
+
+  factory ActionDetail.fromJson(Map<String, Object?> j) {
+    final run = _map(j['run'] ?? const <String, Object?>{});
+    return ActionDetail(
+      id: j['id'] as String,
+      name: j['name'] as String,
+      description: j['description'] as String?,
+      status: j['status'] as String,
+      hash: j['hash'] as String?,
+      message: j['message'] as String?,
+      params: [for (final p in j['params'] as List) ParamDef.fromJson(_map(p))],
+      runLinux: run['linux'] as String?,
+      runWindows: run['windows'] as String?,
+      timeoutMs: j['timeout_ms'] as int?,
+      files: [for (final f in j['files'] as List) FileEntry.fromJson(_map(f))],
+      changedFiles: [for (final c in j['changed_files'] as List) FileChange.fromJson(_map(c))],
+    );
+  }
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    if (description != null) 'description': description,
+    'status': status,
+    if (hash != null) 'hash': hash,
+    if (message != null) 'message': message,
+    'params': [for (final p in params) p.toJson()],
+    'run': {if (runLinux != null) 'linux': runLinux, if (runWindows != null) 'windows': runWindows},
+    if (timeoutMs != null) 'timeout_ms': timeoutMs,
+    'files': [for (final f in files) f.toJson()],
+    'changed_files': [for (final c in changedFiles) c.toJson()],
+  };
+}
+
+/// §4.14 `action.get` の result。
+class ActionGetResult {
+  const ActionGetResult(this.action);
+  final ActionDetail action;
+  factory ActionGetResult.fromJson(Map<String, Object?> j) => ActionGetResult(ActionDetail.fromJson(_map(j['action'])));
+  Map<String, Object?> toJson() => {'action': action.toJson()};
+}
+
+/// §4.15 の `op`。
+abstract final class ActionOp {
+  static const approve = 'approve';
+  static const remove = 'remove';
+}
+
+/// §4.15 `action.plan` の params。
+class ActionPlanParams {
+  const ActionPlanParams({required this.op, required this.id});
+  final String op;
+  final String id;
+  factory ActionPlanParams.fromJson(Map<String, Object?> j) =>
+      ActionPlanParams(op: j['op'] as String, id: j['id'] as String);
+  Map<String, Object?> toJson() => {'op': op, 'id': id};
+}
+
+/// §4.15 `action.plan` の result。
+class ActionPlanResult {
+  const ActionPlanResult({
+    required this.planId,
+    required this.op,
+    required this.id,
+    required this.hash,
+    required this.expiresInMs,
+    required this.action,
+    required this.usedBy,
+  });
+  final String planId;
+  final String op;
+  final String id;
+  final String hash;
+  final int expiresInMs;
+  final ActionDetail action;
+  final List<String> usedBy;
+
+  factory ActionPlanResult.fromJson(Map<String, Object?> j) => ActionPlanResult(
+    planId: j['plan_id'] as String,
+    op: j['op'] as String,
+    id: j['id'] as String,
+    hash: j['hash'] as String,
+    expiresInMs: j['expires_in_ms'] as int,
+    action: ActionDetail.fromJson(_map(j['action'])),
+    usedBy: (j['used_by'] as List).cast<String>(),
+  );
+  Map<String, Object?> toJson() => {
+    'plan_id': planId,
+    'op': op,
+    'id': id,
+    'hash': hash,
+    'expires_in_ms': expiresInMs,
+    'action': action.toJson(),
+    'used_by': usedBy,
+  };
+}
+
+/// §4.16 `action.apply` の result。
+class ActionApplyResult {
+  const ActionApplyResult({required this.op, required this.id, required this.status});
+  final String op;
+  final String id;
+  final String status;
+  factory ActionApplyResult.fromJson(Map<String, Object?> j) =>
+      ActionApplyResult(op: j['op'] as String, id: j['id'] as String, status: j['status'] as String);
+  Map<String, Object?> toJson() => {'op': op, 'id': id, 'status': status};
+}
+
+/// §5.5 `macro.changed` の data。`change` は `created` / `updated` / `deleted`。
+class MacroChanged {
+  const MacroChanged({required this.id, required this.change, this.revision});
+  final String id;
+  final String change;
+  final String? revision;
+  factory MacroChanged.fromJson(Map<String, Object?> j) =>
+      MacroChanged(id: j['id'] as String, change: j['change'] as String, revision: j['revision'] as String?);
+  Map<String, Object?> toJson() => {'id': id, 'change': change, if (revision != null) 'revision': revision};
+}
+
+/// §5.6 `macro.executed` の data（ID と成否・失敗理由だけ）。
+class MacroExecuted {
+  const MacroExecuted({required this.id, required this.ok, this.errorCode, this.message});
+  final String id;
+  final bool ok;
+  final String? errorCode;
+  final String? message;
+  factory MacroExecuted.fromJson(Map<String, Object?> j) => MacroExecuted(
+    id: j['id'] as String,
+    ok: j['ok'] as bool,
+    errorCode: j['error_code'] as String?,
+    message: j['message'] as String?,
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'ok': ok,
+    if (errorCode != null) 'error_code': errorCode,
+    if (message != null) 'message': message,
+  };
+}
+
+/// §5.7 `action.changed` の data。
+class ActionChanged {
+  const ActionChanged({required this.id, required this.status, this.message});
+  final String id;
+  final String status;
+  final String? message;
+  factory ActionChanged.fromJson(Map<String, Object?> j) =>
+      ActionChanged(id: j['id'] as String, status: j['status'] as String, message: j['message'] as String?);
+  Map<String, Object?> toJson() => {'id': id, 'status': status, if (message != null) 'message': message};
+}
+
+// ---------------------------------------------------------------------------
 // イベント
 // ---------------------------------------------------------------------------
 
@@ -623,6 +1174,9 @@ sealed class IpcEvent {
       DiagnosticsChanged.eventName => DiagnosticsChanged(Diagnostics.fromJson(data)),
       KeyboardChanged.eventName => KeyboardChanged(KeyboardStatus.fromJson(data)),
       KeymapChangedEvent.eventName => KeymapChangedEvent(KeyChanged.fromJson(data)),
+      MacroChangedEvent.eventName => MacroChangedEvent(MacroChanged.fromJson(data)),
+      MacroExecutedEvent.eventName => MacroExecutedEvent(MacroExecuted.fromJson(data)),
+      ActionChangedEvent.eventName => ActionChangedEvent(ActionChanged.fromJson(data)),
       _ => UnknownEvent(name, data),
     };
   }
@@ -672,6 +1226,39 @@ class KeymapChangedEvent extends IpcEvent {
   Map<String, Object?> get data => change.toJson();
 }
 
+/// §5.5
+class MacroChangedEvent extends IpcEvent {
+  const MacroChangedEvent(this.change);
+  static const eventName = 'macro.changed';
+  final MacroChanged change;
+  @override
+  String get name => eventName;
+  @override
+  Map<String, Object?> get data => change.toJson();
+}
+
+/// §5.6
+class MacroExecutedEvent extends IpcEvent {
+  const MacroExecutedEvent(this.result);
+  static const eventName = 'macro.executed';
+  final MacroExecuted result;
+  @override
+  String get name => eventName;
+  @override
+  Map<String, Object?> get data => result.toJson();
+}
+
+/// §5.7
+class ActionChangedEvent extends IpcEvent {
+  const ActionChangedEvent(this.change);
+  static const eventName = 'action.changed';
+  final ActionChanged change;
+  @override
+  String get name => eventName;
+  @override
+  Map<String, Object?> get data => change.toJson();
+}
+
 /// 知らないイベント（新しいデーモン）。無視してよい。
 class UnknownEvent extends IpcEvent {
   const UnknownEvent(this.name, this.data);
@@ -690,4 +1277,13 @@ abstract final class IpcMethods {
   static const keymapGet = 'keymap.get';
   static const keymapSetKey = 'keymap.set_key';
   static const keymapApply = 'keymap.apply';
+  static const macroList = 'macro.list';
+  static const macroGet = 'macro.get';
+  static const macroPlan = 'macro.plan';
+  static const macroApply = 'macro.apply';
+  static const macroTest = 'macro.test';
+  static const actionList = 'action.list';
+  static const actionGet = 'action.get';
+  static const actionPlan = 'action.plan';
+  static const actionApply = 'action.apply';
 }

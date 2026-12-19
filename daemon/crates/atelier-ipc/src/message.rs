@@ -8,6 +8,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+pub use crate::macros::*;
+
 // ---------------------------------------------------------------------------
 // エラー
 // ---------------------------------------------------------------------------
@@ -27,6 +29,16 @@ pub enum ErrorCode {
     ForbiddenKeycode,
     VerifyFailed,
     Internal,
+    // 2026-12-19 追加（マクロ・ユーザー定義アクション）
+    NotFound,
+    InvalidDefinition,
+    PlanExpired,
+    ApprovalRequired,
+    HashMismatch,
+    Unsupported,
+    PermissionDenied,
+    ExecutionFailed,
+    Timeout,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +134,9 @@ pub struct Diagnostics {
     pub hid: Check,
     pub audio: Check,
     pub udev: Check,
+    /// マクロのキー送信用 `/dev/uinput`（2026-12-19 追加。古いデーモンは送らない）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uinput: Option<Check>,
 }
 
 /// §4.3 `vial_mode.get` の result（§5.1 の data も同じ）。
@@ -305,6 +320,15 @@ pub const METHOD_KEYBOARD_GET: &str = "keyboard.get";
 pub const METHOD_KEYMAP_GET: &str = "keymap.get";
 pub const METHOD_KEYMAP_SET_KEY: &str = "keymap.set_key";
 pub const METHOD_KEYMAP_APPLY: &str = "keymap.apply";
+pub const METHOD_MACRO_LIST: &str = "macro.list";
+pub const METHOD_MACRO_GET: &str = "macro.get";
+pub const METHOD_MACRO_PLAN: &str = "macro.plan";
+pub const METHOD_MACRO_APPLY: &str = "macro.apply";
+pub const METHOD_MACRO_TEST: &str = "macro.test";
+pub const METHOD_ACTION_LIST: &str = "action.list";
+pub const METHOD_ACTION_GET: &str = "action.get";
+pub const METHOD_ACTION_PLAN: &str = "action.plan";
+pub const METHOD_ACTION_APPLY: &str = "action.apply";
 
 /// 要求（§4）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,6 +340,15 @@ pub enum Request {
     KeymapGet,
     KeymapSetKey(SetKeyParams),
     KeymapApply(ApplyParams),
+    MacroList,
+    MacroGet(IdParams),
+    MacroPlan(MacroPlanParams),
+    MacroApply(PlanIdParams),
+    MacroTest(IdParams),
+    ActionList,
+    ActionGet(IdParams),
+    ActionPlan(ActionPlanParams),
+    ActionApply(PlanIdParams),
 }
 
 impl Request {
@@ -328,6 +361,15 @@ impl Request {
             Self::KeymapGet => METHOD_KEYMAP_GET,
             Self::KeymapSetKey(_) => METHOD_KEYMAP_SET_KEY,
             Self::KeymapApply(_) => METHOD_KEYMAP_APPLY,
+            Self::MacroList => METHOD_MACRO_LIST,
+            Self::MacroGet(_) => METHOD_MACRO_GET,
+            Self::MacroPlan(_) => METHOD_MACRO_PLAN,
+            Self::MacroApply(_) => METHOD_MACRO_APPLY,
+            Self::MacroTest(_) => METHOD_MACRO_TEST,
+            Self::ActionList => METHOD_ACTION_LIST,
+            Self::ActionGet(_) => METHOD_ACTION_GET,
+            Self::ActionPlan(_) => METHOD_ACTION_PLAN,
+            Self::ActionApply(_) => METHOD_ACTION_APPLY,
         }
     }
 
@@ -336,6 +378,12 @@ impl Request {
             Self::Hello(p) => serde_json::to_value(p).expect("serialize"),
             Self::KeymapSetKey(p) => serde_json::to_value(p).expect("serialize"),
             Self::KeymapApply(p) => serde_json::to_value(p).expect("serialize"),
+            Self::MacroGet(p) | Self::MacroTest(p) | Self::ActionGet(p) => {
+                serde_json::to_value(p).expect("serialize")
+            }
+            Self::MacroPlan(p) => serde_json::to_value(p).expect("serialize"),
+            Self::MacroApply(p) | Self::ActionApply(p) => serde_json::to_value(p).expect("serialize"),
+            Self::ActionPlan(p) => serde_json::to_value(p).expect("serialize"),
             _ => Value::Object(Map::new()),
         }
     }
@@ -354,6 +402,15 @@ impl Request {
             METHOD_KEYMAP_GET => Self::KeymapGet,
             METHOD_KEYMAP_SET_KEY => Self::KeymapSetKey(parse(params)?),
             METHOD_KEYMAP_APPLY => Self::KeymapApply(parse(params)?),
+            METHOD_MACRO_LIST => Self::MacroList,
+            METHOD_MACRO_GET => Self::MacroGet(parse(params)?),
+            METHOD_MACRO_PLAN => Self::MacroPlan(parse(params)?),
+            METHOD_MACRO_APPLY => Self::MacroApply(parse(params)?),
+            METHOD_MACRO_TEST => Self::MacroTest(parse(params)?),
+            METHOD_ACTION_LIST => Self::ActionList,
+            METHOD_ACTION_GET => Self::ActionGet(parse(params)?),
+            METHOD_ACTION_PLAN => Self::ActionPlan(parse(params)?),
+            METHOD_ACTION_APPLY => Self::ActionApply(parse(params)?),
             other => {
                 return Err(ErrorBody::new(
                     ErrorCode::UnknownMethod,
@@ -482,6 +539,12 @@ pub enum Event {
     KeyboardChanged(KeyboardStatus),
     #[serde(rename = "keymap.changed")]
     KeymapChanged(KeyChanged),
+    #[serde(rename = "macro.changed")]
+    MacroChanged(MacroChanged),
+    #[serde(rename = "macro.executed")]
+    MacroExecuted(MacroExecuted),
+    #[serde(rename = "action.changed")]
+    ActionChanged(ActionChanged),
 }
 
 impl Event {

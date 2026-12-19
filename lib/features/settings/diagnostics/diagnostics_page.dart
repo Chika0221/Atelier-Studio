@@ -54,6 +54,8 @@ class DiagnosticsPage extends ConsumerWidget {
           _CheckTile(icon: Icons.usb_rounded, title: 'HID（usage page 0xFF60）', check: diag.hid),
           _CheckTile(icon: Icons.rule_rounded, title: 'udev ルール', check: diag.udev),
           _CheckTile(icon: Icons.volume_up_rounded, title: '音声（pactl）', check: diag.audio),
+          if (diag.uinput != null)
+            _CheckTile(icon: Icons.keyboard_command_key_rounded, title: 'マクロのキー送信（/dev/uinput）', check: diag.uinput!),
         ],
       ],
     );

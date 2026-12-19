@@ -20,3 +20,9 @@ thiserror.workspace = true
 log.workspace = true
 env_logger = "0.11"
 dirs = "7"
+# マクロ・ユーザー定義アクションの承認ハッシュ（ipc.md「ハッシュと実行前の照合」）
+sha2 = "0.11"
+
+# マクロのキー送信（/dev/uinput に仮想キーボードを作る）。Linux だけ
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13"

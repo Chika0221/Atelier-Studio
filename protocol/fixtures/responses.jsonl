@@ -21,3 +21,33 @@
 {"id":8,"error":{"code":"verify_failed","message":"書いた後に読み直した値 0x0005 が 0x0006 と一致しません","data":{"applied":[{"layer":0,"row":0,"col":0,"before":4,"after":41,"written":true}],"failed":{"layer":0,"row":0,"col":1}}}}
 {"id":8,"error":{"code":"device_error","message":"応答がありません","data":{"applied":[],"failed":{"layer":0,"row":0,"col":0}}}}
 {"id":8,"error":{"code":"invalid_params","message":"同じ位置が2回あります（layer=0, row=0, col=0）"}}
+{"id":2,"result":{"hid":{"status":"ok"},"audio":{"status":"ok"},"udev":{"status":"ok"},"uinput":{"status":"error","code":"permission_denied","message":"/dev/uinput に書けません。udev ルールを確認してください"}}}
+{"id":100,"result":{"macros":[{"id":"broken","name":"broken","revision":"0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c","status":"invalid","action_count":0,"message":"actions[0]: 未知の type: shout"},{"id":"polite","name":"選択した文を敬語に","revision":"9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f1e","status":"approved","action_count":1}]}}
+{"id":101,"result":{"macro":{"id":"polite","name":"選択した文を敬語に","actions":[{"type":"transform_paste","command":"claude -p \"敬語にして\""}]},"revision":"9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f1e","status":"approved"}}
+{"id":101,"error":{"code":"not_found","message":"マクロ polite がありません"}}
+{"id":101,"error":{"code":"invalid_definition","message":"polite.atmacro を読めません: actions[0]: 未知の type: shout"}}
+{"id":102,"result":{"plan_id":"5d41402abc4b2a76b9719d911017c592","op":"create","id":"copy-and-note","expires_in_ms":600000,"after":"{\n  \"format\": 1,\n  \"id\": \"copy-and-note\",\n  \"name\": \"コピーしてメモアプリへ\",\n  \"actions\": [\n    {\n      \"type\": \"custom\",\n      \"action\": \"obs-scene\",\n      \"params\": {\n        \"scene\": \"作業中\"\n      }\n    }\n  ]\n}\n","actions":[{"id":"obs-scene","name":"OBS のシーン切替","description":"obs-cmd でシーンを切り替える","status":"approved","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b","params":[{"name":"scene","type":"string","required":true,"description":"シーン名"},{"name":"fade","type":"number","required":false,"default":300},{"name":"mode","type":"choice","required":false,"choices":["cut","fade"]}],"run":{"linux":"run.sh","windows":"run.ps1"},"timeout_ms":30000,"files":[{"path":"action.atact","size":312,"content":"{\"format\":1}"},{"path":"icon.png","size":2048},{"path":"run.sh","size":64,"content":"#!/bin/sh\nobs-cmd scene switch \"$ATELIER_ARG_SCENE\"\n"}],"changed_files":[]}]}}
+{"id":102,"error":{"code":"invalid_params","message":"actions[0].keys[1]: 知らないキー名です: HYPER"}}
+{"id":102,"error":{"code":"conflict","message":"マクロ copy-and-note は既にあります"}}
+{"id":103,"result":{"plan_id":"5d41402abc4b2a76b9719d911017c592","op":"update","id":"polite","base_revision":"9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f1e","expires_in_ms":600000,"before":"{\n  \"format\": 1\n}\n","after":"{\n  \"format\": 1\n}\n","actions":[]}}
+{"id":103,"error":{"code":"conflict","message":"マクロ polite は読み込んだ後に変更されています（revision が違います）"}}
+{"id":104,"result":{"plan_id":"5d41402abc4b2a76b9719d911017c592","op":"delete","id":"polite","base_revision":"9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f1e","expires_in_ms":600000,"before":"{\n  \"format\": 1\n}\n","actions":[]}}
+{"id":105,"result":{"op":"create","id":"copy-and-note","revision":"1c3a5b7d9f1e9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e"}}
+{"id":105,"result":{"op":"delete","id":"polite"}}
+{"id":105,"error":{"code":"plan_expired","message":"plan_id が無効です（失効・使用済み・未知）。plan からやり直してください"}}
+{"id":106,"result":{"id":"polite","duration_ms":1834}}
+{"id":106,"error":{"code":"hash_mismatch","message":"マクロ polite は承認後に書き換えられています。保存し直して承認してください"}}
+{"id":106,"error":{"code":"approval_required","message":"マクロ polite は承認されていません"}}
+{"id":106,"error":{"code":"unsupported","message":"この OS ではマクロのキー送信にまだ対応していません"}}
+{"id":106,"error":{"code":"permission_denied","message":"/dev/uinput に書けません。udev ルールを確認してください（docs/linux-setup.md）"}}
+{"id":106,"error":{"code":"execution_failed","message":"1 番目のアクション（transform_paste）: コマンドが終了コード 1 で終了しました"}}
+{"id":106,"error":{"code":"timeout","message":"1 番目のアクション（transform_paste）: 60000 ms でタイムアウトしたので止めました"}}
+{"id":107,"result":{"actions":[{"id":"broken-act","name":"broken-act","status":"invalid","message":"action.atact がありません"},{"id":"obs-scene","name":"OBS のシーン切替","description":"obs-cmd でシーンを切り替える","status":"modified","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b"},{"id":"spotify-like","name":"Spotify のいいね","status":"unapproved","hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}]}}
+{"id":108,"result":{"action":{"id":"obs-scene","name":"OBS のシーン切替","status":"modified","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b","params":[{"name":"scene","type":"string","required":true}],"run":{"linux":"run.sh"},"files":[{"path":"action.atact","size":120,"content":"{}"},{"path":"run.sh","size":40,"content":"#!/bin/sh\n"}],"changed_files":[{"path":"run.sh","change":"modified"},{"path":"extra.sh","change":"added"}]}}}
+{"id":108,"error":{"code":"not_found","message":"アクション obs-scene がありません"}}
+{"id":109,"result":{"plan_id":"7215ee9c7d9dc229d2921a40e899ec5f","op":"approve","id":"obs-scene","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b","expires_in_ms":600000,"action":{"id":"obs-scene","name":"OBS のシーン切替","status":"modified","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b","params":[],"run":{"linux":"run.sh"},"files":[{"path":"run.sh","size":40,"content":"#!/bin/sh\n"}],"changed_files":[{"path":"run.sh","change":"modified"}]},"used_by":["copy-and-note"]}}
+{"id":109,"error":{"code":"invalid_definition","message":"action.atact: params[0].type: 知らない型です: date"}}
+{"id":110,"result":{"plan_id":"7215ee9c7d9dc229d2921a40e899ec5f","op":"remove","id":"obs-scene","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b","expires_in_ms":600000,"action":{"id":"obs-scene","name":"OBS のシーン切替","status":"approved","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b","params":[],"run":{},"files":[],"changed_files":[]},"used_by":[]}}
+{"id":111,"result":{"op":"approve","id":"obs-scene","status":"approved"}}
+{"id":111,"result":{"op":"remove","id":"obs-scene","status":"removed"}}
+{"id":111,"error":{"code":"conflict","message":"アクション obs-scene のファイルが plan の後に変わりました。plan からやり直してください"}}

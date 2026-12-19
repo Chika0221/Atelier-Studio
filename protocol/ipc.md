@@ -4,9 +4,10 @@
 > 背景は仕様書 7.2.2「GUI ↔ デーモン」と `docs/directory-structure.md` §5。
 
 - プロトコルバージョン: **1**
-- 状態: 接続・診断・Vialモード・キーボード・キーマップ（全体の読み出し・1キー書き込み・複数キーの［適用］）。残りは §7 の TODO。
+- 状態: 接続・診断・Vialモード・キーボード・キーマップ（全体の読み出し・1キー書き込み・複数キーの［適用］）・マクロ・ユーザー定義アクション。残りは §7 の TODO。
 - 2026-12-18: §4.4〜§4.6・§5.3〜§5.4 を追加。**追加だけで既存の形は変えていない**ので、プロトコルバージョンは 1 のまま（古いデーモンは新しい要求に `unknown_method` を返す）。
 - 2026-12-19: §4.7 `keymap.apply` と、エラーオブジェクトの任意フィールド `data`（§6）を追加。これも追加だけなのでプロトコルバージョンは 1 のまま。
+- 2026-12-19: マクロ・ユーザー定義アクション（§4.8〜§4.16・§5.5〜§5.7・§6 のコード）と、診断の任意フィールド `uinput`（§4.2）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 
 ---
 
@@ -123,6 +124,7 @@ params: なし
 | `hid` | Check | キーボード（Raw HID `0xFF60`）が開けるか |
 | `audio` | Check | 音量制御が使えるか（Linux: `pactl info`、Windows: Core Audio） |
 | `udev` | Check | udev ルールが入っているか（Windows では `not_applicable`） |
+| `uinput` | Check? | マクロのキー送信用に `/dev/uinput` へ書けるか（Windows では `not_applicable`）。2026-12-19 追加。古いデーモンは送らない |
 
 **Check**
 
@@ -137,6 +139,7 @@ params: なし
 | `hid` | `not_found`（見えない）/ `permission_denied`（見えるが開けない）/ `unsupported`（開けたが Vial に応答しない。2026-12-18 追加）/ `device_error`（通信・定義の読み込みに失敗。2026-12-18 追加）/ `closed_by_vial_mode`（Vialモード中で閉じている） |
 | `audio` | `pactl_not_found` / `pulse_unavailable`（pipewire-pulse 等が動いていない）/ `core_audio_failed` |
 | `udev` | `rule_missing` |
+| `uinput` | `not_found`（`/dev/uinput` が無い。`uinput` モジュールが読み込まれていない）/ `permission_denied`（書けない。udev ルールが無い） |
 
 ### 4.3. `vial_mode.get`
 
@@ -306,6 +309,273 @@ params: なし
 
 > GUI は失敗したら `keymap.get` で読み直し、書けた分は実機側に入ったものとして下書きから外す。
 
+### マクロ・ユーザー定義アクションの共通事項（§4.8〜§4.16）
+
+上位仕様 7.3.3。マクロは「名前付きの直列のアクション列」で、**デーモンだけが実行する**。
+
+**保存場所**（`<config>` は §1.1 の設定ディレクトリ。`ATELIER_CONFIG_DIR` を優先）
+
+| パス | 中身 | 書くのは |
+| --- | --- | --- |
+| `<config>/macros/<id>.atmacro` | マクロ1個（JSON。下の MacroFile） | デーモン（`macro.apply` だけ） |
+| `<config>/actions/<id>/action.atact` | ユーザー定義アクションの定義（JSON。下の ActionFile） | 人・AI（直接置く） |
+| `<config>/actions/<id>/run.sh` など | ActionFile の `run` が指すスクリプト | 人・AI（直接置く） |
+| `<config>/approvals.json` | 承認の記録（ハッシュ） | デーモンだけ |
+
+**ID**: `^[a-z0-9][a-z0-9_-]{0,63}$`。マクロはファイル名の `<id>`、アクションはディレクトリ名。
+
+**承認は常に必要**（対話的な GUI 操作でも）。書き込みは **plan → 承認 → apply** の2段だけで、`plan_id` なしで書く口は無い。
+
+1. GUI が `macro.plan` / `action.plan` を送る。デーモンは検証して、承認画面に出す全文と短命の `plan_id` を返す（**何も書かない**）
+2. GUI が全文を承認ダイアログに出し、ユーザーが承認したら `macro.apply` / `action.apply` に `plan_id` を渡す
+3. `plan_id` は **10 分で失効し、1回使ったら（失敗しても）無効**。失効・未知・使用済みは `plan_expired`
+4. apply の直前に、plan のときの前提（マクロは `base_revision`、アクションはディレクトリのハッシュ）と今のファイルを照合し、違えば `conflict`（何も書かない）
+
+**ハッシュと実行前の照合**（ガードレールはデーモン側の1枚）
+
+- マクロ: 承認時に `.atmacro` の内容の SHA-256 を記録する。**実行前に照合し、記録が無ければ `approval_required`、違えば `hash_mismatch` で実行しない**（承認を経ずに直接書き換えたファイルは動かない）
+- ユーザー定義アクション: 承認時に**ディレクトリ内の全ファイル**（相対パス＋内容。追加・削除も不一致になる）の SHA-256 を記録する。実行前（マクロの開始前と、そのアクションの直前）に照合し、違えば実行せず `hash_mismatch`、あわせて §5.7 `action.changed`（`status: "modified"`）を送る。シンボリックリンクを含むディレクトリは `invalid`（リンク先の変更をハッシュで捕まえられないため）
+- **revision**: マクロ単位。`.atmacro` の内容の SHA-256（hex 64 文字）。ファイルが無ければ revision も無い
+
+**状態**（MacroStatus / ActionStatus）
+
+| 値 | 意味 | 実行 |
+| --- | --- | --- |
+| `approved` | 承認記録と一致 | できる |
+| `unapproved` | 承認記録が無い（直接置かれた） | できない（`approval_required`） |
+| `modified` | 承認後に書き換えられた | できない（`hash_mismatch`） |
+| `invalid` | 読めない・スキーマに合わない | できない（`invalid_definition`） |
+| `removed` | （§5.7 の `action.changed` だけ）削除された | — |
+
+**MacroFile**（`.atmacro` の中身。`macro.plan` の `before` / `after` もこの形の全文）
+
+```json
+{
+  "format": 1,
+  "id": "polite",
+  "name": "選択した文を敬語に",
+  "actions": [
+    {"type": "transform_paste", "command": "claude -p \"敬語にして\"", "timeout_ms": 90000}
+  ]
+}
+```
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `format` | int | 形式のバージョン。今は `1`（知らない値のファイルは `invalid`） |
+| `id` | string | ファイル名の `<id>` と同じ |
+| `name` | string | 表示名（1〜100 文字） |
+| `actions` | Action[] | 1〜100 個。上から順に実行し、1つ失敗したらそこで止める |
+
+**Action**（`type` で見分ける）
+
+| `type` | フィールド | 動き |
+| --- | --- | --- |
+| `send_keys` | `keys`: string[]（1〜8 個） | 同時押し。`keys` の順に押し、逆順に離す。キー名は QMK 風（下表） |
+| `paste_text` | `text`: string | クリップボードに入れて `Ctrl+V`。**実行後に元のクリップボードの内容を戻す** |
+| `open_app` | `app`: string | アプリを起動する（終了は待たない）。Linux はデスクトップエントリ（`<app>.desktop`）を `gio launch` で、無ければ PATH の実行ファイルを引数なしで起動 |
+| `run_command` | `command`: string, `timeout_ms`?: int | Linux は `sh -c`、Windows は PowerShell（未実装）。**後続のアクションは終了を待つ**。既定 30 秒でタイムアウトし、プロセスグループごと kill して失敗。終了コード ≠ 0 も失敗 |
+| `transform_paste` | `command`: string, `timeout_ms`?: int | `Ctrl+C` で選択をコピー → `command` の stdin に渡す → stdout（末尾の改行1つは落とす）を貼り付け → クリップボードを戻す。既定 60 秒でタイムアウト |
+| `delay` | `ms`: int（0〜600000） | 待つ |
+| `notify` | `text`: string, `title`?: string | デスクトップ通知（Linux は `notify-send`） |
+| `custom` | `action`: string, `params`?: object | ユーザー定義アクションを呼ぶ。`params` は ActionFile の `params` の定義に合うこと（未知の引数・必須の欠け・型違いは plan で `invalid_params`） |
+
+- `timeout_ms` は 1〜3600000。
+- **キー名**: `KC_` は付けても付けなくてもよく、大文字小文字は問わない。英数字 `A`〜`Z` `0`〜`9`、`ENT`/`ENTER`、`ESC`/`ESCAPE`、`BSPC`、`TAB`、`SPC`/`SPACE`、`MINS` `EQL` `LBRC` `RBRC` `BSLS` `SCLN` `QUOT` `GRV` `COMM` `DOT` `SLSH`、`CAPS`、`F1`〜`F24`、`PSCR` `SCRL` `PAUS` `INS` `HOME` `PGUP` `DEL` `END` `PGDN`、`RGHT`/`RIGHT` `LEFT` `DOWN` `UP`、`APP`、テンキー `P0`〜`P9` など、修飾 `LCTL` `LSFT` `LALT` `LGUI` `RCTL` `RSFT` `RALT` `RGUI`（`LCTRL`・`LEFT_CTRL` なども可）。メディアキーなど HID キーボードページ外のものは使えない。正確な一覧は `daemon/crates/atelier-core/src/macros.rs` の `KEY_NAMES`
+- 貼り付け・コピーは `Ctrl+V` / `Ctrl+C` を送る（端末アプリなど `Ctrl+Shift+V` が必要なアプリでは貼り付けられない）。
+
+**ActionFile**（`actions/<id>/action.atact` の中身）
+
+```json
+{
+  "format": 1,
+  "name": "OBS のシーン切替",
+  "description": "obs-cmd でシーンを切り替える",
+  "params": [
+    {"name": "scene", "type": "string", "required": true, "description": "シーン名"},
+    {"name": "fade", "type": "number", "default": 300}
+  ],
+  "run": {"linux": "run.sh", "windows": "run.ps1"},
+  "timeout_ms": 30000
+}
+```
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `format` | int | `1` |
+| `name` | string | 表示名 |
+| `description` | string? | 説明 |
+| `params` | Param[] | 引数の定義（並び順がフォームの並び順） |
+| `run` | object | OS 別のスクリプト（ディレクトリからの相対パス。`..` や絶対パスは不可）。キーは `linux` / `windows` |
+| `timeout_ms` | int? | 既定 30000 |
+
+**Param**: `name`（`^[a-z][a-z0-9_]{0,31}$`）/ `type`（`string` / `number` / `boolean` / `choice`）/ `required`?（既定 false）/ `description`? / `default`?（型に合う値）/ `choices`?（`type: "choice"` のとき必須。string[]）
+
+**スクリプトの実行**: Linux は `sh <run.linux>`、作業ディレクトリはアクションのディレクトリ。引数は**環境変数** `ATELIER_ARG_<NAME を大文字>` で渡す（シェル文字列に埋め込まない）。値は string / choice はそのまま、number は JSON の数値表記、boolean は `true` / `false`。省略された引数は `default` があればその値、無ければ環境変数を設定しない。ほかに `ATELIER_ACTION_ID` と `ATELIER_ACTION_DIR` を渡す。終了コード ≠ 0・タイムアウトは失敗。
+
+**プライバシー**（上位 G9）: 応答・イベント・ログに、クリップボードの中身・貼り付けたテキスト・変換前後のテキスト・コマンドの出力を**入れない**。`macro.executed` は ID と成否・失敗理由だけ。
+
+### 4.8. `macro.list`
+
+マクロの一覧。`<config>/macros/*.atmacro` を毎回読み直す。
+
+params: なし
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `macros` | MacroSummary[] | ID 順 |
+
+**MacroSummary**: `id` / `name`（読めないファイルは `id` と同じ）/ `revision` / `status`（MacroStatus）/ `action_count`（int。`invalid` は 0）/ `message`?（`invalid` の理由など）
+
+### 4.9. `macro.get`
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | マクロ ID |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `macro` | Macro | `{id, name, actions}`（MacroFile から `format` を除いたもの） |
+| `revision` | string | 今のファイルの revision |
+| `status` | string | MacroStatus（`invalid` にはならない。そのときはエラー） |
+
+エラー: `not_found` / `invalid_definition`
+
+### 4.10. `macro.plan`
+
+マクロの新規作成・変更・削除の計画を立てる（**書かない**）。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `op` | string | `create` / `update` / `delete` |
+| `macro` | Macro? | `create` / `update` のとき。`update` は `macro.id` の既存ファイルを置き換える（ID の変更は delete + create） |
+| `id` | string? | `delete` のとき |
+| `base_revision` | string? | `update` / `delete` のとき必須。GUI が読み込んだときの revision |
+
+検証: スキーマ（上の MacroFile・Action）、`custom` の `action` が存在し `params` が定義に合うこと、`create` は同じ ID のファイルが無いこと（あれば `conflict`）、`update` / `delete` はファイルがあること（無ければ `not_found`）と `base_revision` が今と同じこと（違えば `conflict`）。
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `plan_id` | string | `macro.apply` に渡す |
+| `op` | string | params と同じ |
+| `id` | string | 対象のマクロ ID |
+| `base_revision` | string? | 照合に使う revision（`create` は無し） |
+| `expires_in_ms` | int | 失効までの時間（600000） |
+| `before` | string? | 今のファイルの全文（`create` は無し） |
+| `after` | string? | 書く全文（`delete` は無し）。**承認ダイアログはこれをそのまま見せる** |
+| `actions` | ActionDetail[] | `after` が `custom` で呼ぶユーザー定義アクション（§4.14 と同じ形。スクリプト全文を含む） |
+
+エラー: `invalid_params` / `not_found` / `conflict`
+
+### 4.11. `macro.apply`
+
+承認された計画を実行する（ファイルを書く・消す、承認記録を更新する）。成功したら §5.5 を全接続に送る。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `plan_id` | string | `macro.plan` の result |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `op` / `id` | string | 実行した計画 |
+| `revision` | string? | 書いた後の revision（`delete` は無し） |
+
+エラー: `plan_expired` / `conflict`（plan の後にファイルが変わった。何も書いていない）/ `internal`（書けなかった）
+
+### 4.12. `macro.test`
+
+マクロを今すぐ1回実行する（［テスト実行］）。GUI からは対話的な操作なので、承認の手順は挟まない（ただし実行前のハッシュ照合はする）。
+
+- 実行はデーモンの別スレッドで行い、HID・IPC の処理は止めない。マクロは1つずつ順に実行する（キー送信が混ざらないように）
+- **応答は実行が終わってから返る**（`transform_paste` などは数十秒かかることがある）。結果は §5.6 でも全接続に送る
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | マクロ ID |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | マクロ ID |
+| `duration_ms` | int | かかった時間 |
+
+エラー: `not_found` / `invalid_definition` / `approval_required` / `hash_mismatch` / `unsupported` / `permission_denied` / `execution_failed` / `timeout`（`message` は「何番目のどのアクションで、なぜ」まで。テキストや出力は入れない）
+
+### 4.13. `action.list`
+
+ユーザー定義アクションの一覧。`<config>/actions/*/` を毎回読み直してハッシュを計算する。
+
+params: なし
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `actions` | ActionSummary[] | ID 順 |
+
+**ActionSummary**: `id` / `name`（読めないときは `id`）/ `description`? / `status`（ActionStatus）/ `hash`?（今のディレクトリのハッシュ。読めないときは無し）/ `message`?
+
+### 4.14. `action.get`
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | アクション ID |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `action` | ActionDetail | 下表 |
+
+**ActionDetail**
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `id` / `name` / `description`? / `status` / `hash`? / `message`? | | ActionSummary と同じ |
+| `params` | Param[] | 引数の定義（`invalid` のときは空） |
+| `run` | object | `{"linux"?: string, "windows"?: string}`（`invalid` のときは空） |
+| `timeout_ms` | int? | |
+| `files` | FileEntry[] | ディレクトリ内の全ファイル（相対パス順） |
+| `changed_files` | FileChange[] | 承認時から変わったファイル（`modified` のときだけ中身がある） |
+
+**FileEntry**: `path`（`/` 区切りの相対パス）/ `size`（バイト）/ `content`?（UTF-8 として読めて 256 KiB 以下なら全文。それ以外は無し）
+
+**FileChange**: `path` / `change`（`added` / `removed` / `modified`）
+
+エラー: `not_found`
+
+### 4.15. `action.plan`
+
+ユーザー定義アクションの承認（登録・再承認）・削除の計画を立てる（**書かない**）。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `op` | string | `approve`（今のディレクトリの内容を承認する。登録と再承認を兼ねる）/ `remove`（ディレクトリと承認記録を消す） |
+| `id` | string | アクション ID |
+
+検証: ディレクトリがあること（無ければ `not_found`）、`approve` は ActionFile が正しいこと（だめなら `invalid_definition`）。
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `plan_id` | string | `action.apply` に渡す |
+| `op` / `id` | string | params と同じ |
+| `hash` | string | plan のときのディレクトリのハッシュ（apply の直前に照合する） |
+| `expires_in_ms` | int | 600000 |
+| `action` | ActionDetail | 承認ダイアログに出す全文（ActionFile とスクリプト） |
+| `used_by` | string[] | このアクションを呼んでいるマクロ ID（`remove` の注意書き用） |
+
+エラー: `not_found` / `invalid_definition`
+
+### 4.16. `action.apply`
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `plan_id` | string | `action.plan` の result |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `op` / `id` | string | 実行した計画 |
+| `status` | string | 実行後の ActionStatus（`approve` は `approved`、`remove` は `removed`） |
+
+成功したら §5.7 を全接続に送る。
+
+エラー: `plan_expired` / `conflict`（plan の後にファイルが変わった。何もしていない）/ `internal`
+
 ---
 
 ## 5. イベント一覧
@@ -339,6 +609,37 @@ Vialモードに入った / 抜けたとき。
 | `layer` / `row` / `col` | int | 位置 |
 | `keycode` | int | 新しい値 |
 
+### 5.5. `macro.changed`
+
+`macro.apply` でマクロを作った・変えた・消したとき。要求した接続を含む全接続に送る。
+
+| data | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | マクロ ID |
+| `change` | string | `created` / `updated` / `deleted` |
+| `revision` | string? | 新しい revision（`deleted` は無し） |
+
+### 5.6. `macro.executed`
+
+マクロを実行し終えたとき（成功・失敗とも。実行前の照合で止めたときも送る）。
+
+| data | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | マクロ ID |
+| `ok` | bool | 成功したか |
+| `error_code` | string? | 失敗したときのコード（§6。`macro.test` のエラーと同じ） |
+| `message` | string? | 失敗したときの説明（**テキスト・クリップボード・コマンド出力は入れない**） |
+
+### 5.7. `action.changed`
+
+ユーザー定義アクションの状態が変わったとき（`action.apply` での承認・削除、実行前の照合でハッシュの不一致を見つけたとき）。
+
+| data | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | アクション ID |
+| `status` | string | ActionStatus（`modified` なら「再承認が必要」） |
+| `message` | string? | 説明 |
+
 ---
 
 ## 6. エラーコード
@@ -357,6 +658,15 @@ Vialモードに入った / 抜けたとき。
 | `conflict` | 書く前に読んだ値が、GUI の思っている値（`expected`）と違った。何も書いていない（`keymap.apply` は1件でも違えば全部書かない） |
 | `forbidden_keycode` | 本アプリからは書かせないキーコード（`QK_BOOT`）。何も書いていない |
 | `verify_failed` | 書いた後に読み直した値が、書いた値と一致しなかった（`keymap.apply` はそこで止める） |
+| `not_found` | 指定した ID のマクロ・ユーザー定義アクションが無い（2026-12-19 追加） |
+| `invalid_definition` | 保存されているマクロ・アクションのファイルが読めない・スキーマに合わない（2026-12-19 追加） |
+| `plan_expired` | `plan_id` が未知・失効・使用済み。plan からやり直す（2026-12-19 追加） |
+| `approval_required` | 承認されていないマクロ・アクションを実行しようとした（2026-12-19 追加） |
+| `hash_mismatch` | 承認後にファイルが書き換えられている。実行していない。再承認が必要（2026-12-19 追加） |
+| `unsupported` | この OS ではまだ使えない機能（Windows のマクロ実行など）（2026-12-19 追加） |
+| `permission_denied` | OS の権限が無い（Linux で `/dev/uinput` に書けないなど）（2026-12-19 追加） |
+| `execution_failed` | マクロのアクションが失敗した（終了コード ≠ 0・外部コマンドが無い・選択テキストが無いなど）（2026-12-19 追加） |
+| `timeout` | コマンドがタイムアウトした（kill 済み）（2026-12-19 追加） |
 | `internal` | デーモン内部のエラー |
 
 ---
@@ -370,7 +680,9 @@ Vialモードに入った / 抜けたとき。
 - [ ] レイヤー状態イベント（`0xC3` 由来）
 - [ ] プロファイル: 一覧 / 取得 / 保存 / 複製 / インポート・エクスポート
 - [ ] 実行中の音声セッション一覧（割り当てダイアログ用）
-- [ ] コマンド: 一覧 / 保存 / テスト実行
+- [x] マクロ（2026-12-19、旧・コマンド。上位 7.3.3）: 一覧 / 取得 / plan → apply（`base_revision`、常に承認）/ テスト実行。イベント `macro.changed`・`macro.executed`（§4.8〜§4.12・§5.5〜§5.6）
+- [x] ユーザー定義アクション（2026-12-19）: 一覧 / 取得（引数定義を含む）/ 承認（登録・再承認）/ 削除（常に承認）。イベント `action.changed`（§4.13〜§4.16・§5.7）
+- [ ] マクロ: キーボードからの起動（カスタムキーコード → マクロ ID の対応・Raw HID の通知形式。ファーム側が未定）、モジュール操作子への割り当て、Windows の実装（今は `unsupported`）
 - [ ] OLED: 設定の取得 / 保存
 - [ ] 自動起動の取得 / 設定
 
@@ -389,3 +701,5 @@ Vialモードに入った / 抜けたとき。
 > JSON Lines にコメントは書けないので、各行の意味はこの文書の該当節を見ること。
 >
 > `responses.jsonl` の `id` は `requests.jsonl` の同じ `id` の要求への応答として書く（Rust のテストは `id` から method を引いて result の型を確かめる）。`requests.jsonl` に無い `id` はエラー応答だけに使う。
+>
+> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台を使う（他の節の例と番号がぶつからないように）。

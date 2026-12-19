@@ -42,6 +42,8 @@ void main() {
         IpcMethods.hello => HelloParams.fromJson(req.params).toJson(),
         IpcMethods.keymapSetKey => SetKeyParams.fromJson(req.params).toJson(),
         IpcMethods.keymapApply => ApplyParams.fromJson(req.params).toJson(),
+        IpcMethods.macroPlan => MacroPlanParams.fromJson(req.params).toJson(),
+        IpcMethods.actionPlan => ActionPlanParams.fromJson(req.params).toJson(),
         _ => req.params,
       };
       final out = IpcRequest(id: req.id, method: req.method, params: params).toJson();
@@ -78,6 +80,15 @@ void main() {
         IpcMethods.keymapGet => KeymapData.fromJson(result).toJson(),
         IpcMethods.keymapSetKey => SetKeyResult.fromJson(result).toJson(),
         IpcMethods.keymapApply => ApplyResult.fromJson(result).toJson(),
+        IpcMethods.macroList => MacroListResult.fromJson(result).toJson(),
+        IpcMethods.macroGet => MacroGetResult.fromJson(result).toJson(),
+        IpcMethods.macroPlan => MacroPlanResult.fromJson(result).toJson(),
+        IpcMethods.macroApply => MacroApplyResult.fromJson(result).toJson(),
+        IpcMethods.macroTest => MacroTestResult.fromJson(result).toJson(),
+        IpcMethods.actionList => ActionListResult.fromJson(result).toJson(),
+        IpcMethods.actionGet => ActionGetResult.fromJson(result).toJson(),
+        IpcMethods.actionPlan => ActionPlanResult.fromJson(result).toJson(),
+        IpcMethods.actionApply => ActionApplyResult.fromJson(result).toJson(),
         final m => fail('id ${resp.id} の要求（$m）が requests.jsonl にありません'),
       };
       expect(_deepEq(_reencode(typed), result), isTrue, reason: '$line');
@@ -120,5 +131,24 @@ void main() {
     });
     final c = ApplyConflictData.fromJson(withData.data!).conflicts.single;
     expect((c.layer, c.row, c.col, c.expected, c.actual), (0, 1, 2, 4, 5));
+  });
+
+  test('マクロの Action は知らない type・フィールドも壊さずに往復する', () {
+    final a = MacroAction.fromJson({'type': 'future_action', 'x': 1, 'y': 'z'});
+    expect(a.type, 'future_action');
+    expect(a.toJson(), {'type': 'future_action', 'x': 1, 'y': 'z'});
+    final b = const MacroAction(MacroAction.runCommand).withField('command', 'ls').withField('timeout_ms', 5000);
+    expect(b.toJson(), {'type': 'run_command', 'command': 'ls', 'timeout_ms': 5000});
+    expect(b.withField('timeout_ms', null).toJson(), {'type': 'run_command', 'command': 'ls'});
+  });
+
+  test('診断の uinput は任意（古いデーモンは送らない）', () {
+    final d = Diagnostics.fromJson({
+      'hid': {'status': 'ok'},
+      'audio': {'status': 'ok'},
+      'udev': {'status': 'ok'},
+    });
+    expect(d.uinput, isNull);
+    expect(d.toJson().containsKey('uinput'), isFalse);
   });
 }

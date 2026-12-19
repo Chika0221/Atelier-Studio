@@ -5,6 +5,9 @@ set -e
 if [ "$1" = "configure" ]; then
     udevadm control --reload-rules || true
     udevadm trigger --subsystem-match=hidraw || true
+    # マクロのキー送信用の /dev/uinput
+    modprobe uinput 2>/dev/null || true
+    udevadm trigger --subsystem-match=misc --sysname-match=uinput || true
 fi
 
 # デーモンの自動起動はユーザー単位なので、ここでは有効化しない。
