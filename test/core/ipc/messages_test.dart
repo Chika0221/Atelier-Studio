@@ -89,6 +89,11 @@ void main() {
         IpcMethods.actionGet => ActionGetResult.fromJson(result).toJson(),
         IpcMethods.actionPlan => ActionPlanResult.fromJson(result).toJson(),
         IpcMethods.actionApply => ActionApplyResult.fromJson(result).toJson(),
+        IpcMethods.historyList => HistoryListResult.fromJson(result).toJson(),
+        IpcMethods.historyGet => HistoryGetResult.fromJson(result).toJson(),
+        IpcMethods.historyUndo ||
+        IpcMethods.historyRedo ||
+        IpcMethods.historyGoto => HistoryMoveResult.fromJson(result).toJson(),
         final m => fail('id ${resp.id} の要求（$m）が requests.jsonl にありません'),
       };
       expect(_deepEq(_reencode(typed), result), isTrue, reason: '$line');
@@ -150,5 +155,40 @@ void main() {
     });
     expect(d.uinput, isNull);
     expect(d.toJson().containsKey('uinput'), isFalse);
+  });
+
+  test('履歴の項目は target が keymap なら状態を読め、apply の history_goto は任意', () {
+    final e = HistoryEntry.fromJson({
+      'id': 1,
+      'at': '2026-12-19T00:00:00Z',
+      'source': 'gui',
+      'target': 'keymap',
+      'summary': 'x',
+      'before': {
+        'layers': 1,
+        'rows': 1,
+        'cols': 1,
+        'keymap': [
+          [
+            [4],
+          ],
+        ],
+      },
+      'after': {
+        'layers': 1,
+        'rows': 1,
+        'cols': 1,
+        'keymap': [
+          [
+            [5],
+          ],
+        ],
+      },
+    });
+    expect(e.keymapBefore!.keycodeAt(0, 0, 0), 4);
+    expect(e.keymapAfter!.keycodeAt(0, 0, 0), 5);
+    expect(e.toJson().containsKey('approval'), isFalse);
+    expect(const ApplyParams(changes: []).toJson().containsKey('history_goto'), isFalse);
+    expect(ApplyParams.fromJson({'changes': [], 'history_goto': 3}).historyGoto, 3);
   });
 }

@@ -10,3 +10,4 @@
 {"event":"macro.executed","data":{"id":"polite","ok":false,"error_code":"hash_mismatch","message":"マクロ polite は承認後に書き換えられています。保存し直して承認してください"}}
 {"event":"action.changed","data":{"id":"obs-scene","status":"modified","message":"承認後にファイルが変わりました。再承認が必要です"}}
 {"event":"action.changed","data":{"id":"obs-scene","status":"removed"}}
+{"event":"history.changed","data":{"keyboard_uid":"1122334455667788","cursor":2}}

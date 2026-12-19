@@ -12,6 +12,7 @@
 
 mod app;
 mod diagnostics;
+mod history;
 mod keyboard;
 mod keymap_service;
 mod macros;
@@ -76,8 +77,11 @@ fn run() -> Result<(), String> {
         atelier_hid::transport::HidapiBackend::new().map_err(|e| format!("HID を初期化できません: {e}"))?;
     // マクロ（ipc.md §4.8〜）。ファイルは設定ディレクトリの macros/・actions/・approvals.json
     let macros = macros::MacroService::new(dir.clone(), platform::default_adapter(), broadcaster.clone());
+    // 適用済みの履歴（ipc.md §4.17〜）。ファイルは設定ディレクトリの history.json
+    let history = history::HistoryService::load(dir.clone());
     app::App::new(Box::new(backend), broadcaster)
         .with_macros(macros)
+        .with_history(history)
         .run(rx);
     Ok(())
 }

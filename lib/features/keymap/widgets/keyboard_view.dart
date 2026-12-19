@@ -13,6 +13,7 @@ import '../keymap_draft.dart';
 /// 配列図（vial.json の KLE の配置どおり）にキーキャップを並べる。
 ///
 /// 表示するのは下書きの値。未適用のキーは枠で囲む。
+/// [preview] があれば、そのキーは履歴の項目の変更後の値で重ねて表示する（履歴パネルのホバー）。
 class KeyboardView extends StatelessWidget {
   const KeyboardView({
     super.key,
@@ -21,6 +22,7 @@ class KeyboardView extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     this.enabled = true,
+    this.preview,
   });
 
   final KeymapDraft draft;
@@ -28,6 +30,9 @@ class KeyboardView extends StatelessWidget {
   final KeyPos? selected;
   final ValueChanged<KeyPos> onSelect;
   final bool enabled;
+
+  /// 重ねて表示する変更（[layer] のキーだけ。位置 → 変わったキー）。
+  final Map<KeyPos, KeyDiff>? preview;
 
   @override
   Widget build(BuildContext context) {
@@ -42,10 +47,7 @@ class KeyboardView extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         // 1u の大きさ。収まる範囲で最大 64px
-        final unit = math.min(
-          64.0,
-          math.min(constraints.maxWidth / size.width, constraints.maxHeight / size.height),
-        );
+        final unit = math.min(64.0, math.min(constraints.maxWidth / size.width, constraints.maxHeight / size.height));
         return Center(
           child: SizedBox(
             width: size.width * unit,
@@ -54,10 +56,17 @@ class KeyboardView extends StatelessWidget {
               clipBehavior: Clip.none,
               children: [
                 for (final k in keys)
-                  _positioned(
-                    k,
-                    unit,
-                    KeyCap(
+                  _positioned(k, unit, switch (preview?[(row: k.row, col: k.col)]) {
+                    final p? => KeyCap(
+                      label: table.describe(p.after),
+                      selected: false,
+                      previewing: true,
+                      enabled: enabled,
+                      unit: unit,
+                      tooltip: '(${k.row}, ${k.col})  ${table.qmkName(p.before)} → ${table.qmkName(p.after)}（履歴）',
+                      onTap: () => onSelect((row: k.row, col: k.col)),
+                    ),
+                    null => KeyCap(
                       label: table.describe(draft.valueAt(layer, k.row, k.col)),
                       selected: selected == (row: k.row, col: k.col),
                       pending: draft.isPending(layer, k.row, k.col),
@@ -68,7 +77,7 @@ class KeyboardView extends StatelessWidget {
                           '${draft.isPending(layer, k.row, k.col) ? '（未適用）' : ''}',
                       onTap: () => onSelect((row: k.row, col: k.col)),
                     ),
-                  ),
+                  }),
               ],
             ),
           ),
@@ -88,10 +97,7 @@ class KeyboardView extends StatelessWidget {
           : Transform.rotate(
               angle: r * math.pi / 180,
               // 回転の中心（KLE の rx, ry）をキーの左上からの位置に直す
-              origin: Offset(
-                (k.pivot.dx - k.x) * unit - k.w * unit / 2,
-                (k.pivot.dy - k.y) * unit - k.h * unit / 2,
-              ),
+              origin: Offset((k.pivot.dx - k.x) * unit - k.w * unit / 2, (k.pivot.dy - k.y) * unit - k.h * unit / 2),
               child: box,
             ),
     );
@@ -109,10 +115,14 @@ class KeyCap extends StatefulWidget {
     this.tooltip,
     this.enabled = true,
     this.pending = false,
+    this.previewing = false,
   });
 
   final KeycodeLabel label;
   final bool selected;
+
+  /// 履歴の変更を重ねて表示しているキー（色と枠を変える）。
+  final bool previewing;
 
   /// 下書きにあって、まだ書き込んでいないキー（枠で囲む）。
   final bool pending;
@@ -138,6 +148,8 @@ class _KeyCapState extends State<KeyCap> {
 
     final bg = sel
         ? scheme.primary
+        : widget.previewing
+        ? scheme.tertiaryContainer
         : unknown
         ? scheme.tertiaryContainer
         : _hover
@@ -145,6 +157,8 @@ class _KeyCapState extends State<KeyCap> {
         : scheme.surfaceContainerHigh;
     final fg = sel
         ? scheme.onPrimary
+        : widget.previewing
+        ? scheme.onTertiaryContainer
         : unknown
         ? scheme.onTertiaryContainer
         : scheme.onSurface;
@@ -164,7 +178,9 @@ class _KeyCapState extends State<KeyCap> {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(radius),
-          border: widget.pending
+          border: widget.previewing
+              ? Border.all(color: scheme.tertiary, width: 2.5)
+              : widget.pending
               ? Border.all(color: sel ? scheme.onPrimaryContainer : scheme.primary, width: 2.5)
               : unknown && !sel
               ? Border.all(color: scheme.tertiary, width: 1.5)

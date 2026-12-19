@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+pub use crate::history::*;
 pub use crate::macros::*;
 
 // ---------------------------------------------------------------------------
@@ -261,6 +262,9 @@ pub struct ApplyChange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApplyParams {
     pub changes: Vec<ApplyChange>,
+    /// この下書きが履歴のどの位置を開いたものか（§4.21 の `cursor`。2026-12-19 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_goto: Option<u64>,
 }
 
 /// §4.7 `keymap.apply` の result。各要素の形は §4.6 の result と同じ。
@@ -329,6 +333,11 @@ pub const METHOD_ACTION_LIST: &str = "action.list";
 pub const METHOD_ACTION_GET: &str = "action.get";
 pub const METHOD_ACTION_PLAN: &str = "action.plan";
 pub const METHOD_ACTION_APPLY: &str = "action.apply";
+pub const METHOD_HISTORY_LIST: &str = "history.list";
+pub const METHOD_HISTORY_GET: &str = "history.get";
+pub const METHOD_HISTORY_UNDO: &str = "history.undo";
+pub const METHOD_HISTORY_REDO: &str = "history.redo";
+pub const METHOD_HISTORY_GOTO: &str = "history.goto";
 
 /// 要求（§4）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,6 +358,11 @@ pub enum Request {
     ActionGet(IdParams),
     ActionPlan(ActionPlanParams),
     ActionApply(PlanIdParams),
+    HistoryList,
+    HistoryGet(HistoryIdParams),
+    HistoryUndo,
+    HistoryRedo,
+    HistoryGoto(HistoryIdParams),
 }
 
 impl Request {
@@ -370,6 +384,11 @@ impl Request {
             Self::ActionGet(_) => METHOD_ACTION_GET,
             Self::ActionPlan(_) => METHOD_ACTION_PLAN,
             Self::ActionApply(_) => METHOD_ACTION_APPLY,
+            Self::HistoryList => METHOD_HISTORY_LIST,
+            Self::HistoryGet(_) => METHOD_HISTORY_GET,
+            Self::HistoryUndo => METHOD_HISTORY_UNDO,
+            Self::HistoryRedo => METHOD_HISTORY_REDO,
+            Self::HistoryGoto(_) => METHOD_HISTORY_GOTO,
         }
     }
 
@@ -384,6 +403,7 @@ impl Request {
             Self::MacroPlan(p) => serde_json::to_value(p).expect("serialize"),
             Self::MacroApply(p) | Self::ActionApply(p) => serde_json::to_value(p).expect("serialize"),
             Self::ActionPlan(p) => serde_json::to_value(p).expect("serialize"),
+            Self::HistoryGet(p) | Self::HistoryGoto(p) => serde_json::to_value(p).expect("serialize"),
             _ => Value::Object(Map::new()),
         }
     }
@@ -411,6 +431,11 @@ impl Request {
             METHOD_ACTION_GET => Self::ActionGet(parse(params)?),
             METHOD_ACTION_PLAN => Self::ActionPlan(parse(params)?),
             METHOD_ACTION_APPLY => Self::ActionApply(parse(params)?),
+            METHOD_HISTORY_LIST => Self::HistoryList,
+            METHOD_HISTORY_GET => Self::HistoryGet(parse(params)?),
+            METHOD_HISTORY_UNDO => Self::HistoryUndo,
+            METHOD_HISTORY_REDO => Self::HistoryRedo,
+            METHOD_HISTORY_GOTO => Self::HistoryGoto(parse(params)?),
             other => {
                 return Err(ErrorBody::new(
                     ErrorCode::UnknownMethod,
@@ -545,6 +570,8 @@ pub enum Event {
     MacroExecuted(MacroExecuted),
     #[serde(rename = "action.changed")]
     ActionChanged(ActionChanged),
+    #[serde(rename = "history.changed")]
+    HistoryChanged(HistoryChanged),
 }
 
 impl Event {

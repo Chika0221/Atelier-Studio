@@ -7,6 +7,7 @@ import '../../data/daemon_connection.dart';
 import '../../data/keyboard_repository.dart';
 import '../../data/keymap_repository.dart';
 import 'keymap_draft.dart';
+import 'keymap_history.dart';
 
 /// 選択中のキー。
 typedef KeyPos = ({int row, int col});
@@ -22,6 +23,10 @@ class KeymapViewState {
     this.applying = false,
     this.vialMode = false,
     this.conflicts = const [],
+    this.history,
+    this.historySupported = true,
+    this.historyBusy = false,
+    this.notice,
   });
 
   final bool loading;
@@ -41,11 +46,50 @@ class KeymapViewState {
   /// 実機が外で変わり、どちらを残すか聞く必要があるキー。
   final List<DraftConflict> conflicts;
 
+  /// 適用済みの履歴（デーモンの `history.list`）。読めるまでは `null`。
+  final HistoryTimeline? history;
+
+  /// デーモンが履歴に対応しているか（古いデーモンは `unknown_method`）。
+  final bool historySupported;
+
+  /// 履歴の時点を問い合わせ中。
+  final bool historyBusy;
+
+  /// 画面に一度だけ出す知らせ（履歴を辿れなかった理由など）。
+  final ({int seq, String message})? notice;
+
   /// 読み込んだ実機のキーマップ。
   KeymapData? get data => draft?.base;
 
   /// 下書きを編集できるか。
   bool get editable => draft != null && !applying && !vialMode;
+
+  /// 履歴を辿る起点（開いている時点、無ければ現在地）。
+  int? get historyFrom => draft?.historyCursor ?? history?.cursor;
+
+  /// 下書きの Undo が尽きたとき、適用済みの履歴へ続けて戻れるか。
+  ///
+  /// 下書きが空か、開いた時点のままのときだけ（手で変えた下書きを黙って捨てないため）。
+  bool get canHistoryUndo {
+    final d = draft, h = history, from = historyFrom;
+    if (d == null || h == null || from == null || d.canUndo) return false;
+    if (!(d.isEmpty || d.isPureJump)) return false;
+    return h.prevOf(from) != null;
+  }
+
+  /// 下書きの Redo が尽きたとき、適用済みの履歴へ続けて進めるか（手で変えていないときだけ）。
+  bool get canHistoryRedo {
+    final d = draft, h = history, from = historyFrom;
+    if (d == null || h == null || from == null || d.canRedo || d.canUndo) return false;
+    if (!(d.isEmpty || d.isPureJump)) return false;
+    return h.nextOf(from) != null;
+  }
+
+  /// Ctrl+Z で取り消す履歴の項目（下書きの Undo が先なら `null`）。
+  HistorySummary? get historyUndoEntry => canHistoryUndo ? history!.undoEntryFrom(historyFrom!) : null;
+
+  /// Ctrl+Shift+Z でやり直す履歴の項目（下書きの Redo が先なら `null`）。
+  HistorySummary? get historyRedoEntry => canHistoryRedo ? history!.redoEntryFrom(historyFrom!) : null;
 
   /// 選択中のキーの表示値（下書きがあればその値）。
   int? get selectedKeycode {
@@ -72,6 +116,10 @@ class KeymapViewState {
     bool? applying,
     bool? vialMode,
     List<DraftConflict>? conflicts,
+    HistoryTimeline? history,
+    bool? historySupported,
+    bool? historyBusy,
+    ({int seq, String message})? notice,
   }) => KeymapViewState(
     loading: loading ?? this.loading,
     draft: draft ?? this.draft,
@@ -81,6 +129,10 @@ class KeymapViewState {
     applying: applying ?? this.applying,
     vialMode: vialMode ?? this.vialMode,
     conflicts: conflicts ?? this.conflicts,
+    history: history ?? this.history,
+    historySupported: historySupported ?? this.historySupported,
+    historyBusy: historyBusy ?? this.historyBusy,
+    notice: notice ?? this.notice,
   );
 }
 
@@ -95,37 +147,78 @@ class ApplyOutcome {
 /// 繋がったとき・Vialモードを抜けたとき・書き込みが食い違ったときに読み直す（上位仕様 6.3）。
 ///
 /// 編集は下書き（[KeymapDraft]）に溜め、［適用］（[apply]）でまとめて書く（上位仕様 7.3.2）。
+///
+/// **キーボードが抜けても下書きは消さない**。メモリに残し、同じ UID のキーボードが繋がり直したら
+/// 読み直した実機の上に載せ直す（[KeymapDraft.rebase]）。別の UID なら捨てる。
+/// そのため UID の変化は `ref.watch` で作り直さず、`ref.listen` で受けて自分で扱う。
 class KeymapController extends Notifier<KeymapViewState> {
   StreamSubscription<IpcEvent>? _sub;
-  String? _loadedUid;
+  DaemonApi? _api;
+
+  /// 今繋がっているキーボードの UID（抜けている間は `null`）。
+  String? _uid;
+
+  /// 下書きが属するキーボードの UID（抜けても残す）。
+  String? _draftUid;
+
+  /// 履歴の項目の変わったキー全部（ホバーの重ね表示用。id → キー）。
+  final _diffCache = <int, List<KeyDiff>>{};
+  var _noticeSeq = 0;
+
+  static String? _uidOf(KeyboardStatus? s) => s != null && s.isConnected ? s.keyboard!.keyboardUid : null;
 
   @override
   KeymapViewState build() {
-    final api = ref.watch(daemonConnectionProvider.select((s) => s.api));
-    // 繋がっているキーボードが変わったときだけ作り直す（UID で見分ける）
-    final uid = ref.watch(
-      keyboardStatusProvider.select((s) => s != null && s.isConnected ? s.keyboard!.keyboardUid : null),
-    );
     ref.onDispose(() => _sub?.cancel());
-
-    if (api == null || uid == null) {
-      _loadedUid = null;
-      return const KeymapViewState();
-    }
-
-    _sub = api.events.listen(_onEvent);
-    _loadedUid = uid;
-    scheduleMicrotask(() async {
-      await _fetchVialMode(api);
-      await load();
-    });
+    ref.listen(daemonConnectionProvider.select((s) => s.api), (_, api) => _attach(api));
+    ref.listen(keyboardStatusProvider.select(_uidOf), (_, uid) => _onKeyboard(uid));
+    _attach(ref.read(daemonConnectionProvider).api);
+    _uid = _draftUid = _uidOf(ref.read(keyboardStatusProvider));
+    if (_api == null || _uid == null) return const KeymapViewState();
+    scheduleMicrotask(_reload);
     return const KeymapViewState(loading: true);
   }
 
+  void _attach(DaemonApi? api) {
+    _sub?.cancel();
+    _api = api;
+    _sub = api?.events.listen(_onEvent);
+  }
+
+  /// 繋がっているキーボードが変わったとき。
+  void _onKeyboard(String? uid) {
+    _uid = uid;
+    if (uid == null) {
+      // 抜けた（通信エラーを含む）: 下書きはメモリに残す
+      if (state.loading) state = state.copyWith(loading: false);
+      return;
+    }
+    if (uid != _draftUid) {
+      // 別のキーボード: 下書きと履歴を捨てて読み直す
+      _draftUid = uid;
+      _diffCache.clear();
+      state = const KeymapViewState(loading: true);
+    } else {
+      // 同じキーボードが繋がり直した: 読み直した実機の上に下書きを載せ直す（load の中で rebase）
+      state = state.copyWith(loading: true, clearError: true);
+    }
+    scheduleMicrotask(_reload);
+  }
+
+  Future<void> _reload() async {
+    final api = _api;
+    if (api == null) return;
+    await _fetchVialMode(api);
+    await load();
+    await refreshHistory();
+  }
+
   KeymapRepository? get _repo {
-    final api = ref.read(daemonConnectionProvider).api;
+    final api = _api;
     return api == null ? null : KeymapRepository(api);
   }
+
+  void _notify(String message) => state = state.copyWith(notice: (seq: ++_noticeSeq, message: message));
 
   Future<void> _fetchVialMode(DaemonApi api) async {
     try {
@@ -147,6 +240,8 @@ class KeymapController extends Notifier<KeymapViewState> {
       case VialModeChanged(:final mode):
         state = state.copyWith(vialMode: mode.active);
         if (!mode.active) unawaited(load());
+      case HistoryChangedEvent(:final change):
+        if (change.keyboardUid == _uid) unawaited(refreshHistory());
       default:
         break;
     }
@@ -173,7 +268,7 @@ class KeymapController extends Notifier<KeymapViewState> {
   /// キーボードから読み直し、下書きを載せ直す。
   Future<void> load({bool detectConflicts = true}) async {
     final repo = _repo;
-    if (repo == null || _loadedUid == null) return;
+    if (repo == null || _uid == null) return;
     state = state.copyWith(loading: true, clearError: true);
     try {
       final data = await repo.fetch();
@@ -212,19 +307,112 @@ class KeymapController extends Notifier<KeymapViewState> {
     state = state.copyWith(draft: prev);
   }
 
-  /// 下書きを1操作やり直す。
+  /// 下書きを1操作やり直す。尽きていたら適用済みの履歴へ続けて進む。
   void redo() {
     final d = state.draft;
     if (!state.editable || d == null) return;
     final next = d.redo();
-    if (next != null) state = state.copyWith(draft: next);
+    if (next == null) {
+      _onDraftRedoExhausted();
+      return;
+    }
+    state = state.copyWith(draft: next);
   }
 
-  /// 下書きの Undo が尽きたときに呼ばれる。
+  /// 下書きの Undo が尽きたときに呼ばれる。適用済みの履歴へ続けて遡る（上位仕様 7.3.2）。
   ///
-  /// 上位仕様 7.3.2 では、ここから「適用済みの履歴」（デーモンの `history.*`）へ続けて遡る。
-  /// デーモンの履歴はまだ無いので、今は何もしない。
-  void _onDraftUndoExhausted() {}
+  /// 1つ前の時点の状態を下書きとして開くだけで、書き込みは［適用］まで起きない。
+  void _onDraftUndoExhausted() {
+    if (!state.canHistoryUndo) return;
+    unawaited(openHistory(state.history!.prevOf(state.historyFrom!)!));
+  }
+
+  /// 下書きの Redo が尽きたときに呼ばれる。適用済みの履歴の Redo 側へ続けて進む。
+  void _onDraftRedoExhausted() {
+    if (!state.canHistoryRedo) return;
+    unawaited(openHistory(state.history!.nextOf(state.historyFrom!)!));
+  }
+
+  /// 履歴の一覧を取り直す。開いている時点が履歴から消えていたら、その印だけ外す。
+  Future<void> refreshHistory() async {
+    final repo = _repo, uid = _uid;
+    if (repo == null || uid == null) return;
+    try {
+      final r = await repo.historyList();
+      if (r.keyboardUid != _uid) return;
+      final timeline = HistoryTimeline.from(r);
+      var d = state.draft;
+      final opened = d?.historyCursor;
+      if (d != null && opened != null && !timeline.hasPosition(opened)) d = d.withoutHistoryJump();
+      state = state.copyWith(history: timeline, historySupported: true, draft: d);
+    } on IpcError catch (e) {
+      if (e.code == IpcError.unknownMethod) state = state.copyWith(historySupported: false);
+    } catch (_) {
+      // 切断など。次の history.changed / 再接続で取り直す
+    }
+  }
+
+  /// 適用済みの履歴の位置 `pos` の状態を下書きとして開く（履歴パネルのクリック・Ctrl+Z の続き）。
+  ///
+  /// デーモンは書き込まず、照合のうえ状態を返す（ipc.md §4.19〜§4.21）。現在地なら下書きを空に戻すだけ。
+  /// 呼ぶ側は、手で変えた下書きを捨ててよいか先に確かめること。
+  Future<void> openHistory(int pos) async {
+    final repo = _repo, d = state.draft, h = state.history;
+    if (repo == null || d == null || h == null || state.historyBusy || !state.editable) return;
+    if (pos == h.cursor) {
+      state = state.copyWith(draft: d.discard(), conflicts: const []);
+      return;
+    }
+    final from = state.historyFrom ?? h.cursor;
+    // 現在地から1つ動くだけなら undo / redo（デーモンの現在地が基準）、それ以外は goto
+    final (method, id) = from == h.cursor && pos == h.prevOf(from)
+        ? (IpcMethods.historyUndo, null)
+        : from == h.cursor && pos == h.nextOf(from)
+        ? (IpcMethods.historyRedo, null)
+        : (IpcMethods.historyGoto, pos);
+    state = state.copyWith(historyBusy: true);
+    try {
+      final r = await repo.historyMove(method, id);
+      // 照合で外部変更が記録された = 実機が読み込んだときと違う。読み直してから下書きを作る
+      if (r.external != null) await load(detectConflicts: false);
+      final base = state.draft?.base;
+      if (base == null) return;
+      state = state.copyWith(draft: KeymapDraft(base).withHistoryJump(r.cursor, r.keymap), conflicts: const []);
+      if (r.external != null) {
+        _notify('キーボードが外で変更されていたので、外部変更として履歴に記録しました');
+      }
+    } on IpcError catch (e) {
+      _notify(switch (e.code) {
+        IpcError.notFound => '履歴が変わったため開けませんでした。もう一度お試しください',
+        IpcError.vialModeActive => 'Vialモード中は履歴を辿れません',
+        IpcError.notConnected => 'キーボードが繋がっていません',
+        _ => e.message,
+      });
+      unawaited(refreshHistory());
+    } catch (e) {
+      _notify('$e');
+    } finally {
+      state = state.copyWith(historyBusy: false);
+    }
+  }
+
+  /// 履歴の項目で変わったキー全部（ホバーの重ね表示用。一度読んだら覚えておく）。
+  Future<List<KeyDiff>?> entryDiff(int id) async {
+    final cached = _diffCache[id];
+    if (cached != null) return cached;
+    final repo = _repo;
+    if (repo == null) return null;
+    try {
+      final e = await repo.historyGet(id);
+      final before = e.keymapBefore, after = e.keymapAfter;
+      if (before == null || after == null) return null;
+      final diff = diffStates(before, after);
+      _diffCache[id] = diff;
+      return diff;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// 下書きを捨てる。
   void discard() {
@@ -256,7 +444,8 @@ class KeymapController extends Notifier<KeymapViewState> {
     final changes = d.toChanges();
     state = state.copyWith(applying: true);
     try {
-      final r = await repo.apply(changes);
+      // 履歴の時点を開いたまま（手で変えていない）なら、その位置を添える（デーモンが goto として記録する）
+      final r = await repo.apply(changes, historyGoto: d.historyGoto);
       // 書けた値を実機として取り込み、下書きと Undo を空にする
       var base = state.draft!.base;
       for (final c in r.changes) {

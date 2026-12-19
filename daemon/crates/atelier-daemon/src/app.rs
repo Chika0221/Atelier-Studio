@@ -14,12 +14,14 @@ use std::time::{Duration, Instant};
 
 use atelier_hid::{HidBackend, HidError};
 use atelier_ipc::message::{
-    ErrorBody, ErrorCode, Event, KeyChanged, KeyboardState, KeyboardStatus, Request, Response, VialMode,
+    ErrorBody, ErrorCode, Event, HistoryChanged, HistoryGetResult, HistorySource, KeyChanged, KeyboardState,
+    KeyboardStatus, Request, Response, SetKeyResult, VialMode,
 };
 use atelier_ipc::server::{Broadcaster, Incoming};
 use serde_json::Value;
 
 use crate::diagnostics;
+use crate::history::{HistoryService, Move};
 use crate::keyboard::{self, ConnectedKeyboard, Discovery};
 use crate::keymap_service::{self, SetKeyError};
 use crate::macros::MacroService;
@@ -38,6 +40,8 @@ pub struct App {
     last_candidates: Vec<String>,
     /// マクロ・ユーザー定義アクション（ipc.md §4.8〜§4.16）。無ければそれらの要求は `internal` を返す。
     macros: Option<MacroService>,
+    /// 適用済みの履歴（ipc.md §4.17〜§4.21）。無ければ記録せず、`history.*` は `internal` を返す。
+    history: Option<HistoryService>,
 }
 
 impl App {
@@ -54,7 +58,14 @@ impl App {
             vial_mode: false,
             last_candidates: Vec::new(),
             macros: None,
+            history: None,
         }
+    }
+
+    /// 履歴を持たせる（main で設定ディレクトリから読んで渡す）。
+    pub fn with_history(mut self, history: HistoryService) -> Self {
+        self.history = Some(history);
+        self
     }
 
     /// マクロの処理を持たせる（main で設定ディレクトリと PlatformAdapter を渡して作る）。
@@ -153,6 +164,8 @@ impl App {
                 let status = kb.status();
                 self.keyboard = Some(kb);
                 self.set_status(status);
+                // 起動時・挿し直したときの外部変更の取り込み（ipc.md「外部変更の取り込み」）
+                self.import_history();
             }
             Discovery::Failed(status) => self.set_status(status),
         }
@@ -168,6 +181,96 @@ impl App {
             message: Some(format!("キーボードとの通信に失敗しました: {e}")),
             keyboard: None,
         });
+    }
+
+    /// 実機を読んで履歴の現在地と照合し、違えば外部変更として記録する。
+    ///
+    /// Vialモードを抜けたときにも呼ぶ予定（Vialモードの切り替えはトレイと一緒に実装する）。
+    pub fn import_history(&mut self) {
+        // self.history と self.keyboard は別のフィールドなので、同時に &mut で借りられる
+        let (Some(history), Some(kb)) = (self.history.as_mut(), self.keyboard.as_mut()) else {
+            return;
+        };
+        let uid = kb.uid_hex();
+        match keymap_service::read_state(kb) {
+            Ok(actual) => {
+                if history.import(&uid, &actual) {
+                    self.send_history_changed(&uid);
+                }
+            }
+            Err(e) => self.on_device_error(&e),
+        }
+    }
+
+    /// 書けたキーを履歴に記録する（ipc.md「記録の規則」）。書いた後の全体を読み直して `after` にする。
+    fn record_history(&mut self, written: &[SetKeyResult], goto: Option<u64>) {
+        if written.is_empty() {
+            return;
+        }
+        let (Some(history), Some(kb)) = (self.history.as_mut(), self.keyboard.as_mut()) else {
+            return;
+        };
+        let uid = kb.uid_hex();
+        match keymap_service::read_state(kb) {
+            Ok(after) => {
+                let before = keymap_service::state_before(&after, written);
+                if history.record_write(&uid, HistorySource::Gui, before, after, goto) {
+                    self.send_history_changed(&uid);
+                }
+            }
+            Err(e) => {
+                // 書き込み自体は成功している。次に繋がったときの取り込みで external として入る
+                log::warn!("履歴のための読み直しに失敗しました: {e}");
+                self.on_device_error(&e);
+            }
+        }
+    }
+
+    fn send_history_changed(&self, uid: &str) {
+        let cursor = self.history.as_ref().map_or(0, |h| h.cursor(uid));
+        self.broadcaster.send(&Event::HistoryChanged(HistoryChanged {
+            keyboard_uid: uid.to_owned(),
+            cursor,
+        }));
+    }
+
+    /// `history.*` の共通の前提（履歴がある・繋がっている）。繋がっているキーボードの UID を返す。
+    fn history_uid(&self) -> Result<String, ErrorBody> {
+        if self.history.is_none() {
+            return Err(ErrorBody::new(ErrorCode::Internal, "履歴は使えません"));
+        }
+        match &self.keyboard {
+            Some(kb) => Ok(kb.uid_hex()),
+            None => Err(self.not_connected()),
+        }
+    }
+
+    /// GUI 向けの Undo / Redo / goto（ipc.md §4.19〜§4.21）。書き込まず、照合して行き先の状態を返す。
+    fn history_move(&mut self, mv: Move) -> Result<Value, ErrorBody> {
+        if self.vial_mode {
+            return Err(ErrorBody::new(
+                ErrorCode::VialModeActive,
+                "Vialモード中は履歴を辿れません",
+            ));
+        }
+        let uid = self.history_uid()?;
+        let (Some(history), Some(kb)) = (self.history.as_mut(), self.keyboard.as_mut()) else {
+            unreachable!("history_uid で確かめた");
+        };
+        let actual = match keymap_service::read_state(kb) {
+            Ok(s) => s,
+            Err(e) => {
+                let body = keymap_service::device_error(e.clone());
+                self.on_device_error(&e);
+                return Err(body);
+            }
+        };
+        let (result, changed) = history.plan_move(&uid, &actual, mv);
+        if changed {
+            self.send_history_changed(&uid);
+        }
+        let r = result?;
+        serde_json::to_value(&r).map_err(|e| ErrorBody::new(ErrorCode::Internal, e.to_string()))
     }
 
     fn not_connected(&self) -> ErrorBody {
@@ -227,6 +330,12 @@ impl App {
                         keycode: r.after,
                     }));
                 }
+                // 履歴に記録する。通信が切れて止まったときは読めないので記録しない（次の取り込みで入る）
+                if report.failure.as_ref().is_none_or(|f| f.device.is_none()) {
+                    let written: Vec<SetKeyResult> =
+                        report.changes.iter().filter(|r| r.written).copied().collect();
+                    self.record_history(&written, p.history_goto);
+                }
                 match report.into_result() {
                     Ok(r) => to_value(&r),
                     Err(f) => {
@@ -249,6 +358,21 @@ impl App {
                 Some(m) => m.handle(req),
                 None => Err(ErrorBody::new(ErrorCode::Internal, "マクロは使えません")),
             },
+            Request::HistoryList => {
+                let uid = self.history_uid()?;
+                let h = self.history.as_ref().expect("history_uid で確かめた");
+                to_value(&h.list(&uid))
+            }
+            Request::HistoryGet(p) => {
+                let uid = self.history_uid()?;
+                let h = self.history.as_ref().expect("history_uid で確かめた");
+                to_value(&HistoryGetResult {
+                    entry: h.get(&uid, p.id)?,
+                })
+            }
+            Request::HistoryUndo => self.history_move(Move::Undo),
+            Request::HistoryRedo => self.history_move(Move::Redo),
+            Request::HistoryGoto(p) => self.history_move(Move::Goto(p.id)),
             Request::KeymapSetKey(p) => {
                 if self.vial_mode {
                     return Err(ErrorBody::new(
@@ -268,6 +392,7 @@ impl App {
                                 col: r.col,
                                 keycode: r.after,
                             }));
+                            self.record_history(&[r], None);
                         }
                         to_value(&r)
                     }

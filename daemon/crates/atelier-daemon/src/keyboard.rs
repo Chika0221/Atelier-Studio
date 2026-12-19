@@ -23,6 +23,11 @@ pub struct ConnectedKeyboard {
 }
 
 impl ConnectedKeyboard {
+    /// Vial のキーボード UID（16桁の hex。ipc.md §4.4 の `keyboard_uid`、履歴を分ける鍵）。
+    pub fn uid_hex(&self) -> String {
+        format!("{:016x}", self.uid)
+    }
+
     pub fn keycode_version(&self) -> KeycodeVersion {
         KeycodeVersion::from_vial_protocol(self.vial_protocol)
     }
@@ -43,7 +48,7 @@ impl ConnectedKeyboard {
             path: self.info.path.clone(),
             via_protocol: self.via_protocol,
             vial_protocol: self.vial_protocol,
-            keyboard_uid: format!("{:016x}", self.uid),
+            keyboard_uid: self.uid_hex(),
         }
     }
 

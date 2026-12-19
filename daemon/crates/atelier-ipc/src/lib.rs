@@ -4,6 +4,7 @@
 //! 両方のテストが読んで、往復変換できることを確かめる。
 
 pub mod auth;
+pub mod history;
 pub mod macros;
 pub mod message;
 pub mod server;

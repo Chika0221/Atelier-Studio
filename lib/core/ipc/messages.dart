@@ -521,13 +521,19 @@ class ApplyChange {
 
 /// §4.7 `keymap.apply` の params。
 class ApplyParams {
-  const ApplyParams({required this.changes});
+  const ApplyParams({required this.changes, this.historyGoto});
   final List<ApplyChange> changes;
 
-  factory ApplyParams.fromJson(Map<String, Object?> j) =>
-      ApplyParams(changes: [for (final c in j['changes'] as List) ApplyChange.fromJson(_map(c))]);
+  /// この下書きが履歴のどの位置を開いたものか（§4.21 の `cursor`。2026-12-19 追加）。
+  final int? historyGoto;
+
+  factory ApplyParams.fromJson(Map<String, Object?> j) => ApplyParams(
+    changes: [for (final c in j['changes'] as List) ApplyChange.fromJson(_map(c))],
+    historyGoto: j['history_goto'] as int?,
+  );
   Map<String, Object?> toJson() => {
     'changes': [for (final c in changes) c.toJson()],
+    if (historyGoto != null) 'history_goto': historyGoto,
   };
 }
 
@@ -1154,6 +1160,211 @@ class ActionChanged {
 }
 
 // ---------------------------------------------------------------------------
+// キーマップの適用済みの履歴（§4.17〜§4.21・§5.8。2026-12-19 追加）
+// ---------------------------------------------------------------------------
+
+/// 出どころ（HistoryEntry の `source`）。未知の値もそのまま持つ。
+abstract final class HistorySource {
+  static const gui = 'gui';
+  static const cli = 'cli';
+  static const agent = 'agent';
+  static const external = 'external';
+  static const trial = 'trial';
+}
+
+/// KeymapState（キーマップ全体。`keymap[layer][row][col]`）。
+class KeymapState {
+  const KeymapState({required this.layers, required this.rows, required this.cols, required this.keymap});
+  final int layers;
+  final int rows;
+  final int cols;
+  final List<List<List<int>>> keymap;
+
+  int keycodeAt(int layer, int row, int col) => keymap[layer][row][col];
+
+  factory KeymapState.fromJson(Map<String, Object?> j) => KeymapState(
+    layers: j['layers'] as int,
+    rows: j['rows'] as int,
+    cols: j['cols'] as int,
+    keymap: [
+      for (final l in j['keymap'] as List) [for (final r in l as List) (r as List).cast<int>()],
+    ],
+  );
+  Map<String, Object?> toJson() => {'layers': layers, 'rows': rows, 'cols': cols, 'keymap': keymap};
+}
+
+/// KeyDiff（変わったキー1個）。
+class KeyDiff {
+  const KeyDiff({required this.layer, required this.row, required this.col, required this.before, required this.after});
+  final int layer;
+  final int row;
+  final int col;
+  final int before;
+  final int after;
+
+  factory KeyDiff.fromJson(Map<String, Object?> j) => KeyDiff(
+    layer: j['layer'] as int,
+    row: j['row'] as int,
+    col: j['col'] as int,
+    before: j['before'] as int,
+    after: j['after'] as int,
+  );
+  Map<String, Object?> toJson() => {'layer': layer, 'row': row, 'col': col, 'before': before, 'after': after};
+}
+
+/// HistoryEntry（履歴1件の全体。§4.18）。`before` / `after` の形は `target` で決まるので、生の JSON で持つ。
+class HistoryEntry {
+  const HistoryEntry({
+    required this.id,
+    required this.at,
+    required this.source,
+    required this.target,
+    required this.summary,
+    required this.before,
+    required this.after,
+    this.approval,
+  });
+  final int id;
+  final String at;
+  final String source;
+  final String target;
+  final String summary;
+  final Map<String, Object?> before;
+  final Map<String, Object?> after;
+  final String? approval;
+
+  /// `target` が `keymap` のときの状態。
+  KeymapState? get keymapBefore => target == 'keymap' ? KeymapState.fromJson(before) : null;
+  KeymapState? get keymapAfter => target == 'keymap' ? KeymapState.fromJson(after) : null;
+
+  factory HistoryEntry.fromJson(Map<String, Object?> j) => HistoryEntry(
+    id: j['id'] as int,
+    at: j['at'] as String,
+    source: j['source'] as String,
+    target: j['target'] as String,
+    summary: j['summary'] as String,
+    before: _map(j['before']),
+    after: _map(j['after']),
+    approval: j['approval'] as String?,
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'at': at,
+    'source': source,
+    'target': target,
+    'summary': summary,
+    'before': before,
+    'after': after,
+    if (approval != null) 'approval': approval,
+  };
+}
+
+/// HistorySummary（一覧の1件。変わったキーは先頭 8 件まで）。
+class HistorySummary {
+  const HistorySummary({
+    required this.id,
+    required this.at,
+    required this.source,
+    required this.target,
+    required this.summary,
+    required this.changedCount,
+    required this.changes,
+    this.approval,
+  });
+  final int id;
+  final String at;
+  final String source;
+  final String target;
+  final String summary;
+  final int changedCount;
+  final List<KeyDiff> changes;
+  final String? approval;
+
+  factory HistorySummary.fromJson(Map<String, Object?> j) => HistorySummary(
+    id: j['id'] as int,
+    at: j['at'] as String,
+    source: j['source'] as String,
+    target: j['target'] as String,
+    summary: j['summary'] as String,
+    changedCount: j['changed_count'] as int,
+    changes: [for (final c in j['changes'] as List) KeyDiff.fromJson(_map(c))],
+    approval: j['approval'] as String?,
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'at': at,
+    'source': source,
+    'target': target,
+    'summary': summary,
+    if (approval != null) 'approval': approval,
+    'changed_count': changedCount,
+    'changes': [for (final c in changes) c.toJson()],
+  };
+}
+
+/// §4.17 `history.list` の result（`entries` は古い順）。
+class HistoryListResult {
+  const HistoryListResult({required this.keyboardUid, required this.cursor, required this.entries});
+  final String keyboardUid;
+  final int cursor;
+  final List<HistorySummary> entries;
+
+  factory HistoryListResult.fromJson(Map<String, Object?> j) => HistoryListResult(
+    keyboardUid: j['keyboard_uid'] as String,
+    cursor: j['cursor'] as int,
+    entries: [for (final e in j['entries'] as List) HistorySummary.fromJson(_map(e))],
+  );
+  Map<String, Object?> toJson() => {
+    'keyboard_uid': keyboardUid,
+    'cursor': cursor,
+    'entries': [for (final e in entries) e.toJson()],
+  };
+}
+
+/// §4.18 `history.get` の result。
+class HistoryGetResult {
+  const HistoryGetResult(this.entry);
+  final HistoryEntry entry;
+  factory HistoryGetResult.fromJson(Map<String, Object?> j) =>
+      HistoryGetResult(HistoryEntry.fromJson(_map(j['entry'])));
+  Map<String, Object?> toJson() => {'entry': entry.toJson()};
+}
+
+/// §4.19〜§4.21 `history.undo` / `history.redo` / `history.goto` の result。
+class HistoryMoveResult {
+  const HistoryMoveResult({required this.cursor, required this.keymap, this.entry, this.external});
+  final int cursor;
+  final KeymapState keymap;
+  final HistorySummary? entry;
+
+  /// 照合で外部変更を記録したときだけ。
+  final HistorySummary? external;
+
+  factory HistoryMoveResult.fromJson(Map<String, Object?> j) => HistoryMoveResult(
+    cursor: j['cursor'] as int,
+    keymap: KeymapState.fromJson(_map(j['keymap'])),
+    entry: j['entry'] is Map ? HistorySummary.fromJson(_map(j['entry'])) : null,
+    external: j['external'] is Map ? HistorySummary.fromJson(_map(j['external'])) : null,
+  );
+  Map<String, Object?> toJson() => {
+    'cursor': cursor,
+    'keymap': keymap.toJson(),
+    if (entry != null) 'entry': entry!.toJson(),
+    if (external != null) 'external': external!.toJson(),
+  };
+}
+
+/// §5.8 `history.changed` の data。
+class HistoryChanged {
+  const HistoryChanged({required this.keyboardUid, required this.cursor});
+  final String keyboardUid;
+  final int cursor;
+  factory HistoryChanged.fromJson(Map<String, Object?> j) =>
+      HistoryChanged(keyboardUid: j['keyboard_uid'] as String, cursor: j['cursor'] as int);
+  Map<String, Object?> toJson() => {'keyboard_uid': keyboardUid, 'cursor': cursor};
+}
+
+// ---------------------------------------------------------------------------
 // イベント
 // ---------------------------------------------------------------------------
 
@@ -1177,6 +1388,7 @@ sealed class IpcEvent {
       MacroChangedEvent.eventName => MacroChangedEvent(MacroChanged.fromJson(data)),
       MacroExecutedEvent.eventName => MacroExecutedEvent(MacroExecuted.fromJson(data)),
       ActionChangedEvent.eventName => ActionChangedEvent(ActionChanged.fromJson(data)),
+      HistoryChangedEvent.eventName => HistoryChangedEvent(HistoryChanged.fromJson(data)),
       _ => UnknownEvent(name, data),
     };
   }
@@ -1259,6 +1471,17 @@ class ActionChangedEvent extends IpcEvent {
   Map<String, Object?> get data => change.toJson();
 }
 
+/// §5.8
+class HistoryChangedEvent extends IpcEvent {
+  const HistoryChangedEvent(this.change);
+  static const eventName = 'history.changed';
+  final HistoryChanged change;
+  @override
+  String get name => eventName;
+  @override
+  Map<String, Object?> get data => change.toJson();
+}
+
 /// 知らないイベント（新しいデーモン）。無視してよい。
 class UnknownEvent extends IpcEvent {
   const UnknownEvent(this.name, this.data);
@@ -1286,4 +1509,9 @@ abstract final class IpcMethods {
   static const actionGet = 'action.get';
   static const actionPlan = 'action.plan';
   static const actionApply = 'action.apply';
+  static const historyList = 'history.list';
+  static const historyGet = 'history.get';
+  static const historyUndo = 'history.undo';
+  static const historyRedo = 'history.redo';
+  static const historyGoto = 'history.goto';
 }

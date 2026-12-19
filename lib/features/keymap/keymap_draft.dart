@@ -33,11 +33,14 @@ class RebaseResult {
 /// 実機の写しではなく、**読み込んだ実機（[base]）に対する差分**として持つ。base と同じ値になった
 /// キーは差分から消す。Undo / Redo は「1操作 ＝ 1段」のスタックで、書き込みは起きない。
 ///
+/// 適用済みの履歴を遡ったとき（[withHistoryJump]）は、その時点の状態と base の差を下書きにし、
+/// どの位置を開いたか（[historyCursor]）を覚えておく。［適用］はそれを `history_goto` として送る。
+///
 /// 変更しない（immutable）クラス。操作はすべて新しい [KeymapDraft] を返す（Riverpod の state にそのまま載せられる）。
 class KeymapDraft {
-  KeymapDraft(this.base) : entries = const {}, _undo = const [], _redo = const [];
+  KeymapDraft(this.base) : entries = const {}, _undo = const [], _redo = const [], historyCursor = null, _jump = null;
 
-  KeymapDraft._(this.base, this.entries, this._undo, this._redo);
+  KeymapDraft._(this.base, this.entries, this._undo, this._redo, this.historyCursor, this._jump);
 
   /// 下書きの土台にしている実機のキーマップ。
   final KeymapData base;
@@ -50,6 +53,25 @@ class KeymapDraft {
 
   /// Undo で戻した操作の**後**の entries。
   final List<Map<DraftKey, int>> _redo;
+
+  /// 適用済みの履歴のどの位置を開いた下書きか（ipc.md「現在地」の位置）。開いていなければ `null`。
+  final int? historyCursor;
+
+  /// 開いたときの entries（その後に手で変えたかを見分ける）。
+  final Map<DraftKey, int>? _jump;
+
+  /// 履歴の時点を開いた下書きか。
+  bool get isHistoryJump => historyCursor != null;
+
+  /// 開いた時点の状態のまま（手で変えていない。変えて戻した場合も含む）か。
+  bool get isPureJump {
+    final j = _jump;
+    if (historyCursor == null || j == null || j.length != entries.length) return false;
+    return entries.entries.every((e) => j[e.key] == e.value);
+  }
+
+  /// ［適用］に付ける `history_goto`。手で変えていたら付けない（新しい1件になる）。
+  int? get historyGoto => isPureJump ? historyCursor : null;
 
   int get count => entries.length;
   bool get isEmpty => entries.isEmpty;
@@ -73,25 +95,45 @@ class KeymapDraft {
     } else {
       next[key] = keycode;
     }
-    return KeymapDraft._(base, Map.unmodifiable(next), [..._undo, entries], const []);
+    return KeymapDraft._(base, Map.unmodifiable(next), [..._undo, entries], const [], historyCursor, _jump);
   }
 
   /// 1操作戻す。戻せる操作が無ければ `null`（呼び出し側が「適用済みの履歴へ続ける」などを決める）。
   KeymapDraft? undo() {
     if (_undo.isEmpty) return null;
     final prev = _normalize(base, _undo.last);
-    return KeymapDraft._(base, prev, _undo.sublist(0, _undo.length - 1), [..._redo, entries]);
+    return KeymapDraft._(base, prev, _undo.sublist(0, _undo.length - 1), [..._redo, entries], historyCursor, _jump);
   }
 
   /// 1操作やり直す。やり直せる操作が無ければ `null`。
   KeymapDraft? redo() {
     if (_redo.isEmpty) return null;
     final next = _normalize(base, _redo.last);
-    return KeymapDraft._(base, next, [..._undo, entries], _redo.sublist(0, _redo.length - 1));
+    return KeymapDraft._(base, next, [..._undo, entries], _redo.sublist(0, _redo.length - 1), historyCursor, _jump);
   }
 
-  /// 下書きを捨てる（Undo / Redo も消す）。
+  /// 下書きを捨てる（Undo / Redo・開いた履歴の時点も消す）。
   KeymapDraft discard() => KeymapDraft(base);
+
+  /// 適用済みの履歴の位置 `cursor` の状態 `target` を開く（上位仕様 7.3.2「戻した状態を下書きとして開く」）。
+  ///
+  /// target と base の差がそのまま下書きになる。配列図に無いキーは載せない。今の下書きと Undo / Redo は捨てる
+  /// （履歴を辿る操作は下書きの操作として積まない。もう一度 Ctrl+Z を押すと、さらに前の時点を開く）。
+  KeymapDraft withHistoryJump(int cursor, KeymapState target) {
+    final next = <DraftKey, int>{};
+    for (var l = 0; l < base.layers && l < target.layers; l++) {
+      for (final k in base.layout.keys) {
+        if (k.row >= base.rows || k.col >= base.cols || k.row >= target.rows || k.col >= target.cols) continue;
+        final v = target.keycodeAt(l, k.row, k.col);
+        if (v != base.keycodeAt(l, k.row, k.col)) next[(layer: l, row: k.row, col: k.col)] = v;
+      }
+    }
+    final m = Map<DraftKey, int>.unmodifiable(next);
+    return KeymapDraft._(base, m, const [], const [], cursor, m);
+  }
+
+  /// 開いた履歴の時点を忘れる（下書きはそのまま。その位置が履歴から消えたときなど）。
+  KeymapDraft withoutHistoryJump() => KeymapDraft._(base, entries, _undo, _redo, null, null);
 
   /// ［適用］に渡す変更。`expected` は base の値。並びは layer → row → col。
   List<ApplyChange> toChanges() {
@@ -135,7 +177,8 @@ class KeymapDraft {
         conflicts.add(DraftConflict(key: key, draft: value, oldBase: old, newBase: now));
       }
     }
-    return RebaseResult(KeymapDraft._(newBase, Map.unmodifiable(next), _undo, _redo), conflicts);
+    final jump = _jump == null ? null : _normalize(newBase, _jump);
+    return RebaseResult(KeymapDraft._(newBase, Map.unmodifiable(next), _undo, _redo, historyCursor, jump), conflicts);
   }
 
   /// [rebase] で聞いたキーの答えを入れる。`keepDraft` が false なら実機の値にする（下書きから消す）。
@@ -143,7 +186,7 @@ class KeymapDraft {
   KeymapDraft resolve(Iterable<DraftKey> keys, {required bool keepDraft}) {
     if (keepDraft) return this;
     final next = Map.of(entries)..removeWhere((k, _) => keys.contains(k));
-    return KeymapDraft._(base, Map.unmodifiable(next), _undo, _redo);
+    return KeymapDraft._(base, Map.unmodifiable(next), _undo, _redo, historyCursor, _jump);
   }
 
   static bool _valid(KeymapData d, DraftKey k) =>
