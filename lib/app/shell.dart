@@ -116,12 +116,13 @@ class _ShellState extends ConsumerState<Shell> {
       ),
     );
 
-    // 承認待ちがあるか AI が書いた直後は、ウィンドウ全体を AGENT の状態（アクセントの補色・点線の枠・ラベル）にする
+    // 承認待ちがあるか AI が書いた直後は、ウィンドウ全体を AGENT の状態（アクセントの補色・周回する枠・ラベル）にする
     return AgentScope(
       active: agent.active,
       fill: true,
       labelOverlap: false,
       padding: const EdgeInsets.all(4),
+      radius: BorderRadius.circular(12),
       child: Scaffold(
         body: Column(
           children: [

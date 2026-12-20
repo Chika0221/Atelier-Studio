@@ -209,7 +209,7 @@ void main() {
     expect(find.textContaining('警告 [G3] Esc が無くなります'), findsOneWidget);
     expect(find.text('L0 R0C0 KC_A → KC_D'), findsOneWidget);
     expect(find.textContaining('期限まで'), findsOneWidget);
-    expect(find.text('AGENT'), findsWidgets); // ウィンドウ全体とダイアログ
+    expect(find.text('AI が操作中'), findsWidgets); // ウィンドウ全体とダイアログ
 
     await tester.tap(find.text('承認して書き込む'));
     await _settle(tester);
@@ -264,7 +264,7 @@ void main() {
     await _settle(tester);
     expect(find.text('AI が 1 件変更しました（エージェント）'), findsOneWidget);
     expect(find.byTooltip('(0, 0)  KC_D（AI が変更）'), findsOneWidget, reason: 'AI が触ったキーに印');
-    expect(find.text('AGENT'), findsWidgets);
+    expect(find.text('AI が操作中'), findsWidgets);
 
     await tester.tap(find.text('元に戻す'));
     await _settle(tester, 8);
