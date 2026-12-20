@@ -126,7 +126,7 @@ class _ShellState extends ConsumerState<Shell> {
         body: Column(
           children: [
             if (widget.showTitleBar)
-              WindowTitleBar(title: 'Atelier Studio', onClose: _close, trailing: trailing)
+              WindowTitleBar(onClose: _close, trailing: trailing)
             else
               Align(
                 alignment: Alignment.centerRight,
