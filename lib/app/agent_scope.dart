@@ -1,8 +1,9 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+
+import 'motion.dart';
 
 /// AI が操作しているときのアクセント色（`agentAccent`）。
 ///
@@ -19,11 +20,19 @@ import 'package:material_ui/material_ui.dart';
 /// | ダーク `#BFB1FF` と surface `#111312` | 9.73 |
 /// | ダーク `#BFB1FF` と surfaceContainer `#181A19` | 9.12 |
 ///
-/// stipple の `StThemeData.agentAccent` / `onAgentAccent` / `asAgent()` と同じ考え方。stipple に
-/// 乗り換えるときは、[asAgent] と [AgentScope] をそれに置き換えればよい（API を `active` / `label` /
-/// `child` に揃えてある）。
+/// ラベルのチップなど、塗り面には紫の container 系（[container] / [onContainer]）を使う。
+///
+/// | 組み合わせ | 比 |
+/// |---|---|
+/// | ライト `#372169` 上の `#E5DFFF`（container） | 10.31 |
+/// | ダーク `#E5DFFF` 上の `#3F3268`（container） | 8.74 |
 class AgentColors {
-  const AgentColors({required this.accent, required this.onAccent});
+  const AgentColors({
+    required this.accent,
+    required this.onAccent,
+    required this.container,
+    required this.onContainer,
+  });
 
   /// AI が操作している区間のアクセント。
   final Color accent;
@@ -31,8 +40,24 @@ class AgentColors {
   /// [accent] の上の文字。
   final Color onAccent;
 
-  static const light = AgentColors(accent: Color(0xFF6247AA), onAccent: Color(0xFFFFFFFF));
-  static const dark = AgentColors(accent: Color(0xFFBFB1FF), onAccent: Color(0xFF242625));
+  /// ラベルなど塗り面用の淡い（ダークでは深い）紫。
+  final Color container;
+
+  /// [container] の上の文字・アイコン。
+  final Color onContainer;
+
+  static const light = AgentColors(
+    accent: Color(0xFF6247AA),
+    onAccent: Color(0xFFFFFFFF),
+    container: Color(0xFFE5DFFF),
+    onContainer: Color(0xFF372169),
+  );
+  static const dark = AgentColors(
+    accent: Color(0xFFBFB1FF),
+    onAccent: Color(0xFF242625),
+    container: Color(0xFF3F3268),
+    onContainer: Color(0xFFE5DFFF),
+  );
 
   static AgentColors of(Brightness b) => b == Brightness.light ? light : dark;
 }
@@ -44,34 +69,47 @@ double contrastRatio(Color a, Color b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/// AI が操作している区間用のテーマにする（`StThemeData.asAgent()` 相当）。
+/// AI が操作している区間用のテーマにする。
 ///
-/// アクセント（`primary` / `onPrimary`）だけを差し替える。エラーの赤は変えない。
-/// **2 回かけても結果は同じ**（入れ子にしても壊れない）。
+/// アクセント（`primary` / `onPrimary` / `primaryContainer` / `onPrimaryContainer`）だけを差し替える。
+/// エラーの赤は変えない。**2 回かけても結果は同じ**（入れ子にしても壊れない）。
 ThemeData asAgent(ThemeData theme) {
   final c = AgentColors.of(theme.colorScheme.brightness);
   final s = theme.colorScheme;
-  if (s.primary == c.accent && s.onPrimary == c.onAccent) return theme;
+  if (s.primary == c.accent &&
+      s.onPrimary == c.onAccent &&
+      s.primaryContainer == c.container &&
+      s.onPrimaryContainer == c.onContainer) {
+    return theme;
+  }
   return theme.copyWith(
-    colorScheme: s.copyWith(primary: c.accent, onPrimary: c.onAccent),
+    colorScheme: s.copyWith(
+      primary: c.accent,
+      onPrimary: c.onAccent,
+      primaryContainer: c.container,
+      onPrimaryContainer: c.onContainer,
+    ),
   );
 }
 
-/// AI が操作している区間を示す（`StAgentScope` 相当）。
+/// AI が操作している区間を示す。
 ///
-/// [active] が true の間、子孫のテーマを [asAgent] で上書きし、色以外の合図として点線の枠をコマ送りで流し
-/// （120ms ごとに 1 コマ、3 コマで 1 周）、等幅の [label] を出す。
+/// [active] が true の間、子孫のテーマを [asAgent] で上書きし、子を囲む角丸の枠を出す。
+/// 枠は薄い静止線で形を示し、その上をアクセント色の明るい区間（先頭がはっきりした尾を引く光）が
+/// 一定速度で周回する（約 2.8 秒で 1 周）。左上には Stadium 形のラベルチップを添える。
 ///
 /// - **[active] を切り替えてもウィジェットの木の形と大きさは変わらない**（余白は常に取る）ので、子の State は保たれる
-/// - 色はすぐ切り替える（補間しない）
-/// - 「動きを減らす」設定（`MediaQuery.disableAnimations`）のときは点線を止めて表示する
+/// - 枠・周回区間・ラベル・塗りは、[active] の切り替えで effects 系の spring で補間（フェード）する。消え切るまでは描画を続ける
+/// - テーマの色そのものはすぐ切り替える（補間しない）
+/// - 「動きを減らす」設定（`MediaQuery.disableAnimations`）のときは周回を止め、枠をアクセント色のフル不透明度で静止表示する
 class AgentScope extends StatefulWidget {
   const AgentScope({
     super.key,
     required this.active,
     required this.child,
-    this.label = 'AGENT',
+    this.label = 'AI が操作中',
     this.padding = const EdgeInsets.all(12),
+    this.radius = const BorderRadius.all(Radius.circular(38)),
     this.labelOverlap = true,
     this.fill = false,
   });
@@ -79,11 +117,15 @@ class AgentScope extends StatefulWidget {
   final bool active;
   final Widget child;
 
-  /// 枠に添える等幅のラベル。
+  /// ラベルチップの文字。
   final String label;
 
   /// 枠と子のあいだの余白。[active] に関係なく常に取る。
   final EdgeInsetsGeometry padding;
+
+  /// 枠の角丸半径。子の角丸に外側の [padding] 分を足した値が自然（既定は Card の
+  /// `AppShapes.extraLargeIncreased`（32）+ 6）。ウィンドウ全体に使うときは小さめにする。
+  final BorderRadius radius;
 
   /// ラベルを枠の上辺にまたがせる。ウィンドウ全体のように外側に余白が無いときは false（枠の内側に出す）。
   final bool labelOverlap;
@@ -91,11 +133,20 @@ class AgentScope extends StatefulWidget {
   /// 背景を塗る（ウィンドウ全体用）。[active] なら背景をアクセントで薄く染める。
   final bool fill;
 
-  /// 点線が 1 コマ進む間隔。
-  static const frame = Duration(milliseconds: 120);
+  /// 周回区間が枠を 1 周する時間（等速）。
+  static const orbitPeriod = Duration(milliseconds: 2800);
 
-  /// 1 周のコマ数。
-  static const frames = 3;
+  /// 周回区間（コメット）の長さ。周長に対する割合。
+  static const cometFraction = 0.3;
+
+  /// コメットの尾を不透明度で段階的に下げるための分割数。
+  static const cometSteps = 24;
+
+  /// 静止ベース線の不透明度（周回中）。
+  static const baseAlpha = 0.3;
+
+  /// 枠線の太さ。
+  static const strokeWidth = 2.5;
 
   @override
   State<AgentScope> createState() => _AgentScopeState();
@@ -104,8 +155,9 @@ class AgentScope extends StatefulWidget {
 class _AgentScopeState extends State<AgentScope> with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: AgentScope.frame * AgentScope.frames,
+    duration: AgentScope.orbitPeriod,
   );
+  bool _animate = false;
 
   void _sync() {
     final run = widget.active && !MediaQuery.disableAnimationsOf(context);
@@ -140,53 +192,56 @@ class _AgentScopeState extends State<AgentScope> with SingleTickerProviderStateM
   Widget build(BuildContext context) {
     final base = Theme.of(context);
     final theme = widget.active ? asAgent(base) : base;
-    final accent = theme.colorScheme.primary;
-    // 木の形は active に関係なく同じ（Theme → ColoredBox → Stack → CustomPaint → Padding → child）
+    final colors = AgentColors.of(theme.colorScheme.brightness);
+    final motion = SpringMotion.defaultEffects;
+    // 「動きを減らす」ときは回さない（フェード中の active=false でも回転はしない）
+    _animate = !MediaQuery.disableAnimationsOf(context);
+    // 木の形は active に関係なく同じ（Theme → Builder → TweenAnimationBuilder → ColoredBox → Stack → CustomPaint → Padding → child）
     return Theme(
       data: theme,
       child: Builder(
         builder: (context) {
           final bg = Theme.of(context).scaffoldBackgroundColor;
-          return ColoredBox(
-            color: widget.fill
-                ? (widget.active ? Color.alphaBlend(accent.withValues(alpha: 0.07), bg) : bg)
-                : const Color(0x00000000),
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                CustomPaint(
-                  foregroundPainter: widget.active ? _MarchingDotsPainter(animation: _controller, color: accent) : null,
-                  child: Padding(padding: widget.padding, child: widget.child),
-                ),
-                if (widget.active)
-                  Positioned(
-                    top: 0,
-                    left: 16,
-                    child: FractionalTranslation(
-                      translation: Offset(0, widget.labelOverlap ? -0.5 : 0),
-                      child: ColoredBox(
-                        color: accent,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                          child: Text(
-                            widget.label,
-                            style: TextStyle(
-                              color: theme.colorScheme.onPrimary,
-                              fontFamily: 'monospace',
-                              fontFamilyFallback: const ['DejaVu Sans Mono', 'Noto Sans Mono'],
-                              fontSize: 10,
-                              height: 1.2,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1,
-                              decoration: TextDecoration.none,
-                            ),
+          final tinted = Color.alphaBlend(colors.accent.withValues(alpha: 0.07), bg);
+          return TweenAnimationBuilder<double>(
+            tween: Tween(end: widget.active ? 1.0 : 0.0),
+            duration: motion.duration,
+            curve: motion.curve,
+            builder: (context, presence, _) {
+              final p = presence.clamp(0.0, 1.0);
+              return ColoredBox(
+                color: widget.fill ? Color.lerp(bg, tinted, p)! : const Color(0x00000000),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    CustomPaint(
+                      foregroundPainter: p > 0.001
+                          ? _OrbitFramePainter(
+                              orbit: _controller,
+                              animate: _animate,
+                              presence: p,
+                              color: colors.accent,
+                              radius: widget.radius,
+                            )
+                          : null,
+                      child: Padding(padding: widget.padding, child: widget.child),
+                    ),
+                    if (p > 0.001)
+                      Positioned(
+                        top: 0,
+                        left: 16,
+                        child: FractionalTranslation(
+                          translation: Offset(0, widget.labelOverlap ? -0.5 : 0),
+                          child: Opacity(
+                            opacity: p,
+                            child: _AgentLabel(label: widget.label, colors: colors),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
-            ),
+                  ],
+                ),
+              );
+            },
           );
         },
       ),
@@ -194,58 +249,106 @@ class _AgentScopeState extends State<AgentScope> with SingleTickerProviderStateM
   }
 }
 
-/// 外周に点線を描き、コマ単位で（補間せず）流す。3 つのうち 1 つを空け、その位置が 1 コマごとに進む。
-class _MarchingDotsPainter extends CustomPainter {
-  _MarchingDotsPainter({required this.animation, required this.color}) : super(repaint: animation);
+/// Stadium 形のラベルチップ（アイコン + 文字）。
+class _AgentLabel extends StatelessWidget {
+  const _AgentLabel({required this.label, required this.colors});
 
-  final Animation<double> animation;
+  final String label;
+  final AgentColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelMedium?.copyWith(
+      color: colors.onContainer,
+      fontWeight: FontWeight.w700,
+      decoration: TextDecoration.none,
+    );
+    return DecoratedBox(
+      decoration: ShapeDecoration(color: colors.container, shape: const StadiumBorder()),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.smart_toy_rounded, size: 16, color: colors.onContainer),
+            const SizedBox(width: 6),
+            Text(label, style: style),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 角丸の枠の周りを、アクセント色の明るい区間（コメット）が一定速度で周回する様子を描く。
+///
+/// 下には薄い静止ベース線を常に描く。コメットは先頭がはっきりしていて、尾に向かって不透明度が下がる。
+/// [orbit]（0〜1）が 1 周の進み具合。[animate] が false のときは回転せず、ベース線をフル不透明度で描く。
+/// 全体は [presence]（0〜1）でフェードする。
+class _OrbitFramePainter extends CustomPainter {
+  _OrbitFramePainter({
+    required this.orbit,
+    required this.animate,
+    required this.presence,
+    required this.color,
+    required this.radius,
+  }) : super(repaint: orbit);
+
+  final Animation<double> orbit;
+  final bool animate;
+  final double presence;
   final Color color;
-
-  static const _dot = 3.0;
-  static const _spacing = 8.0;
+  final BorderRadius radius;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = (Offset.zero & size).deflate(_dot / 2);
-    final w = rect.width, h = rect.height;
-    final length = 2 * (w + h);
-    if (w <= 0 || h <= 0) return;
-    final count = (length / _spacing).floor();
-    if (count == 0) return;
-    final step = length / count;
-    final phase = (animation.value * AgentScope.frames).floor() % AgentScope.frames;
+    if (size.isEmpty) return;
+    const w = AgentScope.strokeWidth;
+    final rrect = radius.toRRect(Offset.zero & size).deflate(w / 2);
+    final path = Path()..addRRect(rrect);
 
-    final points = <double>[];
-    for (var i = 0; i < count; i++) {
-      if ((i + AgentScope.frames - phase) % AgentScope.frames == 0) continue;
-      var t = i * step;
-      double x, y;
-      if (t < w) {
-        x = t;
-        y = 0;
-      } else if ((t -= w) < h) {
-        x = w;
-        y = t;
-      } else if ((t -= h) < w) {
-        x = w - t;
-        y = h;
-      } else {
-        t -= w;
-        x = 0;
-        y = h - t;
+    final base = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w
+      ..color = color.withValues(alpha: (animate ? AgentScope.baseAlpha : 1.0) * presence);
+    canvas.drawPath(path, base);
+    if (!animate) return;
+
+    // 周長に沿った距離で区間を切り出すので、角でも速度は均一になる
+    for (final metric in path.computeMetrics()) {
+      final len = metric.length;
+      final head = orbit.value * len;
+      final seg = len * AgentScope.cometFraction;
+      const n = AgentScope.cometSteps;
+      for (var i = 0; i < n; i++) {
+        // i = 0 が先頭側。尾に向かって不透明度を下げる
+        final end = head - seg * i / n;
+        final start = head - seg * (i + 1) / n;
+        final alpha = math.pow(1 - i / n, 1.5).toDouble() * presence;
+        final paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = w
+          ..color = color.withValues(alpha: alpha);
+        _drawRange(canvas, metric, start, end, len, paint);
       }
-      points.addAll([rect.left + x, rect.top + y]);
     }
-    canvas.drawRawPoints(
-      ui.PointMode.points,
-      Float32List.fromList(points),
-      Paint()
-        ..color = color
-        ..strokeWidth = _dot
-        ..strokeCap = StrokeCap.square,
-    );
+  }
+
+  /// [start]〜[end]（周長を超えたり負になったりしてよい）を、周をまたぐ場合は 2 つに分けて描く。
+  void _drawRange(Canvas canvas, ui.PathMetric m, double start, double end, double len, Paint paint) {
+    if (start < 0) {
+      canvas.drawPath(m.extractPath(start + len, len), paint);
+      canvas.drawPath(m.extractPath(0, end), paint);
+    } else {
+      canvas.drawPath(m.extractPath(start, end), paint);
+    }
   }
 
   @override
-  bool shouldRepaint(_MarchingDotsPainter old) => old.animation != animation || old.color != color;
+  bool shouldRepaint(_OrbitFramePainter old) =>
+      old.orbit != orbit ||
+      old.animate != animate ||
+      old.presence != presence ||
+      old.color != color ||
+      old.radius != radius;
 }

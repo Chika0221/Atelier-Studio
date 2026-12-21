@@ -1,5 +1,5 @@
-// AgentScope（StAgentScope 相当）: asAgent が 2 回かけても同じ、active を切り替えても子の State が残る、
-// 動きを減らす設定では点線を止める、コントラスト比が基準を満たす。
+// AgentScope: asAgent が 2 回かけても同じ、active を切り替えても子の State が残る、
+// 枠は周回し、動きを減らす設定では止める、コントラスト比が基準を満たす。
 import 'package:atelier_studio/app/agent_scope.dart';
 import 'package:atelier_studio/app/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +34,8 @@ void main() {
       final c = AgentColors.of(b);
       expect(once.colorScheme.primary, c.accent);
       expect(once.colorScheme.onPrimary, c.onAccent);
+      expect(once.colorScheme.primaryContainer, c.container);
+      expect(once.colorScheme.onPrimaryContainer, c.onContainer);
       expect(once.colorScheme.error, base.colorScheme.error, reason: 'エラーの色は変えない');
       expect(twice.colorScheme, once.colorScheme);
       expect(identical(twice, once), isTrue);
@@ -51,17 +53,28 @@ void main() {
     }
   });
 
+  test('container / onContainer のコントラスト比は 4.5:1 以上（明暗）', () {
+    for (final b in Brightness.values) {
+      final c = AgentColors.of(b);
+      expect(contrastRatio(c.container, c.onContainer), greaterThanOrEqualTo(4.5), reason: '$b');
+    }
+  });
+
   testWidgets('active を切り替えても子の State が残る', (tester) async {
     await tester.pumpWidget(_app(false));
     await tester.tap(find.byType(TextButton));
     await tester.pump();
     expect(find.text('n=1'), findsOneWidget);
     await tester.pumpWidget(_app(true));
+    await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('n=1'), findsOneWidget);
-    expect(find.text('AGENT'), findsOneWidget);
+    expect(find.text('AI が操作中'), findsOneWidget);
     await tester.pumpWidget(_app(false));
+    await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('n=1'), findsOneWidget);
-    expect(find.text('AGENT'), findsNothing);
+    expect(find.text('AI が操作中'), findsOneWidget, reason: '消え切るまでは描画する');
+    await tester.pumpAndSettle();
+    expect(find.text('AI が操作中'), findsNothing);
   });
 
   testWidgets('active を切り替えても子の位置は変わらない（余白は常に取る）', (tester) async {
@@ -71,16 +84,17 @@ void main() {
     expect(tester.getTopLeft(find.byType(_Counter)), off);
   });
 
-  testWidgets('active の間は点線が流れ、動きを減らす設定では止まるが表示は残る', (tester) async {
+  testWidgets('active の間は枠が周回し、動きを減らす設定では止まるが表示は残る', (tester) async {
     await tester.pumpWidget(_app(true));
-    await tester.pump(const Duration(milliseconds: 130));
-    expect(tester.binding.hasScheduledFrame, isTrue, reason: '点線が動いている');
-    expect(find.text('AGENT'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(tester.binding.hasScheduledFrame, isTrue, reason: '周回している');
+    expect(find.text('AI が操作中'), findsOneWidget);
 
     await tester.pumpWidget(_app(true, disableAnimations: true));
-    await tester.pump(const Duration(milliseconds: 130));
+    await tester.pumpAndSettle();
     expect(tester.binding.hasScheduledFrame, isFalse, reason: '動きを減らす設定では止める');
-    expect(find.text('AGENT'), findsOneWidget, reason: '表示は残す');
+    expect(find.text('AI が操作中'), findsOneWidget, reason: '表示は残す');
   });
 
   testWidgets('active の間だけ子孫のアクセントが agentAccent になる', (tester) async {
