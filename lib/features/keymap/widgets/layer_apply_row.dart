@@ -231,7 +231,9 @@ class _LayerSelector extends StatefulWidget {
 
 class _LayerSelectorState extends State<_LayerSelector> {
   final _controller = ScrollController();
-  final _selectedKey = GlobalKey();
+
+  /// タブごとの固定のキー。付け替えるとタブが作り直されて、ばねアニメーションが出なくなる。
+  final _tabKeys = <GlobalKey>[];
 
   /// 前に選択中のタブを寄せたときの状況。変わったときだけ寄せ直す（手でのスクロールを邪魔しない）。
   (int, double, bool)? _revealed;
@@ -239,6 +241,26 @@ class _LayerSelectorState extends State<_LayerSelector> {
   bool _moreAfter = false;
 
   static const _fade = 24.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTabKeys();
+  }
+
+  @override
+  void didUpdateWidget(_LayerSelector oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTabKeys();
+  }
+
+  /// キーの数を layers に合わせる（残る分は使い回す）。
+  void _syncTabKeys() {
+    while (_tabKeys.length < widget.layers) {
+      _tabKeys.add(GlobalKey());
+    }
+    _tabKeys.length = widget.layers;
+  }
 
   @override
   void dispose() {
@@ -267,8 +289,9 @@ class _LayerSelectorState extends State<_LayerSelector> {
     if (situation == _revealed) return;
     _revealed = situation;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final tab = _selectedKey.currentContext;
-      if (!mounted || tab == null || !_controller.hasClients) return;
+      if (!mounted || widget.selected >= _tabKeys.length) return;
+      final tab = _tabKeys[widget.selected].currentContext;
+      if (tab == null || !_controller.hasClients) return;
       _controller.position.ensureVisible(tab.findRenderObject()!, alignment: 0.5);
     });
   }
@@ -310,7 +333,7 @@ class _LayerSelectorState extends State<_LayerSelector> {
                         ),
                       for (var i = 0; i < widget.layers; i++)
                         Padding(
-                          key: i == widget.selected ? _selectedKey : null,
+                          key: _tabKeys[i],
                           padding: EdgeInsets.only(left: i == 0 ? 0 : widget.metrics.spacing),
                           child: _tab(context, i),
                         ),

@@ -953,6 +953,69 @@ void main() {
     await _unmount(tester);
   });
 
+  /// レイヤーのタブの、いま描かれている色と幅。
+  (Color, double) tabLook(WidgetTester tester, int i) {
+    final container = find.descendant(of: layerTab(i), matching: find.byType(AnimatedContainer));
+    final box = find.descendant(of: container, matching: find.byType(DecoratedBox));
+    final decoration = tester.widget<DecoratedBox>(box.first).decoration as BoxDecoration;
+    return (decoration.color!, tester.getSize(container).width);
+  }
+
+  for (final compact in const [false, true]) {
+    final kind = compact ? '数字だけのタブ' : '全文のタブ';
+
+    Future<void> tabsApp(WidgetTester tester) async {
+      await layeredApp(tester, 4, compact ? const Size(880, 640) : const Size(1280, 900));
+      if (compact) {
+        await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+        await settle(tester, 8);
+      }
+      expect(find.text('レイヤー 1'), compact ? findsNothing : findsOneWidget);
+    }
+
+    testWidgets('$kind: レイヤーを切り替えると新旧のタブの色と幅が途中の値を通る', (tester) async {
+      await tabsApp(tester);
+      final before = [tabLook(tester, 0), tabLook(tester, 1)];
+      await tester.tap(layerTab(1));
+      await tester.pump();
+      final frames = <List<(Color, double)>>[];
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        frames.add([tabLook(tester, 0), tabLook(tester, 1)]);
+      }
+      await settle(tester);
+      final after = [tabLook(tester, 0), tabLook(tester, 1)];
+      // 選択の見た目が入れ替わる
+      expect(after, [before[1], before[0]]);
+      for (var tab = 0; tab < 2; tab++) {
+        expect(
+          frames.any((f) => f[tab].$1 != before[tab].$1 && f[tab].$1 != after[tab].$1),
+          isTrue,
+          reason: 'レイヤー $tab の色が途中の値にならない',
+        );
+        expect(
+          frames.any((f) => f[tab].$2 != before[tab].$2 && f[tab].$2 != after[tab].$2),
+          isTrue,
+          reason: 'レイヤー $tab の幅が途中の値にならない',
+        );
+      }
+      await _unmount(tester);
+    });
+
+    testWidgets('$kind: 動きを減らす設定ではレイヤーが即時に切り替わる', (tester) async {
+      await tabsApp(tester);
+      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await tester.pump();
+      final before = [tabLook(tester, 0), tabLook(tester, 1)];
+      await tester.tap(layerTab(1));
+      await tester.pump();
+      await tester.pump();
+      expect([tabLook(tester, 0), tabLook(tester, 1)], [before[1], before[0]]);
+      await _unmount(tester);
+    });
+  }
+
   testWidgets('880x640・文字 1.3 倍でも溢れない', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 1.3;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
