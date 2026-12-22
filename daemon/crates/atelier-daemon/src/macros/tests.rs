@@ -17,6 +17,7 @@ use super::*;
 use crate::app::App;
 use crate::platform::fake::{Call, FakePlatform};
 use crate::platform::{Clipboard, CommandKind, CommandOutput, PlatformError};
+use atelier_core::macros::MediaCommand;
 
 /// テスト用の一時ディレクトリ。落ちるときに消す。新しい依存（tempfile）を足さずに済ませるための小道具。
 pub struct TempDir(PathBuf);
@@ -837,6 +838,328 @@ fn events_and_responses_never_contain_content() {
 // ---------------------------------------------------------------------------
 // App 経由（実行スレッド）
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// open_url・差し込み・media・call_macro（2026-12-23）
+// ---------------------------------------------------------------------------
+
+fn named(id: &str, actions: Value) -> Value {
+    json!({"id": id, "name": format!("名前-{id}"), "actions": actions})
+}
+
+fn call_of(target: &str) -> Value {
+    json!({"type": "call_macro", "macro": target})
+}
+
+/// 承認済みとして直接ファイルを置く（plan の検証を通らない形を作るため）。
+fn force_approved(env: &Env, def: Value) {
+    let dto: MacroDto = serde_json::from_value(def).unwrap();
+    let text = render_macro_file(&dto);
+    let store = env.store();
+    store.write_macro(&dto.id, text.as_bytes()).unwrap();
+    let mut approvals = store.load_approvals();
+    approvals.macros.insert(
+        dto.id,
+        store::MacroApproval {
+            sha256: store::sha256_hex(text.as_bytes()),
+            approved_at: 0,
+        },
+    );
+    store.save_approvals(&approvals).unwrap();
+}
+
+fn pasted(env: &Env) -> Vec<String> {
+    env.fake
+        .state()
+        .pasted
+        .iter()
+        .map(|c| String::from_utf8(c.data.clone()).unwrap())
+        .collect()
+}
+
+#[test]
+fn open_url_and_media_reach_the_platform() {
+    let mut env = Env::new();
+    env.create(named(
+        "m",
+        json!([
+            {"type": "open_url", "url": "https://example.com/"},
+            {"type": "media", "command": "play_pause"},
+            {"type": "media", "command": "mute"}
+        ]),
+    ));
+    env.run("m").unwrap();
+    assert_eq!(
+        env.fake.state().calls,
+        vec![
+            Call::OpenUrl("https://example.com/".into()),
+            Call::Media(MediaCommand::PlayPause),
+            Call::Media(MediaCommand::Mute),
+        ]
+    );
+    let e = env
+        .call(
+            "macro.plan",
+            json!({"op": "create", "macro": named("x", json!([{"type": "open_url", "url": "file:///etc/passwd"}]))}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidParams);
+}
+
+#[test]
+fn expand_replaces_placeholders_with_a_fixed_clock_and_restores_clipboard() {
+    let mut env = Env::new();
+    let text = "{date} {time} / {datetime} [{clipboard}] {{date}}";
+    env.create(named(
+        "on",
+        json!([{"type": "paste_text", "text": text, "expand": true}]),
+    ));
+    env.create(named("off", json!([{"type": "paste_text", "text": text}])));
+    // expand を書かないマクロのファイルは、以前と同じ形のまま
+    assert!(
+        !std::fs::read_to_string(env.macro_path("off"))
+            .unwrap()
+            .contains("expand")
+    );
+    env.fake.state().clipboard = Some(Clipboard::text("秘密 {time}"));
+    env.run("on").unwrap();
+    env.run("off").unwrap();
+    assert_eq!(
+        pasted(&env),
+        ["2026-01-02 03:04 / 2026-01-02 03:04 [秘密 {time}] {date}", text]
+    );
+    assert_eq!(env.fake.state().clipboard, Some(Clipboard::text("秘密 {time}")));
+    assert!(env.raw_events().iter().all(|l| !l.contains("秘密")));
+
+    // クリップボードが空なら失敗し、何も貼り付けない
+    env.fake.state().clipboard = None;
+    let e = env.run("on").unwrap_err();
+    assert_eq!(e.code, ErrorCode::ExecutionFailed);
+    assert_eq!(pasted(&env).len(), 2);
+
+    let e = env
+        .call(
+            "macro.plan",
+            json!({"op": "create", "macro": named("x", json!([{"type": "paste_text", "text": "{user}", "expand": true}]))}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidParams);
+    assert!(e.message.contains("{user}"), "{}", e.message);
+}
+
+#[test]
+fn call_macro_plan_checks_existence_cycles_and_reports_callees() {
+    let mut env = Env::new();
+    let plan = |env: &mut Env, def: Value| env.call("macro.plan", json!({"op": "create", "macro": def}));
+    let e = plan(&mut env, named("a", json!([call_of("b")]))).unwrap_err();
+    assert!(e.message.contains("マクロ b がありません"), "{}", e.message);
+    let e = plan(&mut env, named("a", json!([call_of("a")]))).unwrap_err();
+    assert!(e.message.contains("循環"), "{}", e.message);
+
+    env.put_action("obs", obs_atact(), "true");
+    env.create(named(
+        "c",
+        json!([{"type": "custom", "action": "obs", "params": {"scene": "a"}}]),
+    ));
+    let b_rev = env.create(named("b", json!([call_of("c")])));
+    let p = plan(&mut env, named("a", json!([call_of("b")]))).unwrap();
+    assert_eq!(p["macros"][0]["id"], "b");
+    assert_eq!(p["macros"][0]["name"], "名前-b");
+    assert_eq!(p["macros"][0]["status"], "approved");
+    assert_eq!(p["macros"][1]["id"], "c");
+    assert_eq!(p["actions"][0]["id"], "obs", "呼び先が呼ぶアクションも見せる");
+
+    // b を a を呼ぶように変えると循環
+    env.create(named("a", json!([call_of("b")])));
+    let e = env
+        .call(
+            "macro.plan",
+            json!({"op": "update", "base_revision": b_rev, "macro": named("b", json!([call_of("a")]))}),
+        )
+        .unwrap_err();
+    assert!(e.message.contains("循環"), "{}", e.message);
+
+    // 削除の確認には呼び元が出る
+    let p = env
+        .call(
+            "macro.plan",
+            json!({"op": "delete", "id": "b", "base_revision": b_rev}),
+        )
+        .unwrap();
+    assert_eq!(p["used_by"], json!(["a"]));
+}
+
+#[test]
+fn call_macro_runs_only_approved_callees() {
+    let mut env = Env::new();
+    env.create(named("child", json!([{"type": "delay", "ms": 7}])));
+    env.create(named(
+        "parent",
+        json!([{"type": "delay", "ms": 1}, call_of("child"), {"type": "delay", "ms": 2}]),
+    ));
+    env.run("parent").unwrap();
+    let sleeps = |ms: &[u64]| -> Vec<Call> {
+        ms.iter()
+            .map(|m| Call::Sleep(Duration::from_millis(*m)))
+            .collect()
+    };
+    assert_eq!(env.fake.state().calls, sleeps(&[1, 7, 2]));
+    env.fake.state().calls.clear();
+
+    // 承認後に呼び先を直接書き換える → 呼び元は承認済みでも何も実行しない
+    let text = std::fs::read_to_string(env.macro_path("child")).unwrap();
+    std::fs::write(env.macro_path("child"), text.replace("7", "8")).unwrap();
+    let e = env.run("parent").unwrap_err();
+    assert_eq!(e.code, ErrorCode::HashMismatch);
+    assert!(e.message.contains("child"), "{}", e.message);
+    assert!(env.fake.state().calls.is_empty(), "手前のアクションも動かさない");
+
+    // 承認記録が無い呼び先
+    let mut approvals = env.store().load_approvals();
+    approvals.macros.remove("child");
+    env.store().save_approvals(&approvals).unwrap();
+    assert_eq!(code(env.run("parent")), ErrorCode::ApprovalRequired);
+    assert!(env.fake.state().calls.is_empty());
+
+    // 呼び先の呼び先、呼び先が呼ぶ未承認のアクションも同じ
+    env.put_action("obs", obs_atact(), "true");
+    env.create(named(
+        "leaf",
+        json!([{"type": "custom", "action": "obs", "params": {"scene": "a"}}]),
+    ));
+    env.create(named("mid", json!([call_of("leaf")])));
+    env.create(named("top", json!([{"type": "delay", "ms": 1}, call_of("mid")])));
+    assert_eq!(code(env.run("top")), ErrorCode::ApprovalRequired);
+    assert!(env.fake.state().calls.is_empty());
+}
+
+#[test]
+fn call_macro_is_reverified_right_before_the_call() {
+    let mut env = Env::new();
+    env.create(named("child", json!([{"type": "delay", "ms": 7}])));
+    env.create(named(
+        "parent",
+        json!([{"type": "run_command", "command": "x"}, call_of("child")]),
+    ));
+    // 実行の途中（run_command の中）で呼び先が書き換えられる
+    let path = env.macro_path("child");
+    env.fake.state().run = Box::new(move |_| {
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("7", "8")).unwrap();
+        Ok(CommandOutput {
+            code: Some(0),
+            stdout: Vec::new(),
+        })
+    });
+    let e = env.run("parent").unwrap_err();
+    assert_eq!(e.code, ErrorCode::HashMismatch);
+    assert!(
+        e.message.contains("2 番目のアクション（call_macro）"),
+        "{}",
+        e.message
+    );
+    assert!(!env.fake.state().calls.iter().any(|c| matches!(c, Call::Sleep(_))));
+}
+
+#[test]
+fn call_macro_depth_and_cycles_are_checked_at_runtime() {
+    let mut env = Env::new();
+    // 8 本はよくて、9 本目を足すと plan で断る
+    env.create(named("m8", json!([{"type": "delay", "ms": 1}])));
+    for i in (1..8).rev() {
+        env.create(named(&format!("m{i}"), json!([call_of(&format!("m{}", i + 1))])));
+    }
+    env.run("m1").unwrap();
+    let e = env
+        .call(
+            "macro.plan",
+            json!({"op": "create", "macro": named("m0", json!([call_of("m1")]))}),
+        )
+        .unwrap_err();
+    assert!(e.message.contains("深すぎます"), "{}", e.message);
+    // ファイルと承認記録が揃っていても、実行時に止める
+    force_approved(&env, named("m0", json!([call_of("m1")])));
+    env.fake.state().calls.clear();
+    assert_eq!(code(env.run("m0")), ErrorCode::InvalidDefinition);
+    assert!(env.fake.state().calls.is_empty());
+
+    force_approved(
+        &env,
+        named("x", json!([{"type": "delay", "ms": 1}, call_of("y")])),
+    );
+    force_approved(&env, named("y", json!([call_of("x")])));
+    let e = env.run("x").unwrap_err();
+    assert!(e.message.contains("循環"), "{}", e.message);
+    assert!(env.fake.state().calls.is_empty());
+}
+
+#[test]
+fn bundle_includes_callees_and_rewrites_references() {
+    let mut env = Env::new();
+    env.put_action("obs", obs_atact(), "true");
+    env.create(named(
+        "leaf",
+        json!([{"type": "custom", "action": "obs", "params": {"scene": "a"}}]),
+    ));
+    env.create(named("root", json!([call_of("leaf")])));
+    let pack = env
+        .call("bundle.export", json!({"kind": "macro", "id": "root"}))
+        .unwrap()["pack"]
+        .clone();
+    assert_eq!(pack["macros"][0]["id"], "root");
+    assert_eq!(pack["macros"][1]["id"], "leaf");
+    assert_eq!(pack["actions"][0]["id"], "obs");
+    let info = env.call("bundle.inspect", json!({"pack": pack})).unwrap();
+    assert_eq!(info["macros"][0]["calls"], json!(["leaf"]));
+
+    // 別の ID で追加すると、参照も書き換わる。取り込んだものは未承認で、実行できない
+    let r = env
+        .call(
+            "bundle.import",
+            json!({"pack": pack, "resolutions": [
+                {"kind": "macro", "id": "root", "resolution": "rename"},
+                {"kind": "macro", "id": "leaf", "resolution": "rename"},
+                {"kind": "action", "id": "obs", "resolution": "rename"}
+            ]}),
+        )
+        .unwrap();
+    assert_eq!(r["macros"][1]["new_id"], "leaf-2");
+    let root = env.call("macro.get", json!({"id": "root-2"})).unwrap();
+    assert_eq!(root["macro"]["actions"][0]["macro"], "leaf-2");
+    let leaf = env.call("macro.get", json!({"id": "leaf-2"})).unwrap();
+    assert_eq!(leaf["macro"]["actions"][0]["action"], "obs-2");
+    assert_eq!(code(env.run("root-2")), ErrorCode::ApprovalRequired);
+
+    // 呼び先が入っていない・循環する pack は何も書かない
+    for (macros, want) in [
+        (
+            json!([named("p", json!([call_of("leaf")]))]),
+            ".atpack に入っていません",
+        ),
+        (
+            json!([
+                named("p", json!([call_of("q")])),
+                named("q", json!([call_of("p")]))
+            ]),
+            "循環",
+        ),
+    ] {
+        let e = env
+            .call("bundle.inspect", json!({"pack": {"format": 1, "macros": macros}}))
+            .unwrap_err();
+        assert!(e.message.contains(want), "{}", e.message);
+    }
+
+    // スキップして既存のマクロを呼ぶことになると循環する場合も、何も書かない
+    force_approved(&env, named("old", json!([call_of("new")])));
+    let pack = json!({"format": 1, "macros": [
+        named("new", json!([call_of("old")])),
+        named("old", json!([{"type": "delay", "ms": 1}]))
+    ]});
+    let e = env.call("bundle.import", json!({"pack": pack})).unwrap_err();
+    assert!(e.message.contains("循環"), "{}", e.message);
+    assert!(!env.macro_path("new").exists());
+}
 
 #[test]
 fn app_routes_macro_requests_and_runs_on_executor_thread() {

@@ -25,14 +25,15 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use atelier_core::macros::{
-    ActionDef, Macro, ParamKind, check_custom_params, parse_action_file, parse_macro, parse_macro_file,
+    ActionDef, CallError, Macro, ParamKind, check_custom_params, parse_action_file, parse_macro,
+    parse_macro_file, resolve_calls,
 };
 use atelier_ipc::message::{
     ActionApplyResult, ActionChanged, ActionDetail, ActionGetResult, ActionListResult, ActionOp,
-    ActionPlanParams, ActionPlanResult, ActionSummary, ApprovalStatus, ErrorBody, ErrorCode, Event,
-    FileChange, FileChangeKind, FileEntry, MacroActionDto, MacroApplyResult, MacroChangeKind, MacroChanged,
-    MacroDto, MacroGetResult, MacroListResult, MacroOp, MacroPlanParams, MacroPlanResult, MacroSummary,
-    ParamDto, ParamType, Request, RunDto,
+    ActionPlanParams, ActionPlanResult, ActionSummary, ApprovalStatus, CalledMacro, ErrorBody, ErrorCode,
+    Event, FileChange, FileChangeKind, FileEntry, MacroActionDto, MacroApplyResult, MacroChangeKind,
+    MacroChanged, MacroDto, MacroGetResult, MacroListResult, MacroOp, MacroPlanParams, MacroPlanResult,
+    MacroSummary, ParamDto, ParamType, Request, RunDto,
 };
 use atelier_ipc::server::Broadcaster;
 use serde::Serialize;
@@ -397,13 +398,48 @@ impl MacroService {
         })
     }
 
-    /// GUI から来たマクロを検証する（core のスキーマ ＋ custom の呼び先と引数）。
-    /// 呼び先のアクションの全文（承認ダイアログ用）も返す。
-    fn validate_macro(&self, dto: &MacroDto) -> Result<(Macro, Vec<ActionDetail>), ErrorBody> {
+    /// GUI から来たマクロを検証する（core のスキーマ ＋ custom の呼び先と引数 ＋ call_macro の呼び先）。
+    /// 呼び先のアクション・マクロの情報（承認ダイアログ用）も返す。
+    fn validate_macro(&self, dto: &MacroDto) -> Result<(Vec<ActionDetail>, Vec<CalledMacro>), ErrorBody> {
         let v = serde_json::to_value(dto).map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
         let mac = parse_macro(&v).map_err(|e| err(ErrorCode::InvalidParams, e))?;
         let approvals = self.store.load_approvals();
-        let mut details = Vec::new();
+
+        // 呼び先のマクロ（保存済みのファイル）。存在・循環・深さを確かめる
+        let mut called = Vec::new();
+        let callees = resolve_calls(&mac, |id| {
+            let m = load_macro(&self.store, &approvals, id)
+                .map_err(io_err)?
+                .ok_or_else(|| {
+                    err(
+                        ErrorCode::InvalidParams,
+                        format!("呼び先のマクロ {id} がありません"),
+                    )
+                })?;
+            let (callee, _) = m.parsed.map_err(|e| {
+                err(
+                    ErrorCode::InvalidParams,
+                    format!("呼び先のマクロ {id} を読めません: {e}"),
+                )
+            })?;
+            called.push(CalledMacro {
+                id: callee.id.clone(),
+                name: callee.name.clone(),
+                status: m.status,
+                content: Some(String::from_utf8_lossy(&m.bytes).into_owned()),
+            });
+            Ok(callee)
+        })
+        .map_err(|e: CallError<ErrorBody>| {
+            let message = e.graph_message();
+            match e {
+                CallError::Lookup(e) => e,
+                _ => err(ErrorCode::InvalidParams, message.unwrap_or_default()),
+            }
+        })?;
+
+        let mut details: Vec<ActionDetail> = Vec::new();
+        // このマクロの custom は引数まで確かめる。呼び先の custom は、承認ダイアログに出すだけ（保存時に確かめてある）
         for action_id in mac.custom_action_ids() {
             let a = inspect_action(&self.store, &approvals, &action_id)
                 .map_err(io_err)?
@@ -429,7 +465,32 @@ impl MacroService {
             }
             details.push(action_detail(&action_id, &a, &self.store.action_dir(&action_id)));
         }
-        Ok((mac, details))
+        for action_id in callees.iter().flat_map(Macro::custom_action_ids) {
+            if details.iter().any(|d| d.id == action_id) {
+                continue;
+            }
+            if let Some(a) = inspect_action(&self.store, &approvals, &action_id).map_err(io_err)? {
+                details.push(action_detail(&action_id, &a, &self.store.action_dir(&action_id)));
+            }
+        }
+        Ok((details, called))
+    }
+
+    /// このマクロを直接呼んでいるマクロ。
+    fn callers_of(&self, macro_id: &str) -> Vec<String> {
+        let approvals = self.store.load_approvals();
+        self.store
+            .macro_ids()
+            .into_iter()
+            .filter(|mid| mid != macro_id)
+            .filter(|mid| {
+                matches!(
+                    load_macro(&self.store, &approvals, mid),
+                    Ok(Some(LoadedMacro { parsed: Ok((ref m, _)), .. }))
+                        if m.called_macro_ids().iter().any(|c| c == macro_id)
+                )
+            })
+            .collect()
     }
 
     fn new_plan_id() -> Result<String, ErrorBody> {
@@ -469,9 +530,9 @@ impl MacroService {
 
     fn plan_macro(&mut self, p: MacroPlanParams) -> Result<MacroPlanResult, ErrorBody> {
         let approvals = self.store.load_approvals();
-        let (op, id, base_revision, after, actions, before) = match p {
+        let (op, id, base_revision, after, (actions, macros), before) = match p {
             MacroPlanParams::Create { definition } => {
-                let (_, details) = self.validate_macro(&definition)?;
+                let details = self.validate_macro(&definition)?;
                 if self.store.read_macro(&definition.id).map_err(io_err)?.is_some() {
                     return Err(err(
                         ErrorCode::Conflict,
@@ -485,7 +546,7 @@ impl MacroService {
                 definition,
                 base_revision,
             } => {
-                let (_, details) = self.validate_macro(&definition)?;
+                let details = self.validate_macro(&definition)?;
                 let cur = self.current_for_change(&approvals, &definition.id, &base_revision)?;
                 let after = render_macro_file(&definition);
                 (
@@ -504,7 +565,7 @@ impl MacroService {
                     id,
                     Some(base_revision),
                     None,
-                    Vec::new(),
+                    (Vec::new(), Vec::new()),
                     Some(cur),
                 )
             }
@@ -515,6 +576,10 @@ impl MacroService {
             base_revision: base_revision.clone(),
             after: after.clone(),
         })?;
+        let used_by = match op {
+            MacroOp::Delete => self.callers_of(&id),
+            _ => Vec::new(),
+        };
         Ok(MacroPlanResult {
             plan_id,
             op,
@@ -524,6 +589,8 @@ impl MacroService {
             before,
             after,
             actions,
+            macros,
+            used_by,
         })
     }
 

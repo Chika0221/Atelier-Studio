@@ -728,9 +728,24 @@ class MacroAction {
   static const delay = 'delay';
   static const notify = 'notify';
   static const custom = 'custom';
+  static const openUrl = 'open_url';
+  static const media = 'media';
+  static const callMacro = 'call_macro';
 
   /// 組み込みの type（GUI の「アクションを追加」の並び）。
-  static const types = [sendKeys, pasteText, openApp, runCommand, transformPaste, delay, notify, custom];
+  static const types = [
+    sendKeys,
+    pasteText,
+    openApp,
+    openUrl,
+    media,
+    runCommand,
+    transformPaste,
+    delay,
+    notify,
+    callMacro,
+    custom,
+  ];
 
   Object? operator [](String key) => fields[key];
 
@@ -752,6 +767,42 @@ class MacroAction {
       MacroAction(j['type'] as String, Map.unmodifiable({...j}..remove('type')));
 
   Map<String, Object?> toJson() => {'type': type, ...fields};
+}
+
+/// `media` の `command`（ipc.md「Action」）。
+abstract final class MediaCommand {
+  static const playPause = 'play_pause';
+  static const next = 'next';
+  static const previous = 'previous';
+  static const volumeUp = 'volume_up';
+  static const volumeDown = 'volume_down';
+  static const mute = 'mute';
+
+  static const all = [playPause, next, previous, volumeUp, volumeDown, mute];
+}
+
+/// §4.10 CalledMacro（`call_macro` の呼び先）。
+class CalledMacro {
+  const CalledMacro({required this.id, required this.name, required this.status, this.content});
+  final String id;
+  final String name;
+  final String status;
+
+  /// `.atmacro` の全文。
+  final String? content;
+
+  factory CalledMacro.fromJson(Map<String, Object?> j) => CalledMacro(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    status: j['status'] as String,
+    content: j['content'] as String?,
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'status': status,
+    if (content != null) 'content': content,
+  };
 }
 
 /// Macro（`{id, name, actions}`）。
@@ -879,6 +930,8 @@ class MacroPlanResult {
     this.before,
     this.after,
     required this.actions,
+    this.macros = const [],
+    this.usedBy = const [],
   });
   final String planId;
   final String op;
@@ -895,6 +948,12 @@ class MacroPlanResult {
   /// `after` が呼ぶユーザー定義アクションの全文。
   final List<ActionDetail> actions;
 
+  /// `after` が `call_macro` で呼ぶマクロ（間接も含む）。
+  final List<CalledMacro> macros;
+
+  /// `delete` のとき、このマクロを呼んでいるマクロ ID。
+  final List<String> usedBy;
+
   factory MacroPlanResult.fromJson(Map<String, Object?> j) => MacroPlanResult(
     planId: j['plan_id'] as String,
     op: j['op'] as String,
@@ -904,6 +963,8 @@ class MacroPlanResult {
     before: j['before'] as String?,
     after: j['after'] as String?,
     actions: [for (final a in j['actions'] as List) ActionDetail.fromJson(_map(a))],
+    macros: [for (final m in j['macros'] as List? ?? const []) CalledMacro.fromJson(_map(m))],
+    usedBy: (j['used_by'] as List? ?? const []).cast<String>(),
   );
   Map<String, Object?> toJson() => {
     'plan_id': planId,
@@ -914,6 +975,8 @@ class MacroPlanResult {
     if (before != null) 'before': before,
     if (after != null) 'after': after,
     'actions': [for (final a in actions) a.toJson()],
+    if (macros.isNotEmpty) 'macros': [for (final m in macros) m.toJson()],
+    if (usedBy.isNotEmpty) 'used_by': usedBy,
   };
 }
 
@@ -1257,6 +1320,7 @@ class PackMacroInfo {
     required this.name,
     required this.actionCount,
     required this.uses,
+    this.calls = const [],
     required this.exists,
   });
   final String id;
@@ -1266,6 +1330,9 @@ class PackMacroInfo {
   /// `custom` で呼ぶユーザー定義アクションの ID。
   final List<String> uses;
 
+  /// `call_macro` で直接呼ぶマクロの ID。
+  final List<String> calls;
+
   /// 同じ ID のマクロが既にある。
   final bool exists;
   factory PackMacroInfo.fromJson(Map<String, Object?> j) => PackMacroInfo(
@@ -1273,6 +1340,7 @@ class PackMacroInfo {
     name: j['name'] as String,
     actionCount: j['action_count'] as int,
     uses: (j['uses'] as List).cast<String>(),
+    calls: (j['calls'] as List? ?? const []).cast<String>(),
     exists: j['exists'] as bool,
   );
   Map<String, Object?> toJson() => {
@@ -1280,6 +1348,7 @@ class PackMacroInfo {
     'name': name,
     'action_count': actionCount,
     'uses': uses,
+    if (calls.isNotEmpty) 'calls': calls,
     'exists': exists,
   };
 }

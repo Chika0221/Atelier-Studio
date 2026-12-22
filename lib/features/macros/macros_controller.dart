@@ -406,7 +406,13 @@ class MacrosController extends Notifier<MacrosState> {
       final name = await ref.read(bundleFilesProvider).savePack(suggestedName: '$id.atpack', text: text);
       if (name == null) return null;
       final actions = (pack['actions'] as List?)?.length ?? 0;
-      final what = kind == BundleKind.macro ? 'マクロ $id（呼び出すアクション $actions 個を同梱）' : 'アクション $id';
+      // 先頭は指定のマクロ自身
+      final callees = ((pack['macros'] as List?)?.length ?? 1) - 1;
+      final included = [
+        '呼び出すアクション $actions 個',
+        if (callees > 0) '呼び出すマクロ $callees 個',
+      ].join('・');
+      final what = kind == BundleKind.macro ? 'マクロ $id（$includedを同梱）' : 'アクション $id';
       return MacroOutcome(
         ok: true,
         message: '$what を $name に書き出しました。$exportNotice'

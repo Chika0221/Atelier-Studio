@@ -262,7 +262,7 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
                             leading: const Icon(Icons.file_upload_rounded),
                             title: const Text('開いているマクロを書き出す…'),
                             subtitle: Text(
-                              st.original == null ? '保存済みのマクロを開くと書き出せます' : '呼び出すアクションも同梱。$exportNotice',
+                              st.original == null ? '保存済みのマクロを開くと書き出せます' : '呼び出すアクション・マクロも同梱。$exportNotice',
                             ),
                             dense: true,
                             enabled: st.original != null,
@@ -620,6 +620,8 @@ class _MacroEditor extends ConsumerWidget {
                   action: d.actions[i],
                   enabled: enabled,
                   customActions: state.actions,
+                  macros: state.macros,
+                  selfId: d.id,
                   actionDetails: state.actionDetails,
                   onChanged: (a) => ctrl.updateDraft(ref.read(macrosControllerProvider).draft!.replaceAction(i, a)),
                   onRemove: () => ctrl.updateDraft(d.removeAction(i)),

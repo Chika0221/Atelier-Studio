@@ -23,9 +23,19 @@ pub enum MacroActionDto {
     },
     PasteText {
         text: String,
+        /// `false` は書かない（以前のマクロの `.atmacro` の内容＝ハッシュを変えないため）。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        expand: bool,
     },
     OpenApp {
         app: String,
+    },
+    OpenUrl {
+        url: String,
+    },
+    Media {
+        /// 値の検証は core（知らない値に分かりやすいエラーを出すため、ここでは文字列）。
+        command: String,
     },
     RunCommand {
         command: String,
@@ -49,6 +59,10 @@ pub enum MacroActionDto {
         action: String,
         #[serde(default, skip_serializing_if = "Map::is_empty")]
         params: Map<String, Value>,
+    },
+    CallMacro {
+        #[serde(rename = "macro")]
+        target: String,
     },
 }
 
@@ -149,6 +163,22 @@ pub struct MacroPlanResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
     pub actions: Vec<ActionDetail>,
+    /// `call_macro` で呼ぶマクロ（間接も含む）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub macros: Vec<CalledMacro>,
+    /// `delete` のとき、このマクロを呼んでいるマクロ ID。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
+}
+
+/// §4.10 CalledMacro。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalledMacro {
+    pub id: String,
+    pub name: String,
+    pub status: ApprovalStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
 }
 
 /// `{plan_id}` だけの params（§4.11 `macro.apply`・§4.16 `action.apply`）。

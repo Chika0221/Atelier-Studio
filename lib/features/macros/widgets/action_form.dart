@@ -19,6 +19,8 @@ class ActionCard extends StatelessWidget {
     required this.customActions,
     required this.actionDetails,
     required this.onPickCustom,
+    required this.macros,
+    required this.selfId,
   });
 
   final int index;
@@ -26,6 +28,12 @@ class ActionCard extends StatelessWidget {
   final bool enabled;
   final ValueChanged<MacroAction> onChanged;
   final VoidCallback onRemove;
+
+  /// `call_macro` で選べるマクロ（[selfId] は除いて出す）。
+  final List<MacroSummary> macros;
+
+  /// 編集中のマクロの ID。
+  final String selfId;
 
   /// 選べるユーザー定義アクション。
   final List<ActionSummary> customActions;
@@ -72,7 +80,14 @@ class ActionCard extends StatelessWidget {
                     children: [
                       Text('${index + 1}. ${actionLabel(action.type)}', style: text.titleSmall),
                       const SizedBox(width: 8),
-                      Text(action.type, style: text.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
+                      Flexible(
+                        child: Text(
+                          action.type,
+                          style: text.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -138,7 +153,33 @@ class ActionCard extends StatelessWidget {
           onChanged: (v) => onChanged(a.withField('keys', parseKeys(v))),
         );
       case MacroAction.pasteText:
-        return field('text', '貼り付けるテキスト', maxLines: 4, helper: 'クリップボード経由で貼り付け（Ctrl+V）、終わったら元のクリップボードの内容に戻します');
+        return _PasteTextForm(action: a, enabled: enabled, onChanged: onChanged);
+      case MacroAction.openUrl:
+        return field(
+          'url',
+          'URL',
+          hint: 'https://example.com/',
+          mono: true,
+          helper: '既定のブラウザやメーラーで開きます（http / https / mailto）',
+        );
+      case MacroAction.media:
+        final command = a.str('command');
+        return DropdownMenu<String>(
+          key: ValueKey('media-$command'),
+          initialSelection: command,
+          enabled: enabled,
+          label: const Text('操作'),
+          helperText: 'キーボードのメディアキーと同じキーを送ります',
+          expandedInsets: EdgeInsets.zero,
+          dropdownMenuEntries: [
+            for (final c in MediaCommand.all) DropdownMenuEntry(value: c, label: mediaLabel(c)),
+          ],
+          onSelected: (v) {
+            if (v != null) onChanged(a.withField('command', v));
+          },
+        );
+      case MacroAction.callMacro:
+        return _CallMacroForm(action: a, enabled: enabled, macros: macros, selfId: selfId, onChanged: onChanged);
       case MacroAction.openApp:
         return field('app', 'アプリ', hint: 'firefox', helper: 'デスクトップエントリの名前（<名前>.desktop）か、PATH にある実行ファイルの名前');
       case MacroAction.runCommand:
@@ -203,8 +244,149 @@ IconData actionIcon(String type) => switch (type) {
   MacroAction.delay => Icons.hourglass_bottom_rounded,
   MacroAction.notify => Icons.notifications_rounded,
   MacroAction.custom => Icons.extension_rounded,
+  MacroAction.openUrl => Icons.link_rounded,
+  MacroAction.media => Icons.play_circle_outline_rounded,
+  MacroAction.callMacro => Icons.account_tree_rounded,
   _ => Icons.help_outline_rounded,
 };
+
+/// paste_text: 本文と、差し込み（`{date}` など）の切り替え。
+class _PasteTextForm extends StatefulWidget {
+  const _PasteTextForm({required this.action, required this.enabled, required this.onChanged});
+  final MacroAction action;
+  final bool enabled;
+  final ValueChanged<MacroAction> onChanged;
+
+  @override
+  State<_PasteTextForm> createState() => _PasteTextFormState();
+}
+
+class _PasteTextFormState extends State<_PasteTextForm> {
+  late final _controller = TextEditingController(text: widget.action.str('text') ?? '');
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  /// カーソル位置（選択していればその範囲）に差し込む。
+  void _insert(String placeholder) {
+    final value = _controller.value;
+    final at = value.selection.isValid ? value.selection : TextSelection.collapsed(offset: value.text.length);
+    final text = value.text.replaceRange(at.start, at.end, placeholder);
+    _controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: at.start + placeholder.length),
+    );
+    widget.onChanged(widget.action.withField('text', text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = widget.action;
+    final expand = a['expand'] == true;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SyncedTextField(
+          controller: _controller,
+          value: a.str('text') ?? '',
+          label: '貼り付けるテキスト',
+          helper: 'クリップボード経由で貼り付け（Ctrl+V）、終わったら元のクリップボードの内容に戻します',
+          maxLines: 4,
+          enabled: widget.enabled,
+          onChanged: (v) => widget.onChanged(a.withField('text', v)),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('差し込みを使う'),
+          subtitle: const Text('実行するときに {date} などを置き換えます'),
+          value: expand,
+          onChanged: widget.enabled ? (v) => widget.onChanged(a.withField('expand', v ? true : null)) : null,
+        ),
+        if (expand) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final p in placeholders.entries)
+                ActionChip(
+                  label: Text(p.key),
+                  tooltip: '${p.value}を挿入',
+                  onPressed: widget.enabled ? () => _insert(p.key) : null,
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text('波かっこそのものは {{ }} と書きます', style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ],
+    );
+  }
+}
+
+/// call_macro: 呼び先を今あるマクロから選ぶ（自分自身は出さない）。
+class _CallMacroForm extends StatelessWidget {
+  const _CallMacroForm({
+    required this.action,
+    required this.enabled,
+    required this.macros,
+    required this.selfId,
+    required this.onChanged,
+  });
+  final MacroAction action;
+  final bool enabled;
+  final List<MacroSummary> macros;
+  final String selfId;
+  final ValueChanged<MacroAction> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final id = action.str('macro') ?? '';
+    final selected = macros.where((m) => m.id == id && m.id != selfId).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownMenu<String>(
+          key: ValueKey('call-$id-${macros.length}'),
+          initialSelection: id.isEmpty ? null : id,
+          enabled: enabled,
+          label: const Text('呼び出すマクロ'),
+          expandedInsets: EdgeInsets.zero,
+          dropdownMenuEntries: [
+            for (final m in macros)
+              if (m.id != selfId) DropdownMenuEntry(value: m.id, label: '${m.name}（${m.id}）'),
+            if (selected == null && id.isNotEmpty)
+              DropdownMenuEntry(value: id, label: id == selfId ? '$id（自分自身）' : '$id（見つかりません）'),
+          ],
+          onSelected: (v) {
+            if (v != null) onChanged(action.withField('macro', v));
+          },
+        ),
+        if (selected != null && selected.status != ApprovalStatus.approved)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                StatusChip(status: selected.status),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '呼び出し先が承認されていないと、このマクロは実行されません',
+                    style: text.bodySmall?.copyWith(color: scheme.tertiary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
 
 /// custom: 呼び先の選択と、引数定義から作るフォーム。
 class _CustomForm extends StatelessWidget {
@@ -355,7 +537,11 @@ class SyncedTextField extends StatefulWidget {
     this.maxLines = 1,
     this.keyboardType,
     this.normalize,
+    this.controller,
   });
+
+  /// 呼ぶ側で持つコントローラ（カーソル位置への挿入に使う）。破棄も呼ぶ側がする。
+  final TextEditingController? controller;
 
   final String value;
   final ValueChanged<String> onChanged;
@@ -373,7 +559,7 @@ class SyncedTextField extends StatefulWidget {
 }
 
 class _SyncedTextFieldState extends State<SyncedTextField> {
-  late final _controller = TextEditingController(text: widget.value);
+  late final _controller = widget.controller ?? TextEditingController(text: widget.value);
 
   @override
   void didUpdateWidget(SyncedTextField old) {
@@ -384,7 +570,7 @@ class _SyncedTextFieldState extends State<SyncedTextField> {
 
   @override
   void dispose() {
-    _controller.dispose();
+    if (widget.controller == null) _controller.dispose();
     super.dispose();
   }
 

@@ -60,7 +60,33 @@ class _MacroPlanBodyState extends State<_MacroPlanBody> {
               ? '${plan.id} と承認記録を消します。'
               : '${plan.id} は承認されていない、または承認後に外で変更された内容です。保存すると、この内容を承認したものとして実行できるようになります。内容は［詳細を見る］で確かめられます。',
         ),
-        // 安全のため、詳細を閉じていても呼び出すアクションの名前と承認状態は見せる。
+        if (plan.op == MacroOp.delete && plan.usedBy.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              'このマクロを呼んでいるマクロ（削除すると失敗するようになります）: ${plan.usedBy.join('、')}',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        // 安全のため、詳細を閉じていても呼び出すマクロ・アクションの名前と承認状態は見せる。
+        for (final m in plan.macros)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Row(
+              children: [
+                Expanded(child: Text('呼び出すマクロ: ${m.name}（${m.id}）', style: text.titleSmall)),
+                StatusChip(status: m.status),
+              ],
+            ),
+          ),
+        if (plan.macros.any((m) => m.status != ApprovalStatus.approved))
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'このマクロを承認しても、呼び出すマクロは承認されません。承認されていないものがあると実行されません。',
+              style: text.bodySmall,
+            ),
+          ),
         for (final a in plan.actions)
           Padding(
             padding: const EdgeInsets.only(top: 12),
@@ -98,6 +124,12 @@ class _MacroPlanBodyState extends State<_MacroPlanBody> {
               title: '削除する全文（${plan.id}.atmacro）',
               child: CodeBlock(text: plan.before!),
             ),
+          for (final m in plan.macros)
+            if (m.content != null)
+              _Section(
+                title: '呼び出すマクロ ${m.name}（${m.id}.atmacro）',
+                child: CodeBlock(text: m.content!),
+              ),
           for (final a in plan.actions)
             _Section(
               title: '${a.name}（${a.id}）のファイル',

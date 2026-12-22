@@ -10,6 +10,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use atelier_core::macros::MediaCommand;
+
 #[cfg(test)]
 pub mod fake;
 #[cfg(target_os = "linux")]
@@ -105,6 +107,33 @@ impl std::fmt::Display for PlatformError {
     }
 }
 
+/// ローカル時刻（差し込みの `{date}` / `{time}`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalTime {
+    /// `YYYY-MM-DD`
+    pub date: String,
+    /// `HH:MM`
+    pub time: String,
+}
+
+impl LocalTime {
+    /// `YYYY-MM-DD HH:MM`（`date` コマンドの出力）を読む。
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim_end();
+        let shape_ok = s.len() == 16
+            && s.bytes().enumerate().all(|(i, c)| match i {
+                4 | 7 => c == b'-',
+                10 => c == b' ',
+                13 => c == b':',
+                _ => c.is_ascii_digit(),
+            });
+        shape_ok.then(|| Self {
+            date: s[..10].into(),
+            time: s[11..].into(),
+        })
+    }
+}
+
 /// マクロの実行に要る OS の操作。
 ///
 /// `Send` は「別スレッドへ move してよい」という印（Dart の Isolate に渡せる値に近い）。
@@ -118,6 +147,12 @@ pub trait PlatformAdapter: Send {
     fn write_clipboard(&mut self, content: Option<&Clipboard>) -> Result<(), PlatformError>;
     /// アプリを起動する（終了は待たない）。
     fn open_app(&mut self, app: &str) -> Result<(), PlatformError>;
+    /// URL を既定のアプリで開く（終了は待たない）。`url` は検証済み。**ログに出さないこと**。
+    fn open_url(&mut self, url: &str) -> Result<(), PlatformError>;
+    /// メディア・音量キーを1回送る。
+    fn media_key(&mut self, command: MediaCommand) -> Result<(), PlatformError>;
+    /// 今のローカル時刻。
+    fn local_time(&mut self) -> Result<LocalTime, PlatformError>;
     /// 外部コマンドを実行し、終了（かタイムアウト）まで待つ。
     fn run(&mut self, spec: &CommandSpec) -> Result<CommandOutput, PlatformError>;
     /// デスクトップ通知。
@@ -162,6 +197,15 @@ impl PlatformAdapter for UnsupportedPlatform {
         unsupported()
     }
     fn open_app(&mut self, _: &str) -> Result<(), PlatformError> {
+        unsupported()
+    }
+    fn open_url(&mut self, _: &str) -> Result<(), PlatformError> {
+        unsupported()
+    }
+    fn media_key(&mut self, _: MediaCommand) -> Result<(), PlatformError> {
+        unsupported()
+    }
+    fn local_time(&mut self) -> Result<LocalTime, PlatformError> {
         unsupported()
     }
     fn run(&mut self, _: &CommandSpec) -> Result<CommandOutput, PlatformError> {

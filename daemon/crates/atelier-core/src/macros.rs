@@ -23,6 +23,10 @@ const MAX_KEYS: usize = 8;
 const MAX_NAME_CHARS: usize = 100;
 const MAX_DELAY_MS: u64 = 600_000;
 const MAX_TIMEOUT_MS: u64 = 3_600_000;
+const MAX_URL_BYTES: usize = 4096;
+
+/// `call_macro` の深さの上限（呼び元を含めたマクロの数）。
+pub const MAX_CALL_DEPTH: usize = 8;
 
 // ---------------------------------------------------------------------------
 // モデル
@@ -45,9 +49,18 @@ pub enum Action {
     },
     PasteText {
         text: String,
+        /// `true` なら実行時に `{date}` などを置き換える（[`parse_template`]）。
+        expand: bool,
     },
     OpenApp {
         app: String,
+    },
+    /// 検証済みの URL（[`check_url`]）。
+    OpenUrl {
+        url: String,
+    },
+    Media {
+        command: MediaCommand,
     },
     RunCommand {
         command: String,
@@ -68,6 +81,47 @@ pub enum Action {
         action: String,
         params: Map<String, Value>,
     },
+    /// 別のマクロを呼ぶ。`target` はマクロ ID（JSON のキーは `macro`。Rust の予約語なので名前を変えている）。
+    CallMacro {
+        target: String,
+    },
+}
+
+/// `media` の `command`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaCommand {
+    PlayPause,
+    Next,
+    Previous,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+}
+
+impl MediaCommand {
+    pub const ALL: [Self; 6] = [
+        Self::PlayPause,
+        Self::Next,
+        Self::Previous,
+        Self::VolumeUp,
+        Self::VolumeDown,
+        Self::Mute,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PlayPause => "play_pause",
+            Self::Next => "next",
+            Self::Previous => "previous",
+            Self::VolumeUp => "volume_up",
+            Self::VolumeDown => "volume_down",
+            Self::Mute => "mute",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.name() == s)
+    }
 }
 
 impl Action {
@@ -77,11 +131,14 @@ impl Action {
             Self::SendKeys { .. } => "send_keys",
             Self::PasteText { .. } => "paste_text",
             Self::OpenApp { .. } => "open_app",
+            Self::OpenUrl { .. } => "open_url",
+            Self::Media { .. } => "media",
             Self::RunCommand { .. } => "run_command",
             Self::TransformPaste { .. } => "transform_paste",
             Self::Delay { .. } => "delay",
             Self::Notify { .. } => "notify",
             Self::Custom { .. } => "custom",
+            Self::CallMacro { .. } => "call_macro",
         }
     }
 }
@@ -99,6 +156,197 @@ impl Macro {
         }
         ids
     }
+
+    /// このマクロが直接呼ぶマクロの ID（重複なし・出てきた順）。
+    pub fn called_macro_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for a in &self.actions {
+            if let Action::CallMacro { target } = a
+                && !ids.contains(target)
+            {
+                ids.push(target.clone());
+            }
+        }
+        ids
+    }
+}
+
+// ---------------------------------------------------------------------------
+// マクロの呼び出し
+// ---------------------------------------------------------------------------
+
+/// [`resolve_calls`] の失敗。`path` は呼び元から問題の呼び先までの ID。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallError<E> {
+    Cycle(Vec<String>),
+    TooDeep(Vec<String>),
+    /// 呼び先を読めなかった（`lookup` の失敗）。
+    Lookup(E),
+}
+
+impl<E> CallError<E> {
+    /// 循環・深さ超過の説明（`Lookup` は呼び出し側が自分の言葉で作る）。
+    pub fn graph_message(&self) -> Option<String> {
+        match self {
+            Self::Cycle(p) => Some(format!("マクロの呼び出しが循環しています: {}", p.join(" → "))),
+            Self::TooDeep(p) => Some(format!(
+                "マクロの呼び出しが深すぎます（{MAX_CALL_DEPTH} マクロまで）: {}",
+                p.join(" → ")
+            )),
+            Self::Lookup(_) => None,
+        }
+    }
+}
+
+/// `root` が直接・間接に呼ぶマクロを全部読み（重複なし・出てきた順）、循環と深さを確かめる。
+///
+/// 読み方（ファイル・`.atpack`・承認の照合）は呼ぶ側が `lookup` で決める。`root` 自身は `lookup` しない
+/// （保存前の定義で調べられるようにするため）。
+pub fn resolve_calls<E>(
+    root: &Macro,
+    mut lookup: impl FnMut(&str) -> Result<Macro, E>,
+) -> Result<Vec<Macro>, CallError<E>> {
+    /// 返り値は、このマクロを先頭にした呼び出しの段数。
+    fn walk<E>(
+        mac: &Macro,
+        lookup: &mut dyn FnMut(&str) -> Result<Macro, E>,
+        path: &mut Vec<String>,
+        found: &mut Vec<Macro>,
+        heights: &mut Vec<(String, usize)>,
+    ) -> Result<usize, CallError<E>> {
+        let mut height = 1;
+        for target in mac.called_macro_ids() {
+            let chain = |path: &[String]| {
+                let mut p = path.to_vec();
+                p.push(target.clone());
+                p
+            };
+            if path.contains(&target) {
+                return Err(CallError::Cycle(chain(path)));
+            }
+            if path.len() >= MAX_CALL_DEPTH {
+                return Err(CallError::TooDeep(chain(path)));
+            }
+            // 調べ終わったものは段数だけ使う（同じマクロを何度も呼んでも組み合わせが爆発しないように）
+            let child = match heights.iter().find(|(id, _)| *id == target) {
+                Some((_, h)) => *h,
+                None => {
+                    let next = lookup(&target).map_err(CallError::Lookup)?;
+                    found.push(next.clone());
+                    path.push(target.clone());
+                    let h = walk(&next, lookup, path, found, heights)?;
+                    path.pop();
+                    heights.push((target.clone(), h));
+                    h
+                }
+            };
+            if path.len() + child > MAX_CALL_DEPTH {
+                return Err(CallError::TooDeep(chain(path)));
+            }
+            height = height.max(child + 1);
+        }
+        Ok(height)
+    }
+
+    let mut found = Vec::new();
+    walk(
+        root,
+        &mut lookup,
+        &mut vec![root.id.clone()],
+        &mut found,
+        &mut Vec::new(),
+    )?;
+    Ok(found)
+}
+
+// ---------------------------------------------------------------------------
+// URL と差し込み
+// ---------------------------------------------------------------------------
+
+/// `open_url` の URL として使えるか（`http` / `https` / `mailto` だけ）。エラーに URL の中身は入れない。
+pub fn check_url(url: &str) -> Result<(), String> {
+    if url.len() > MAX_URL_BYTES {
+        return Err(format!("長すぎます（{MAX_URL_BYTES} バイトまで）"));
+    }
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("空白や改行は入れられません（空白は %20）".into());
+    }
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return Err("http:// / https:// / mailto: で始めてください".into());
+    };
+    let ok = match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => rest
+            .strip_prefix("//")
+            .is_some_and(|r| !r.is_empty() && !r.starts_with(['/', '?', '#'])),
+        "mailto" => !rest.is_empty(),
+        _ => return Err("使えるのは http / https / mailto だけです".into()),
+    };
+    if !ok {
+        return Err("URL の形が正しくありません".into());
+    }
+    Ok(())
+}
+
+/// 差し込みを分けたもの。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Segment {
+    Text(String),
+    Date,
+    Time,
+    DateTime,
+    Clipboard,
+}
+
+/// `paste_text`（`expand: true`）の `text` を分ける。`{{` / `}}` は波かっこそのもの。
+///
+/// 未知の名前・対になっていない波かっこはエラー。貼り付ける文章がエラー（＝ログ・イベント）に出ないように、
+/// 名前を出すのは英数字と `_` だけの短いものに限る。
+pub fn parse_template(text: &str) -> Result<Vec<Segment>, String> {
+    const HINT: &str = "波かっこそのものは {{ / }} と書いてください";
+    let mut out = Vec::new();
+    let mut literal = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(['{', '}']) {
+        literal.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        if tail.starts_with("{{") || tail.starts_with("}}") {
+            literal.push_str(&tail[..1]);
+            rest = &tail[2..];
+            continue;
+        }
+        let end = tail.find('}').filter(|_| tail.starts_with('{'));
+        let Some(end) = end else {
+            return Err(format!("対になっていない波かっこがあります。{HINT}"));
+        };
+        let name = &tail[1..end];
+        let segment = match name {
+            "date" => Segment::Date,
+            "time" => Segment::Time,
+            "datetime" => Segment::DateTime,
+            "clipboard" => Segment::Clipboard,
+            _ => {
+                let shown = name.len() <= 32 && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+                let label = if shown {
+                    format!(": {{{name}}}")
+                } else {
+                    String::new()
+                };
+                return Err(format!(
+                    "知らない差し込みです{label}（使えるのは {{date}} {{time}} {{datetime}} {{clipboard}}。{HINT}）"
+                ));
+            }
+        };
+        if !literal.is_empty() {
+            out.push(Segment::Text(std::mem::take(&mut literal)));
+        }
+        out.push(segment);
+        rest = &tail[end + 1..];
+    }
+    literal.push_str(rest);
+    if !literal.is_empty() {
+        out.push(Segment::Text(literal));
+    }
+    Ok(out)
 }
 
 /// ユーザー定義アクションの定義（`action.atact`）。
@@ -329,7 +577,35 @@ fn parse_action(v: &Value, at: &str) -> Result<Action, String> {
             if text.is_empty() {
                 return Err(format!("{at}.text: 空です"));
             }
-            Action::PasteText { text }
+            let expand = match o.get("expand") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return Err(format!("{at}.expand: true / false にしてください")),
+            };
+            if expand {
+                parse_template(&text).map_err(|e| format!("{at}.text: {e}"))?;
+            }
+            Action::PasteText { text, expand }
+        }
+        "open_url" => {
+            let url = req_str(o, "url", at)?;
+            check_url(&url).map_err(|e| format!("{at}.url: {e}"))?;
+            Action::OpenUrl { url }
+        }
+        "media" => {
+            let name = req_str(o, "command", at)?;
+            let command = MediaCommand::parse(&name).ok_or_else(|| {
+                let all: Vec<&str> = MediaCommand::ALL.iter().map(|c| c.name()).collect();
+                format!("{at}.command: {} のどれかにしてください", all.join(" / "))
+            })?;
+            Action::Media { command }
+        }
+        "call_macro" => {
+            let target = req_str(o, "macro", at)?;
+            if !is_valid_id(&target) {
+                return Err(format!("{at}.macro: 使えない ID です: {target}"));
+            }
+            Action::CallMacro { target }
         }
         "open_app" => Action::OpenApp {
             app: req_nonempty(o, "app", at)?,
@@ -784,6 +1060,141 @@ mod tests {
         all.sort();
         all.dedup();
         assert_eq!(all.len(), len);
+    }
+
+    #[test]
+    fn new_action_types() {
+        let mac = parse_macro(&m(json!([
+            {"type": "open_url", "url": "HTTPS://example.com/a?b=%20"},
+            {"type": "open_url", "url": "mailto:a@example.com"},
+            {"type": "media", "command": "volume_up"},
+            {"type": "call_macro", "macro": "other"},
+            {"type": "call_macro", "macro": "other"},
+            {"type": "paste_text", "text": "{nope}"},
+            {"type": "paste_text", "text": "{date}{{x}}", "expand": true}
+        ])))
+        .unwrap();
+        assert_eq!(mac.called_macro_ids(), ["other"]);
+        assert_eq!(
+            mac.actions[5],
+            Action::PasteText {
+                text: "{nope}".into(),
+                expand: false
+            },
+            "expand が無ければ波かっこはそのまま"
+        );
+    }
+
+    #[test]
+    fn new_action_types_reject_bad_values() {
+        for (action, want) in [
+            (
+                json!({"type": "open_url", "url": "file:///etc/passwd"}),
+                "http / https / mailto",
+            ),
+            (
+                json!({"type": "open_url", "url": "javascript:alert(1)"}),
+                "http / https / mailto",
+            ),
+            (
+                json!({"type": "open_url", "url": "example.com"}),
+                "始めてください",
+            ),
+            (json!({"type": "open_url", "url": "-x"}), "始めてください"),
+            (
+                json!({"type": "open_url", "url": "https:example.com"}),
+                "形が正しく",
+            ),
+            (json!({"type": "open_url", "url": "https:///x"}), "形が正しく"),
+            (json!({"type": "open_url", "url": "https://a b"}), "空白"),
+            (json!({"type": "media", "command": "stop"}), "actions[0].command"),
+            (json!({"type": "call_macro", "macro": "../x"}), "使えない ID"),
+            (json!({"type": "call_macro"}), "actions[0].macro"),
+            (
+                json!({"type": "paste_text", "text": "{nope}", "expand": true}),
+                "{nope}",
+            ),
+            (
+                json!({"type": "paste_text", "text": "a {", "expand": true}),
+                "対になっていない",
+            ),
+            (
+                json!({"type": "paste_text", "text": "a }", "expand": true}),
+                "対になっていない",
+            ),
+            (json!({"type": "paste_text", "text": "x", "expand": 1}), "expand"),
+        ] {
+            let err = parse_macro(&m(json!([action.clone()]))).unwrap_err();
+            assert!(err.contains(want), "{action}: {err}");
+        }
+        // 中身の文章はエラーに出さない
+        let err = parse_template("{秘密の 文章}").unwrap_err();
+        assert!(!err.contains("秘密"), "{err}");
+    }
+
+    #[test]
+    fn template_segments() {
+        use Segment::*;
+        assert_eq!(
+            parse_template("a{date} {time}{datetime}{clipboard}{{date}}}}").unwrap(),
+            vec![
+                Text("a".into()),
+                Date,
+                Text(" ".into()),
+                Time,
+                DateTime,
+                Clipboard,
+                Text("{date}}".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn call_graph() {
+        let make = |id: &str, calls: &[&str]| Macro {
+            id: id.into(),
+            name: id.into(),
+            actions: calls
+                .iter()
+                .map(|c| Action::CallMacro { target: (*c).into() })
+                .collect(),
+        };
+        let run = |root: Macro, rest: &[Macro]| {
+            resolve_calls(&root, |id| {
+                rest.iter().find(|m| m.id == id).cloned().ok_or(id.to_string())
+            })
+            .map(|v| v.into_iter().map(|m| m.id).collect::<Vec<_>>())
+        };
+        // ひし形は循環ではない
+        let rest = [make("b", &["d"]), make("c", &["d"]), make("d", &[])];
+        assert_eq!(run(make("a", &["b", "c"]), &rest).unwrap(), ["b", "d", "c"]);
+        assert!(matches!(run(make("a", &["a"]), &[]), Err(CallError::Cycle(_))));
+        assert!(matches!(
+            run(make("a", &["b"]), &[make("b", &["a"])]),
+            Err(CallError::Cycle(_))
+        ));
+        assert!(matches!(run(make("a", &["x"]), &[]), Err(CallError::Lookup(x)) if x == "x"));
+        // m0 → m1 → … 。MAX_CALL_DEPTH 本はよくて、1本多いとだめ
+        let chain = |n: usize| -> Vec<Macro> {
+            (0..n)
+                .map(|i| {
+                    let next = format!("m{}", i + 1);
+                    let calls: &[&str] = if i + 1 < n { &[next.as_str()] } else { &[] };
+                    make(&format!("m{i}"), calls)
+                })
+                .collect()
+        };
+        let ok = chain(MAX_CALL_DEPTH);
+        assert!(run(ok[0].clone(), &ok).is_ok());
+        let long = chain(MAX_CALL_DEPTH + 1);
+        assert!(matches!(run(long[0].clone(), &long), Err(CallError::TooDeep(_))));
+        // 先に浅い経路で調べたマクロを、深い経路からも呼ぶ場合
+        let mut long = chain(MAX_CALL_DEPTH);
+        long.push(make("deep", &["m0"]));
+        assert!(matches!(
+            run(make("r", &["m0", "deep"]), &long),
+            Err(CallError::TooDeep(_))
+        ));
     }
 
     fn atact() -> Value {

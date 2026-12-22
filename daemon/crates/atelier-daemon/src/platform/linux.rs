@@ -7,6 +7,9 @@
 //! | 通知 | `notify-send` |
 //! | アプリ起動 | デスクトップエントリ（`<app>.desktop`）があれば `gio launch`、無ければ PATH の実行ファイル |
 //! | コマンド | `sh -c` / `sh <script>`（[`super::process`]） |
+//! | URL を開く | `xdg-open`（引数で渡す） |
+//! | メディア・音量 | 同じ仮想キーボードでメディアキーを送る（OS のショートカット・音量表示がそのまま効く） |
+//! | ローカル時刻 | `date`（std にはタイムゾーンを扱う手段が無いため） |
 //!
 //! 外部コマンドには引数を配列で渡し、シェル文字列に埋め込まない。stderr は捨てる（ログに中身を出さない）。
 
@@ -14,10 +17,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use atelier_core::macros::MediaCommand;
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode};
 
-use super::{Clipboard, CommandKind, CommandOutput, CommandSpec, PlatformAdapter, PlatformError, process};
+use super::{
+    Clipboard, CommandKind, CommandOutput, CommandSpec, LocalTime, PlatformAdapter, PlatformError, process,
+};
 
 /// 補助コマンド（wl-copy など）のタイムアウト。
 const HELPER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -41,6 +47,65 @@ impl LinuxPlatform {
         }
         Ok(self.keyboard.as_mut().expect("作ったばかり"))
     }
+
+    /// Linux のキーコードを順に押し、逆順に離す。
+    fn emit_chord(&mut self, codes: &[u16]) -> Result<(), PlatformError> {
+        let dev = self.keyboard()?;
+        let mut result = Ok(());
+        let mut pressed = Vec::new();
+        for &c in codes {
+            if let Err(e) = dev.emit(&[key_event(c, true)]) {
+                result = Err(uinput_error(&e));
+                break;
+            }
+            pressed.push(c);
+            std::thread::sleep(KEY_GAP);
+        }
+        // 途中で失敗しても、押したキーは必ず離す（押しっぱなしを残さない）
+        for &c in pressed.iter().rev() {
+            if let Err(e) = dev.emit(&[key_event(c, false)])
+                && result.is_ok()
+            {
+                result = Err(uinput_error(&e));
+            }
+            std::thread::sleep(KEY_GAP);
+        }
+        result
+    }
+}
+
+/// メディア・音量キーの Linux のキーコード。
+fn media_evdev(command: MediaCommand) -> u16 {
+    match command {
+        MediaCommand::PlayPause => KeyCode::KEY_PLAYPAUSE,
+        MediaCommand::Next => KeyCode::KEY_NEXTSONG,
+        MediaCommand::Previous => KeyCode::KEY_PREVIOUSSONG,
+        MediaCommand::VolumeUp => KeyCode::KEY_VOLUMEUP,
+        MediaCommand::VolumeDown => KeyCode::KEY_VOLUMEDOWN,
+        MediaCommand::Mute => KeyCode::KEY_MUTE,
+    }
+    .code()
+}
+
+/// 仮想キーボードが送れるキー。ここに無いキーは送っても無視される。
+fn keyboard_keys() -> AttributeSet<KeyCode> {
+    let mut keys = AttributeSet::<KeyCode>::new();
+    for (usage, _) in atelier_core::macros::KEY_NAMES {
+        if let Some(code) = usage_to_evdev(*usage) {
+            keys.insert(KeyCode::new(code));
+        }
+    }
+    for command in MediaCommand::ALL {
+        keys.insert(KeyCode::new(media_evdev(command)));
+    }
+    keys
+}
+
+/// `xdg-open <url>`。URL は引数1個として渡す（シェルを通さない）。
+fn url_command(url: &str) -> Command {
+    let mut cmd = Command::new("xdg-open");
+    cmd.arg(url);
+    cmd
 }
 
 fn uinput_error(e: &std::io::Error) -> PlatformError {
@@ -56,12 +121,7 @@ fn uinput_error(e: &std::io::Error) -> PlatformError {
 }
 
 fn create_keyboard() -> Result<VirtualDevice, PlatformError> {
-    let mut keys = AttributeSet::<KeyCode>::new();
-    for (usage, _) in atelier_core::macros::KEY_NAMES {
-        if let Some(code) = usage_to_evdev(*usage) {
-            keys.insert(KeyCode::new(code));
-        }
-    }
+    let keys = keyboard_keys();
     VirtualDevice::builder()
         .and_then(|b| b.name("Atelier Macro Keyboard").with_keys(&keys))
         .and_then(|b| b.build())
@@ -198,27 +258,7 @@ impl PlatformAdapter for LinuxPlatform {
                     .ok_or_else(|| PlatformError::Failed(format!("送れないキーです（usage 0x{u:02X}）")))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let dev = self.keyboard()?;
-        let mut result = Ok(());
-        let mut pressed = Vec::new();
-        for &c in &codes {
-            if let Err(e) = dev.emit(&[key_event(c, true)]) {
-                result = Err(uinput_error(&e));
-                break;
-            }
-            pressed.push(c);
-            std::thread::sleep(KEY_GAP);
-        }
-        // 途中で失敗しても、押したキーは必ず離す（押しっぱなしを残さない）
-        for &c in pressed.iter().rev() {
-            if let Err(e) = dev.emit(&[key_event(c, false)])
-                && result.is_ok()
-            {
-                result = Err(uinput_error(&e));
-            }
-            std::thread::sleep(KEY_GAP);
-        }
-        result
+        self.emit_chord(&codes)
     }
 
     fn read_clipboard(&mut self) -> Result<Option<Clipboard>, PlatformError> {
@@ -272,6 +312,23 @@ impl PlatformAdapter for LinuxPlatform {
             )));
         };
         process::spawn_detached(Command::new(exe), app)
+    }
+
+    fn open_url(&mut self, url: &str) -> Result<(), PlatformError> {
+        process::spawn_detached(url_command(url), "xdg-open")
+    }
+
+    fn media_key(&mut self, command: MediaCommand) -> Result<(), PlatformError> {
+        self.emit_chord(&[media_evdev(command)])
+    }
+
+    fn local_time(&mut self) -> Result<LocalTime, PlatformError> {
+        let mut cmd = Command::new("date");
+        cmd.arg("+%Y-%m-%d %H:%M");
+        let out = helper(cmd, "date", None, true)?;
+        ensure_ok(&out, "date")?;
+        LocalTime::parse(&String::from_utf8_lossy(&out.stdout))
+            .ok_or_else(|| PlatformError::Failed("date の出力を読めません".into()))
     }
 
     fn run(&mut self, spec: &CommandSpec) -> Result<CommandOutput, PlatformError> {
@@ -347,6 +404,39 @@ mod tests {
         for (usage, names) in atelier_core::macros::KEY_NAMES {
             assert!(usage_to_evdev(*usage).is_some(), "{names:?}");
         }
+    }
+
+    #[test]
+    fn media_keys_are_declared_on_the_virtual_keyboard() {
+        let expect = [
+            (MediaCommand::PlayPause, KeyCode::KEY_PLAYPAUSE),
+            (MediaCommand::Next, KeyCode::KEY_NEXTSONG),
+            (MediaCommand::Previous, KeyCode::KEY_PREVIOUSSONG),
+            (MediaCommand::VolumeUp, KeyCode::KEY_VOLUMEUP),
+            (MediaCommand::VolumeDown, KeyCode::KEY_VOLUMEDOWN),
+            (MediaCommand::Mute, KeyCode::KEY_MUTE),
+        ];
+        let keys = keyboard_keys();
+        for (command, key) in expect {
+            assert_eq!(media_evdev(command), key.code());
+            assert!(keys.contains(key), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn url_is_a_single_argument_of_xdg_open() {
+        let url = "https://example.com/?a=1&b=$(x);y";
+        let cmd = url_command(url);
+        assert_eq!(cmd.get_program(), "xdg-open");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), [url]);
+    }
+
+    #[test]
+    fn local_time_is_read_from_date() {
+        let t = LinuxPlatform::default().local_time().unwrap();
+        assert_eq!((t.date.len(), t.time.len()), (10, 5));
+        assert_eq!(LocalTime::parse("garbage"), None);
+        assert_eq!(LocalTime::parse("2026-01-02 03:0x"), None);
     }
 
     #[test]

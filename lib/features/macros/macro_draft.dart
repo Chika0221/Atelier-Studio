@@ -96,7 +96,9 @@ class MacroDraft {
     if (name.trim().isEmpty) out.add('名前を入れてください');
     if (actions.isEmpty) out.add('アクションを1つ以上足してください');
     for (var i = 0; i < actions.length; i++) {
-      final p = actionProblem(actions[i]);
+      final p = actions[i].type == MacroAction.callMacro && actions[i].str('macro') == id
+          ? '自分自身は呼び出せません'
+          : actionProblem(actions[i]);
       if (p != null) out.add('${i + 1} 番目（${actionLabel(actions[i].type)}）: $p');
     }
     return out;
@@ -112,7 +114,15 @@ String? actionProblem(MacroAction a) {
       if (keys.isEmpty) return 'キーを入れてください（例: LCTL + C）';
       if (keys.length > 8) return 'キーは 8 個までです';
     case MacroAction.pasteText:
-      if ((a.str('text') ?? '').isEmpty) return '貼り付けるテキストを入れてください';
+      final body = a.str('text') ?? '';
+      if (body.isEmpty) return '貼り付けるテキストを入れてください';
+      if (a['expand'] == true) return placeholderProblem(body);
+    case MacroAction.openUrl:
+      return urlProblem(a.str('url') ?? '');
+    case MacroAction.media:
+      if (!MediaCommand.all.contains(a.str('command'))) return '操作を選んでください';
+    case MacroAction.callMacro:
+      if (blank('macro')) return '呼び出すマクロを選んでください';
     case MacroAction.openApp:
       if (blank('app')) return 'アプリを入れてください';
     case MacroAction.runCommand || MacroAction.transformPaste:
@@ -128,6 +138,46 @@ String? actionProblem(MacroAction a) {
   return null;
 }
 
+/// `paste_text` の差し込み（`expand: true`）で使える名前と説明。
+const Map<String, String> placeholders = {
+  '{date}': '日付（YYYY-MM-DD）',
+  '{time}': '時刻（HH:MM）',
+  '{datetime}': '日付と時刻',
+  '{clipboard}': 'クリップボードのテキスト',
+};
+
+/// 差し込みの書き方の問題（無ければ null）。`{{` / `}}` は波かっこそのもの。
+String? placeholderProblem(String text) {
+  for (final m in RegExp(r'\{\{|\}\}|\{[^{}]*\}|[{}]').allMatches(text)) {
+    final t = m[0]!;
+    if (t == '{{' || t == '}}' || placeholders.containsKey(t)) continue;
+    return t.length > 1
+        ? '知らない差し込みです: $t（波かっこそのものは {{ }}）'
+        : '対になっていない波かっこがあります（波かっこそのものは {{ }}）';
+  }
+  return null;
+}
+
+/// `open_url` の URL の問題（無ければ null）。
+String? urlProblem(String url) {
+  if (url.isEmpty) return 'URL を入れてください';
+  if (utf8.encode(url).length > 4096) return 'URL が長すぎます';
+  if (RegExp(r'[\s\x00-\x1f\x7f]').hasMatch(url)) return 'URL に空白は入れられません（空白は %20）';
+  final ok = RegExp(r'^(https?://[^/?#].*|mailto:.+)$', caseSensitive: false).hasMatch(url);
+  return ok ? null : 'http:// / https:// / mailto: で始まる URL にしてください';
+}
+
+/// `media` の操作の表示名。
+String mediaLabel(String command) => switch (command) {
+  MediaCommand.playPause => '再生 / 一時停止',
+  MediaCommand.next => '次の曲',
+  MediaCommand.previous => '前の曲',
+  MediaCommand.volumeUp => '音量を上げる',
+  MediaCommand.volumeDown => '音量を下げる',
+  MediaCommand.mute => 'ミュート切り替え',
+  _ => command,
+};
+
 /// type ごとの初期値。
 MacroAction defaultAction(String type) => switch (type) {
   MacroAction.sendKeys => const MacroAction(MacroAction.sendKeys, {'keys': <String>[]}),
@@ -138,6 +188,9 @@ MacroAction defaultAction(String type) => switch (type) {
   MacroAction.delay => const MacroAction(MacroAction.delay, {'ms': 100}),
   MacroAction.notify => const MacroAction(MacroAction.notify, {'text': ''}),
   MacroAction.custom => const MacroAction(MacroAction.custom, {'action': ''}),
+  MacroAction.openUrl => const MacroAction(MacroAction.openUrl, {'url': ''}),
+  MacroAction.media => const MacroAction(MacroAction.media, {'command': MediaCommand.playPause}),
+  MacroAction.callMacro => const MacroAction(MacroAction.callMacro, {'macro': ''}),
   _ => MacroAction(type),
 };
 
@@ -151,6 +204,9 @@ String actionLabel(String type) => switch (type) {
   MacroAction.delay => '待機',
   MacroAction.notify => '通知',
   MacroAction.custom => 'ユーザー定義',
+  MacroAction.openUrl => 'URL を開く',
+  MacroAction.media => 'メディア・音量',
+  MacroAction.callMacro => 'マクロ呼び出し',
   _ => type,
 };
 

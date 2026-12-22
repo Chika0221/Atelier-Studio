@@ -27,7 +27,7 @@ sudo udevadm trigger --subsystem-match=hidraw
 
 ### 1.1. マクロのキー送信用に `/dev/uinput` を使えるようにする（マクロを使うときだけ）
 
-マクロの `send_keys`・`paste_text`・`transform_paste` は、デーモンが `/dev/uinput` に仮想キーボード（`Atelier Macro Keyboard`）を作ってキーを送る。§1 のルールファイルに uinput の行も入っているので、§1 を済ませていれば権限は付く。あとは `uinput` モジュールを読み込む。
+マクロの `send_keys`・`paste_text`・`transform_paste`・`media` は、デーモンが `/dev/uinput` に仮想キーボード（`Atelier Macro Keyboard`）を作ってキーを送る。§1 のルールファイルに uinput の行も入っているので、§1 を済ませていれば権限は付く。あとは `uinput` モジュールを読み込む。
 
 ```sh
 sudo modprobe uinput                                       # 今すぐ
@@ -38,7 +38,7 @@ ls -l /dev/uinput && getfacl /dev/uinput                   # user:<自分>:rw- �
 
 - GUI の「診断」の「uinput」が「問題ありません」になれば使える。
 - **uinput に書けると、どのアプリにでもキー入力を作れる**。`uaccess` なので権限が付くのは前面のセッションのユーザーだけ。
-- クリップボードは `wl-copy` / `wl-paste`（パッケージ `wl-clipboard`）、通知は `notify-send`（`libnotify`）、アプリ起動は `gio launch`（`glib2`）を使う。無ければそのアクションだけが「見つかりません」で失敗する。
+- クリップボードは `wl-copy` / `wl-paste`（パッケージ `wl-clipboard`）、通知は `notify-send`（`libnotify`）、アプリ起動は `gio launch`（`glib2`）、URL を開くのは `xdg-open`（`xdg-utils`）を使う。無ければそのアクションだけが「見つかりません」で失敗する。
 - これらは Wayland のセッションに繋ぐので、デーモンの環境に `WAYLAND_DISPLAY` が要る。ターミナルから起動するなら問題ない。systemd のユーザーユニット（§6）で動かすときは、コンポジタの起動時に `systemctl --user import-environment WAYLAND_DISPLAY`（または `dbus-update-activation-environment --systemd WAYLAND_DISPLAY`）を実行しておく。
 
 ## 2. デーモンを起動する

@@ -6,9 +6,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use atelier_core::macros::{USAGE_C, USAGE_LCTRL, USAGE_V};
+use atelier_core::macros::{MediaCommand, USAGE_C, USAGE_LCTRL, USAGE_V};
 
-use super::{Clipboard, CommandKind, CommandOutput, CommandSpec, PlatformAdapter, PlatformError};
+use super::{Clipboard, CommandKind, CommandOutput, CommandSpec, LocalTime, PlatformAdapter, PlatformError};
 
 /// 記録した操作。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +17,8 @@ pub enum Call {
     ReadClipboard,
     WriteClipboard(Option<Clipboard>),
     OpenApp(String),
+    OpenUrl(String),
+    Media(MediaCommand),
     Run {
         kind: CommandKind,
         env: Vec<(String, String)>,
@@ -39,6 +41,8 @@ pub struct FakeState {
     pub pasted: Vec<Clipboard>,
     /// キー送信を失敗させる。
     pub keys_error: Option<PlatformError>,
+    /// 差し込みに使う固定の時計。
+    pub now: LocalTime,
     pub run: RunFn,
 }
 
@@ -50,6 +54,7 @@ impl Default for FakeState {
             selection: None,
             pasted: Vec::new(),
             keys_error: None,
+            now: LocalTime::parse("2026-01-02 03:04").expect("固定の時刻"),
             // 既定は「成功して何も出さない」
             run: Box::new(|_| {
                 Ok(CommandOutput {
@@ -106,6 +111,20 @@ impl PlatformAdapter for FakePlatform {
     fn open_app(&mut self, app: &str) -> Result<(), PlatformError> {
         self.state().calls.push(Call::OpenApp(app.into()));
         Ok(())
+    }
+
+    fn open_url(&mut self, url: &str) -> Result<(), PlatformError> {
+        self.state().calls.push(Call::OpenUrl(url.into()));
+        Ok(())
+    }
+
+    fn media_key(&mut self, command: MediaCommand) -> Result<(), PlatformError> {
+        self.state().calls.push(Call::Media(command));
+        Ok(())
+    }
+
+    fn local_time(&mut self) -> Result<LocalTime, PlatformError> {
+        Ok(self.state().now.clone())
     }
 
     fn run(&mut self, spec: &CommandSpec) -> Result<CommandOutput, PlatformError> {
