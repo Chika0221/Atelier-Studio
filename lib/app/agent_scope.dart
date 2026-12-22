@@ -112,6 +112,7 @@ class AgentScope extends StatefulWidget {
     this.radius = const BorderRadius.all(Radius.circular(38)),
     this.labelOverlap = true,
     this.fill = false,
+    this.frameBrightness,
   });
 
   final bool active;
@@ -132,6 +133,9 @@ class AgentScope extends StatefulWidget {
 
   /// 背景を塗る（ウィンドウ全体用）。[active] なら背景をアクセントで薄く染める。
   final bool fill;
+
+  /// 枠が乗る面の明暗。テーマと違う面（チャットパネルのフレーム）の上に描くときに指定する。
+  final Brightness? frameBrightness;
 
   /// 周回区間が枠を 1 周する時間（等速）。
   static const orbitPeriod = Duration(milliseconds: 2800);
@@ -193,6 +197,7 @@ class _AgentScopeState extends State<AgentScope> with SingleTickerProviderStateM
     final base = Theme.of(context);
     final theme = widget.active ? asAgent(base) : base;
     final colors = AgentColors.of(theme.colorScheme.brightness);
+    final frameColors = AgentColors.of(widget.frameBrightness ?? theme.colorScheme.brightness);
     final motion = SpringMotion.defaultEffects;
     // 「動きを減らす」ときは回さない（フェード中の active=false でも回転はしない）
     _animate = !MediaQuery.disableAnimationsOf(context);
@@ -220,7 +225,7 @@ class _AgentScopeState extends State<AgentScope> with SingleTickerProviderStateM
                               orbit: _controller,
                               animate: _animate,
                               presence: p,
-                              color: colors.accent,
+                              color: frameColors.accent,
                               radius: widget.radius,
                             )
                           : null,
