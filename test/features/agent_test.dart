@@ -293,13 +293,65 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     fake.emit(
       HistoryChangedEvent(
-        HistoryChanged(keyboardUid: _kb.keyboardUid, cursor: 1, source: HistorySource.cli, entryId: 1, changedCount: 1),
+        HistoryChanged(
+          keyboardUid: _kb.keyboardUid,
+          cursor: 1,
+          source: HistorySource.agent,
+          entryId: 1,
+          changedCount: 1,
+        ),
       ),
     );
     await _settle(tester, 6);
     expect(find.text('AI が先に変更しました'), findsOneWidget);
     expect(find.text('AI の変更を残す'), findsOneWidget);
     expect(find.text('下書きを残す'), findsOneWidget);
+    await tester.tap(find.text('下書きを残す'));
+    await _settle(tester);
+    await _unmount(tester);
+  });
+
+  testWidgets('人間の CLI 書き込みは AI 扱いにならず、控えめな通知と元に戻すだけ出る', (tester) async {
+    final fake = FakeAgentDaemon()
+      ..keymap = _data([0x07, 0x05, 0x06])
+      ..entry = (before: _state([0x04, 0x05, 0x06]), after: _state([0x07, 0x05, 0x06]))
+      ..cursor = 1;
+    await _pumpApp(tester, fake);
+    fake.emit(
+      HistoryChangedEvent(
+        HistoryChanged(keyboardUid: _kb.keyboardUid, cursor: 1, source: HistorySource.cli, entryId: 1, changedCount: 2),
+      ),
+    );
+    await _settle(tester, 6);
+    expect(find.text('CLI で 2 件変更しました'), findsOneWidget);
+    expect(find.text('元に戻す'), findsOneWidget);
+    expect(find.textContaining('AI が'), findsNothing, reason: 'AI のバナー・ラベルは出ない');
+    await tester.tap(find.text('元に戻す'));
+    await _settle(tester, 8);
+    expect(fake.calls.any((c) => c.$1 == IpcMethods.historyUndo), isTrue);
+    await _unmount(tester);
+  });
+
+  testWidgets('下書きしたキーを CLI が先に変えたら「CLI で先に変更されました」と聞く', (tester) async {
+    final fake = FakeAgentDaemon();
+    await _pumpApp(tester, fake);
+    await tester.tap(find.byTooltip('(0, 1)  KC_B'));
+    await _settle(tester, 4);
+    await tester.enterText(find.byType(SearchBar), 'KC_C');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('KC_C\n0x0006'));
+    await _settle(tester, 4);
+    fake.keymap = _data([0x04, 0x09, 0x06]);
+    fake.emit(const KeymapChangedEvent(KeyChanged(layer: 0, row: 0, col: 1, keycode: 0x09)));
+    await tester.pump(const Duration(milliseconds: 50));
+    fake.emit(
+      HistoryChangedEvent(
+        HistoryChanged(keyboardUid: _kb.keyboardUid, cursor: 1, source: HistorySource.cli, entryId: 1, changedCount: 1),
+      ),
+    );
+    await _settle(tester, 6);
+    expect(find.text('CLI で先に変更されました'), findsOneWidget);
+    expect(find.text('CLI の変更を残す'), findsOneWidget);
     await tester.tap(find.text('下書きを残す'));
     await _settle(tester);
     await _unmount(tester);

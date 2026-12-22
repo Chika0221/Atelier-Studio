@@ -35,7 +35,7 @@ class _ShellState extends ConsumerState<Shell> {
 
   static const _pages = <Widget>[KeymapPage(), MacrosPage(), DiagnosticsPage(), AuditPage()];
 
-  /// キーマップ画面の位置。ここから離れるときに未適用の下書きを確かめる。
+  /// キーマップ画面の位置（［元に戻す］で開く先）。
   static const _keymapIndex = 0;
 
   /// OS からの終了要求（ウィンドウマネージャの閉じる・Alt+F4 など）を受ける。
@@ -68,21 +68,27 @@ class _ShellState extends ConsumerState<Shell> {
     appWindow.close();
   }
 
-  Future<void> _select(int i) async {
+  void _select(int i) {
     if (i == _index) return;
-    if (_index == _keymapIndex && !await guardKeymapDraft(context, ref)) return;
-    if (mounted) setState(() => _index = i);
+    // 下書きは keymapControllerProvider が持ち続けるので、確認なしで移る（戻ったときにそのまま見える）
+    setState(() => _index = i);
   }
 
-  /// バナーの［元に戻す］。AI が書いた項目の1つ前の時点を、キーマップ画面で下書きとして開く（書き込みは［適用］まで起きない）。
-  Future<void> _undoAgent(int entryId) async {
+  /// バナー・CLI 通知の［元に戻す］。AI が書いた項目の1つ前の時点を、キーマップ画面で下書きとして開く（書き込みは［適用］まで起きない）。
+  Future<void> _undoAgent(int entryId, {bool dismissBanner = true}) async {
     if (_index != _keymapIndex) setState(() => _index = _keymapIndex);
+    final ctrl = ref.read(keymapControllerProvider.notifier);
     final draft = ref.read(keymapControllerProvider).draft;
-    if (draft != null && draft.isNotEmpty && !draft.isPureJump) {
-      if (!await confirmDiscard(context, draft.count)) return;
+    // 手で変えた下書きを置き換えるときだけ、［元に戻す］付きのトーストで知らせる
+    final snapshot = draft != null && draft.isNotEmpty && !draft.isPureJump ? ctrl.snapshotDraft() : null;
+    final messenger = ScaffoldMessenger.of(context);
+    final container = ProviderScope.containerOf(context);
+    final ok = await ctrl.openBeforeEntry(entryId);
+    if (!ok) return;
+    if (snapshot != null) {
+      showDraftUndoToast(messenger, container, '手で変えた ${draft!.count} キーの下書きを置き換えました', snapshot);
     }
-    final ok = await ref.read(keymapControllerProvider.notifier).openBeforeEntry(entryId);
-    if (ok) ref.read(agentControllerProvider.notifier).dismissBanner();
+    if (dismissBanner && mounted) ref.read(agentControllerProvider.notifier).dismissBanner();
   }
 
   @override
@@ -92,6 +98,16 @@ class _ShellState extends ConsumerState<Shell> {
     ref.listen(agentControllerProvider.select((s) => s.notice), (prev, n) {
       if (n == null || n.seq == prev?.seq) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(n.message)));
+    });
+    // 人間が CLI で書いたときは、AI 扱いにせず控えめな通知だけ出す
+    ref.listen(agentControllerProvider.select((s) => s.cliWrite), (prev, n) {
+      if (n == null || n.seq == prev?.seq) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('CLI で ${n.count} 件変更しました'),
+          action: SnackBarAction(label: '元に戻す', onPressed: () => _undoAgent(n.entryId, dismissBanner: false)),
+        ),
+      );
     });
     final conn = ref.watch(daemonConnectionProvider);
     final kb = ref.watch(keyboardStatusProvider);

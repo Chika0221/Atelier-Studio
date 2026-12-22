@@ -11,7 +11,8 @@ import 'widgets/action_form.dart';
 
 /// ④ マクロ画面: マクロの一覧と編集、ユーザー定義アクションの一覧と承認（上位仕様 7.3.3）。
 ///
-/// 保存・削除・アクションの承認は、自分の操作でも必ず承認ダイアログ（全文表示）を通る。
+/// 承認ダイアログは、承認済みでないマクロの保存・削除・ユーザー定義アクションの承認で出す（全文は［詳細を見る］で確認できる）。
+/// 新規と承認済みマクロを自分で編集した保存は、［保存］操作自体を承認とみなしてダイアログなしで plan → apply する。
 /// キーボードが繋がっていなくても使える（マクロは PC 側で動くため）。デーモンにだけ繋がっていればよい。
 class MacrosPage extends ConsumerWidget {
   const MacrosPage({super.key});
@@ -37,6 +38,9 @@ class MacrosPage extends ConsumerWidget {
 }
 
 enum _Tab { macros, actions }
+
+/// 下部のボタン行を文字つきで並べられる最小の幅。これより狭いときは複製・削除をアイコンにする。
+const double _wideButtonRowWidth = 540;
 
 class _MacrosBody extends ConsumerStatefulWidget {
   const _MacrosBody();
@@ -66,51 +70,69 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
     );
   }
 
-  /// 編集中の変更を捨ててよいか。
-  Future<bool> _confirmLeave() async {
-    if (!ref.read(macrosControllerProvider).dirty) return true;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        icon: const Icon(Icons.edit_note_rounded),
-        title: const Text('保存していない変更があります'),
-        content: const Text('編集中のマクロの変更を捨てますか？'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('捨てる')),
-        ],
+  /// 編集中の変更がある状態から別のマクロへ移る。確認はせず、［元に戻す］付きのトーストで直前の編集に戻せる。
+  ///
+  /// [go] が `false`（開けなかった）を返したときは、編集を残したままトーストも出さない。
+  Future<void> _leaveEditor(String what, Future<bool> Function() go) async {
+    final snapshot = _ctrl.snapshotEditor();
+    final messenger = ScaffoldMessenger.of(context);
+    final container = ProviderScope.containerOf(context);
+    final name = snapshot?.draft.name.trim() ?? '';
+    final label = name.isEmpty ? snapshot?.draft.id ?? '' : name;
+    if (!await go() || snapshot == null) return;
+    final replacedBy = container.read(macrosControllerProvider).draft;
+    final ctrl = container.read(macrosControllerProvider.notifier);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('「$label」の未保存の変更を破棄して$whatました'),
+        action: SnackBarAction(
+          label: '元に戻す',
+          onPressed: () {
+            final failure = ctrl.restoreEditor(snapshot, replacedBy: replacedBy);
+            if (failure != null) messenger.showSnackBar(SnackBar(content: Text(failure)));
+          },
+        ),
       ),
     );
-    return ok == true;
   }
 
-  Future<void> _open(String id) async {
-    if (!await _confirmLeave()) return;
-    _show(await _ctrl.openMacro(id));
-  }
+  Future<void> _open(String id) => _leaveEditor('別のマクロを開き', () async {
+    final o = await _ctrl.openMacro(id);
+    _show(o);
+    return o == null;
+  });
 
-  Future<void> _new() async {
-    if (!await _confirmLeave()) return;
+  Future<void> _new() => _leaveEditor('新しいマクロを作り', () async {
     _ctrl.newMacro();
-  }
+    return true;
+  });
 
-  Future<void> _duplicate() async {
-    if (!await _confirmLeave()) return;
+  Future<void> _duplicate() => _leaveEditor('複製を作り', () async {
     _ctrl.duplicate();
-  }
+    return true;
+  });
 
-  /// plan → 承認ダイアログ → apply。
-  Future<void> _runMacroPlan(Future<MacroPlanResult> Function() plan) async {
-    final MacroPlanResult p;
+  /// plan → （必要なら承認ダイアログ）→ apply。ダイアログの要否は plan を始める前に下書きの状態から決める。
+  /// [needsDialog] が false なら［保存］操作自体を承認とみなす。
+  Future<void> _runMacroPlan(Future<MacroPlanResult> Function() plan, {required bool needsDialog}) async {
+    if (ref.read(macrosControllerProvider).busy) return;
+    _ctrl.setBusy(true);
     try {
-      p = await plan();
-    } on IpcError catch (e) {
-      if (e.code == IpcError.conflict) await _ctrl.refresh();
-      _show(MacroOutcome(ok: false, message: explainMacroError(e)));
-      return;
+      final MacroPlanResult p;
+      try {
+        p = await plan();
+      } on IpcError catch (e) {
+        if (e.code == IpcError.conflict) await _ctrl.refresh();
+        _show(MacroOutcome(ok: false, message: explainMacroError(e)));
+        return;
+      }
+      if (needsDialog && (!mounted || !await confirmMacroPlan(context, p))) return;
+      if (!mounted) return;
+      _show(await _ctrl.applyPlan(p));
+    } finally {
+      if (mounted) _ctrl.setBusy(false);
     }
-    if (!mounted || !await confirmMacroPlan(context, p)) return;
-    _show(await _ctrl.applyPlan(p));
   }
 
   Future<void> _runActionPlan(String op, String id) async {
@@ -192,13 +214,13 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
                           title: 'マクロを選ぶか、［追加］で作ってください',
                           message:
                               'キーやモジュールの操作子から、PC 側で一連の操作（アクション列）を実行します。\n'
-                              '保存するときは必ず承認ダイアログで全文を確かめます。',
+                              '承認されていない（または外で変更された）マクロを保存するときは、承認ダイアログで内容を確かめます。',
                           error: st.error,
                         )
                       : _MacroEditor(
                           state: st,
-                          onSave: () => _runMacroPlan(_ctrl.planSave),
-                          onDelete: () => _runMacroPlan(_ctrl.planDelete),
+                          onSave: () => _runMacroPlan(_ctrl.planSave, needsDialog: st.needsApprovalDialog),
+                          onDelete: () => _runMacroPlan(_ctrl.planDelete, needsDialog: true),
                           onTest: _test,
                           onDuplicate: _duplicate,
                         ))
@@ -478,42 +500,75 @@ class _MacroEditor extends ConsumerWidget {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(problems.first, style: text.bodySmall?.copyWith(color: scheme.error)),
               ),
-            Row(
-              children: [
-                if (state.original != null)
-                  TextButton.icon(
-                    onPressed: enabled ? onDuplicate : null,
-                    icon: const Icon(Icons.copy_rounded),
-                    label: const Text('複製'),
+            // 狭いとき（最小ウィンドウ 880x640 など）は、複製・削除を Tooltip 付きのアイコンにして、
+            // 右の操作は収まらなければ折り返す。文字の切れや操作の消失を出さない
+            LayoutBuilder(
+              builder: (context, box) {
+                final compact = box.maxWidth < _wideButtonRowWidth;
+                final duplicate = state.original == null
+                    ? null
+                    : compact
+                    ? IconButton(
+                        tooltip: '複製',
+                        onPressed: enabled ? onDuplicate : null,
+                        icon: const Icon(Icons.copy_rounded),
+                      )
+                    : TextButton.icon(
+                        onPressed: enabled ? onDuplicate : null,
+                        icon: const Icon(Icons.copy_rounded),
+                        label: const Text('複製'),
+                      );
+                final delete = d.isNew
+                    ? null
+                    : compact
+                    ? IconButton(
+                        tooltip: '削除',
+                        onPressed: enabled ? onDelete : null,
+                        icon: const Icon(Icons.delete_outline_rounded),
+                      )
+                    : TextButton.icon(
+                        onPressed: enabled ? onDelete : null,
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        label: const Text('削除'),
+                      );
+                final main = <Widget>[
+                  Tooltip(
+                    message: dirty ? '保存してから実行できます' : '今すぐ1回実行します',
+                    child: OutlinedButton.icon(
+                      onPressed: canTest ? () => onTest(d.id) : null,
+                      icon: testing
+                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.play_arrow_rounded),
+                      label: const Text('テスト実行'),
+                    ),
                   ),
-                if (!d.isNew)
-                  TextButton.icon(
-                    onPressed: enabled ? onDelete : null,
-                    icon: const Icon(Icons.delete_outline_rounded),
-                    label: const Text('削除'),
+                  if (!d.isNew)
+                    TextButton(onPressed: enabled && dirty ? ctrl.revert : null, child: const Text('元に戻す')),
+                  FilledButton.icon(
+                    onPressed: enabled && (dirty || state.originalStatus != ApprovalStatus.approved) && problems.isEmpty
+                        ? onSave
+                        : null,
+                    icon: const Icon(Icons.save_rounded),
+                    label: const Text('保存'),
                   ),
-                const Spacer(),
-                Tooltip(
-                  message: dirty ? '保存してから実行できます' : '今すぐ1回実行します',
-                  child: OutlinedButton.icon(
-                    onPressed: canTest ? () => onTest(d.id) : null,
-                    icon: testing
-                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.play_arrow_rounded),
-                    label: const Text('テスト実行'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (!d.isNew) TextButton(onPressed: enabled && dirty ? ctrl.revert : null, child: const Text('元に戻す')),
-                const SizedBox(width: 4),
-                FilledButton.icon(
-                  onPressed: enabled && (dirty || state.originalStatus != ApprovalStatus.approved) && problems.isEmpty
-                      ? onSave
-                      : null,
-                  icon: const Icon(Icons.verified_user_rounded),
-                  label: const Text('保存'),
-                ),
-              ],
+                ];
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    ?duplicate,
+                    ?delete,
+                    Expanded(
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: compact ? 4 : 8,
+                        runSpacing: 4,
+                        children: main,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ],
         ),

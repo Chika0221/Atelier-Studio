@@ -889,7 +889,7 @@ class MacroPlanResult {
   /// 今のファイルの全文（create は無し）。
   final String? before;
 
-  /// 書く全文（delete は無し）。承認ダイアログはこれをそのまま見せる。
+  /// 書く全文（delete は無し）。承認ダイアログを出すときは［詳細を見る］で、これをそのまま見せる。
   final String? after;
 
   /// `after` が呼ぶユーザー定義アクションの全文。
@@ -1429,13 +1429,16 @@ class HistoryChanged {
   final String keyboardUid;
   final int cursor;
 
-  /// 今回**書いた**項目の出どころ（`gui` / `cli` / `agent`。2026-12-19 追加）。`cli` / `agent` なら AI の変更。
+  /// 今回**書いた**項目の出どころ（`gui` / `cli` / `agent`。2026-12-19 追加）。`agent` だけが AI の変更（`cli` は人間が端末から実行したもの）。
   final String? source;
   final int? entryId;
   final int? changedCount;
 
-  /// AI（CLI・エージェント）が書いた変更か。
-  bool get isAgentWrite => source == HistorySource.agent || source == HistorySource.cli;
+  /// AI（エージェント。非対話の実行）が書いた変更か。人間の CLI 操作（`cli`）は含めない。
+  bool get isAgentWrite => source == HistorySource.agent;
+
+  /// 人間が端末から CLI で書いた変更か。
+  bool get isCliWrite => source == HistorySource.cli;
 
   factory HistoryChanged.fromJson(Map<String, Object?> j) => HistoryChanged(
     keyboardUid: j['keyboard_uid'] as String,

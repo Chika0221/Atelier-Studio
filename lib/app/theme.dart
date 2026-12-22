@@ -34,8 +34,15 @@ ThemeData buildTheme(Brightness brightness) {
       clipBehavior: Clip.antiAlias,
     ),
     filledButtonTheme: const FilledButtonThemeData(variant: expressive),
-    outlinedButtonTheme: const OutlinedButtonThemeData(variant: expressive),
-    textButtonTheme: const TextButtonThemeData(variant: expressive),
+    // 既定の文字色は primary（黄色）で、明るい背景では読めないため onSurface にする
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      variant: expressive,
+      style: OutlinedButton.styleFrom(foregroundColor: scheme.onSurface, iconColor: scheme.onSurface),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      variant: expressive,
+      style: TextButton.styleFrom(foregroundColor: scheme.onSurface, iconColor: scheme.onSurface),
+    ),
     iconButtonTheme: const IconButtonThemeData(variant: expressive),
     elevatedButtonTheme: const ElevatedButtonThemeData(variant: expressive),
     chipTheme: ChipThemeData(
