@@ -38,4 +38,23 @@ class MacroRepository {
 
   Future<ActionApplyResult> applyAction(String planId) async =>
       ActionApplyResult.fromJson(await _call(IpcMethods.actionApply, {'plan_id': planId}));
+
+  // --- インポート・エクスポート（§4.28〜§4.30） ---
+
+  /// 保存済みのマクロ・アクションから `.atpack` の中身を作る（デーモンは書かない）。
+  Future<Map<String, Object?>> exportBundle(String kind, String id) async =>
+      BundleExportResult.fromJson(
+        await _call(IpcMethods.bundleExport, BundleExportParams(kind: kind, id: id).toJson()),
+      ).pack;
+
+  /// `.atpack` を検証して、中身と ID の重なりを返す（何も書かない）。
+  Future<BundleInspectResult> inspectBundle(Map<String, Object?> pack) async => BundleInspectResult.fromJson(
+    await _call(IpcMethods.bundleInspect, BundleInspectParams(pack: pack).toJson()),
+  );
+
+  /// 取り込む。すべて未承認で追加される。
+  Future<BundleImportResult> importBundle(Map<String, Object?> pack, List<ImportResolution> resolutions) async =>
+      BundleImportResult.fromJson(
+        await _call(IpcMethods.bundleImport, BundleImportParams(pack: pack, resolutions: resolutions).toJson()),
+      );
 }

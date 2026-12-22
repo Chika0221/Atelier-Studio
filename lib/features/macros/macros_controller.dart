@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../core/ipc/messages.dart';
+import '../../data/bundle_files.dart';
 import '../../data/daemon_connection.dart';
 import '../../data/macro_repository.dart';
 import 'macro_draft.dart';
@@ -135,6 +136,19 @@ class MacroEditorSnapshot {
   final bool fromUnapproved;
 }
 
+/// 取り込む前の確認画面に出す内容（選んだファイルをデーモンが検証したもの）。
+class PackPreview {
+  const PackPreview({required this.fileName, required this.pack, required this.info});
+  final String fileName;
+
+  /// 読み込んだ `.atpack` の中身。取り込むときはこれをそのままデーモンへ渡す。
+  final Map<String, Object?> pack;
+  final BundleInspectResult info;
+}
+
+/// 書き出しの注意（コマンドや定型文などがそのまま入る）。メニューとトーストで同じ文を使う。
+const String exportNotice = 'コマンドや定型文などの中身がそのまま入ります';
+
 /// エラーを人が読む文に。
 String explainMacroError(IpcError e) => switch (e.code) {
   IpcError.conflict => '${e.message}。一覧を読み直しました',
@@ -206,6 +220,9 @@ class MacrosController extends Notifier<MacrosState> {
       final macros = await repo.list();
       final actions = await repo.listActions();
       state = state.copyWith(loading: false, macros: macros, actions: actions);
+      // 選んでいるアクションは、外で編集されたかもしれないので中身も読み直す
+      final sel = state.selectedActionId;
+      if (sel != null) await _loadActionDetail(sel);
     } on IpcError catch (e) {
       state = state.copyWith(loading: false, error: explainMacroError(e));
     } catch (e) {
@@ -370,6 +387,91 @@ class MacrosController extends Notifier<MacrosState> {
     } finally {
       state = state.copyWith(testing: {...state.testing}..remove(id));
     }
+  }
+
+  // --- インポート・エクスポート（.atpack。ipc.md §4.28〜§4.30） ----------
+
+  /// 保存済みのマクロ（[kind] が `macro`）・ユーザー定義アクション（`action`）を `.atpack` に書き出す。
+  /// 保存先を選ばなかったら `null`。デーモンが作るのは保存済みのファイルの内容で、編集中の変更は入らない。
+  Future<MacroOutcome?> exportBundle(String kind, String id, {bool hasUnsavedChanges = false}) async {
+    final repo = _repo;
+    if (repo == null) return const MacroOutcome(ok: false, message: 'デーモンに繋がっていません');
+    try {
+      final pack = await repo.exportBundle(kind, id);
+      final text = '${const JsonEncoder.withIndent('  ').convert(pack)}\n';
+      final name = await ref.read(bundleFilesProvider).savePack(suggestedName: '$id.atpack', text: text);
+      if (name == null) return null;
+      final actions = (pack['actions'] as List?)?.length ?? 0;
+      final what = kind == BundleKind.macro ? 'マクロ $id（呼び出すアクション $actions 個を同梱）' : 'アクション $id';
+      return MacroOutcome(
+        ok: true,
+        message: '$what を $name に書き出しました。$exportNotice'
+            '${hasUnsavedChanges ? '（保存済みの内容を書き出しました。編集中の変更は含まれません）' : ''}',
+      );
+    } on IpcError catch (e) {
+      return MacroOutcome(ok: false, message: '書き出せません: ${explainMacroError(e)}');
+    } on BundleFileException catch (e) {
+      return MacroOutcome(ok: false, message: e.message);
+    }
+  }
+
+  /// `.atpack` を選んで、デーモンに検証してもらう（何も書かない）。キャンセルなら `null`。
+  /// 読めない・取り込めない中身なら [BundleFileException]（画面に出す文）。
+  Future<PackPreview?> pickPack() async {
+    final repo = _repo;
+    if (repo == null) throw const BundleFileException('デーモンに繋がっていません');
+    final picked = await ref.read(bundleFilesProvider).pickPack();
+    if (picked == null) return null;
+    final Object? json;
+    try {
+      json = jsonDecode(picked.text);
+    } on FormatException {
+      throw const BundleFileException('JSON として読めません。.atpack ではないファイルかもしれません');
+    }
+    if (json is! Map) throw const BundleFileException('.atpack ではありません（JSON のオブジェクトではありません）');
+    final pack = json.cast<String, Object?>();
+    try {
+      return PackPreview(fileName: picked.name, pack: pack, info: await repo.inspectBundle(pack));
+    } on IpcError catch (e) {
+      throw BundleFileException(
+        e.code == IpcError.invalidParams ? 'このファイルは取り込めません: ${e.message}' : explainMacroError(e),
+      );
+    }
+  }
+
+  /// 確認済みの `.atpack` を取り込む（すべて未承認で追加される）。[resolutions] は ID が重なる項目の選び方。
+  Future<MacroOutcome> importPack(PackPreview preview, List<ImportResolution> resolutions) async {
+    final repo = _repo;
+    if (repo == null) return const MacroOutcome(ok: false, message: 'デーモンに繋がっていません');
+    state = state.copyWith(busy: true);
+    try {
+      final r = await repo.importBundle(preview.pack, resolutions);
+      await refresh();
+      return MacroOutcome(ok: true, message: _describeImport(r));
+    } on IpcError catch (e) {
+      return MacroOutcome(
+        ok: false,
+        message: e.code == IpcError.invalidParams ? '取り込めません: ${e.message}' : explainMacroError(e),
+      );
+    } finally {
+      state = state.copyWith(busy: false);
+    }
+  }
+
+  String _describeImport(BundleImportResult r) {
+    bool took(ImportedItem i) => i.outcome != ImportOutcome.skipped;
+    final macros = r.macros.where(took).length, actions = r.actions.where(took).length;
+    final skipped = r.macros.length + r.actions.length - macros - actions;
+    final renamed = [
+      for (final i in [...r.macros, ...r.actions])
+        if (i.outcome == ImportOutcome.renamed) '${i.id} → ${i.newId}',
+    ];
+    if (macros + actions == 0) return '取り込んだものはありません（$skipped 件をスキップ）';
+    return [
+      'マクロ $macros 件・アクション $actions 件を取り込みました。すべて未承認です。承認するまで実行されません',
+      if (renamed.isNotEmpty) '別の ID で追加: ${renamed.join('、')}',
+      if (skipped > 0) '$skipped 件をスキップ',
+    ].join('。');
   }
 
   // --- ユーザー定義アクション -------------------------------------------
