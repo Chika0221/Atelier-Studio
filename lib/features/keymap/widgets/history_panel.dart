@@ -22,6 +22,7 @@ class HistoryPanel extends StatelessWidget {
     required this.onHover,
     required this.onClose,
     this.enabled = true,
+    this.embedded = false,
     this.now,
   });
 
@@ -38,6 +39,9 @@ class HistoryPanel extends StatelessWidget {
   final ValueChanged<HistorySummary?> onHover;
   final VoidCallback onClose;
   final bool enabled;
+
+  /// true なら Card と見出しを付けず、一覧だけ返す（キーマップ画面の右の部分のタブに入れる）。
+  final bool embedded;
 
   /// 時刻の表示に使う「今」（テスト用）。
   final DateTime? now;
@@ -58,6 +62,8 @@ class HistoryPanel extends StatelessWidget {
     } else {
       body = _list(context, t);
     }
+
+    if (embedded) return body;
 
     return Card(
       color: scheme.surfaceContainerLow,

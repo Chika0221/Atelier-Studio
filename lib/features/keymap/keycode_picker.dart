@@ -1,10 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/motion.dart';
 import '../../app/theme.dart';
 import '../../core/keyboard/keycodes.dart';
 
-/// キーコードを選ぶパネル。分類のチップ・検索・キーの格子。
+/// キーコードを選ぶパネル。左の列に検索と分類、右の残り全部にキーの格子。
 class KeycodePicker extends StatefulWidget {
   const KeycodePicker({
     super.key,
@@ -30,10 +32,35 @@ class KeycodePicker extends StatefulWidget {
 class _KeycodePickerState extends State<KeycodePicker> {
   KeycodeCategory _category = KeycodeCategory.basic;
   String _query = '';
+  final _search = TextEditingController();
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// 格子の中身が変わるときは先頭に戻す。
+  void _toTop() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _setQuery(String v) {
+    _toTop();
+    setState(() => _query = v);
+  }
+
+  void _setCategory(KeycodeCategory c) {
+    _toTop();
+    setState(() => _category = c);
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
     final all = widget.table.pickerEntries(widget.layers);
     final q = _query.trim().toLowerCase();
     final entries = q.isEmpty
@@ -48,57 +75,182 @@ class _KeycodePickerState extends State<KeycodePicker> {
               .toList();
     final categories = KeycodeCategory.values.where((c) => all.any((e) => e.category == c)).toList();
 
-    return Column(
+    // 左列の幅と分類ボタンの高さは、一番長い分類名が切れないように実測で決める
+    final categoryStyle = DefaultTextStyle.of(context).style.merge(text.labelMedium);
+    final painter = TextPainter(textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context));
+    var longest = 0.0, lineHeight = 0.0;
+    for (final c in categories) {
+      painter
+        ..text = TextSpan(text: c.label, style: categoryStyle)
+        ..layout();
+      longest = math.max(longest, painter.width);
+      lineHeight = math.max(lineHeight, painter.height);
+    }
+    painter.dispose();
+    final leftWidth = ((longest.ceilToDouble() + 12) * 2 + _categoryGap).clamp(192.0, 240.0);
+    final categoryHeight = math.max(28.0, lineHeight.ceilToDouble() + 8);
+    final searchHeight = math.max(38.0, MediaQuery.textScalerOf(context).scale(14) + 20);
+
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SearchBar(
-          hintText: 'キーコードを検索（例: esc, KC_VOLU, MO）',
-          leading: const Icon(Icons.search_rounded),
-          onChanged: (v) => setState(() => _query = v),
-          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16)),
-        ),
-        const SizedBox(height: 12),
-        AnimatedOpacity(
-          opacity: q.isEmpty ? 1 : 0.4,
-          duration: SpringMotion.defaultEffects.duration,
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+        SizedBox(
+          width: leftWidth,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final c in categories)
-                ChoiceChip(
-                  label: Text(c.label),
-                  selected: c == _category,
-                  onSelected: q.isEmpty ? (_) => setState(() => _category = c) : null,
+              SearchBar(
+                controller: _search,
+                hintText: '検索（esc, MO…）',
+                constraints: BoxConstraints.tightFor(height: searchHeight),
+                textStyle: WidgetStatePropertyAll(text.bodyMedium?.copyWith(color: scheme.onSurface)),
+                hintStyle: WidgetStatePropertyAll(text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                leading: const Icon(Icons.search_rounded, size: 18),
+                trailing: [
+                  if (_query.isNotEmpty)
+                    IconButton(
+                      tooltip: '検索語を消す',
+                      style: const ButtonStyle(
+                        minimumSize: WidgetStatePropertyAll(Size.square(28)),
+                        fixedSize: WidgetStatePropertyAll(Size.square(28)),
+                        padding: WidgetStatePropertyAll(EdgeInsets.zero),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.standard,
+                      ),
+                      iconSize: 16,
+                      onPressed: () {
+                        _search.clear();
+                        _setQuery('');
+                      },
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                ],
+                onChanged: _setQuery,
+                padding: const WidgetStatePropertyAll(EdgeInsets.only(left: 10, right: 6)),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: AnimatedOpacity(
+                  opacity: q.isEmpty ? 1 : 0.4,
+                  duration: SpringMotion.defaultEffects.duration,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: _categoryGap,
+                      children: [
+                        for (var i = 0; i < categories.length; i += 2)
+                          Row(
+                            spacing: _categoryGap,
+                            children: [
+                              for (var k = i; k < i + 2; k++)
+                                Expanded(
+                                  child: k < categories.length
+                                      ? _CategoryButton(
+                                          label: categories[k].label,
+                                          style: text.labelMedium,
+                                          height: categoryHeight,
+                                          selected: categories[k] == _category,
+                                          onTap: q.isEmpty ? () => _setCategory(categories[k]) : null,
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
+              ),
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(width: 12),
         Expanded(
           child: entries.isEmpty
               ? Center(
                   child: Text('見つかりません', style: TextStyle(color: scheme.onSurfaceVariant)),
                 )
-              : GridView.builder(
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 72,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
+              // 下に続きがあることが分かるように、つまみを常に出す
+              : ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                  child: Scrollbar(
+                    controller: _scroll,
+                    thumbVisibility: true,
+                    child: GridView.builder(
+                      controller: _scroll,
+                      padding: const EdgeInsets.only(right: 12),
+                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 52,
+                        mainAxisSpacing: 5,
+                        crossAxisSpacing: 5,
+                      ),
+                      itemCount: entries.length,
+                      itemBuilder: (context, i) {
+                        final e = entries[i];
+                        return _KeycodeTile(
+                          entry: e,
+                          isCurrent: e.code == widget.current,
+                          enabled: widget.enabled,
+                          onTap: () => widget.onPick(e),
+                        );
+                      },
+                    ),
                   ),
-                  itemCount: entries.length,
-                  itemBuilder: (context, i) {
-                    final e = entries[i];
-                    return _KeycodeTile(
-                      entry: e,
-                      isCurrent: e.code == widget.current,
-                      enabled: widget.enabled,
-                      onTap: () => widget.onPick(e),
-                    );
-                  },
                 ),
         ),
       ],
+    );
+  }
+}
+
+const _categoryGap = 4.0;
+
+/// 分類の切り替え（2 列に並べる小さなボタン）。[onTap] が null の間は無効。
+class _CategoryButton extends StatelessWidget {
+  const _CategoryButton({
+    required this.label,
+    required this.style,
+    required this.height,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final TextStyle? style;
+  final double height;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      enabled: onTap != null,
+      child: Material(
+        color: selected ? scheme.secondaryContainer : scheme.surfaceContainerHigh,
+        borderRadius: selected ? AppShapes.large : AppShapes.small,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: selected ? AppShapes.large : AppShapes.small,
+          child: SizedBox(
+            height: height,
+            child: Center(
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.fade,
+                style: style?.copyWith(
+                  color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
+                  fontWeight: selected ? FontWeight.w700 : null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -132,7 +284,7 @@ class _KeycodeTile extends StatelessWidget {
           onTap: enabled ? onTap : null,
           customBorder: const RoundedRectangleBorder(borderRadius: AppShapes.medium),
           child: Padding(
-            padding: const EdgeInsets.all(6),
+            padding: const EdgeInsets.all(3),
             child: Center(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
@@ -141,6 +293,7 @@ class _KeycodeTile extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: isCurrent ? scheme.onPrimaryContainer : scheme.onSurface,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                     height: 1.15,
                   ),

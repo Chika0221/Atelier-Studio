@@ -8,6 +8,7 @@ import 'package:atelier_studio/core/ipc/connection_file.dart';
 import 'package:atelier_studio/core/ipc/messages.dart';
 import 'package:atelier_studio/data/daemon_connection.dart';
 import 'package:atelier_studio/features/keymap/keymap_history.dart';
+import 'package:atelier_studio/features/keymap/widgets/keyboard_view.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -251,6 +252,22 @@ KeymapData _keymap() => const KeymapData(
     ],
   ],
 );
+
+/// 50 キー相当の確認用に、レイヤー数だけ増やしたキーマップ。
+KeymapData _layered(int layers) {
+  final base = _keymap();
+  return KeymapData(
+    layers: layers,
+    rows: base.rows,
+    cols: base.cols,
+    keycodeVersion: base.keycodeVersion,
+    layout: base.layout,
+    keymap: [
+      base.keymap[0],
+      for (var i = 1; i < layers; i++) base.keymap[1],
+    ],
+  );
+}
 
 Future<void> _pumpApp(WidgetTester tester, DaemonConnector connector) async {
   tester.view.physicalSize = const Size(1280, 900);
@@ -723,6 +740,289 @@ void main() {
     expect(writes(fake).last.$2['history_goto'], 1);
     expect(fake.cursor, 1);
     expect(fake._history.length, 2, reason: 'Redo 側は残る');
+    await _unmount(tester);
+  });
+
+  Future<void> resize(WidgetTester tester, Size size) async {
+    tester.view.physicalSize = size;
+    await settle(tester, 3);
+  }
+
+  Size rectSize(WidgetTester tester, Finder f) => tester.getSize(f);
+
+  testWidgets('L 字: 未選択では右と下が閉じて配列図が広く、選ぶと右（詳細タブ）と下が開く', (tester) async {
+    await connectedApp(tester);
+    await resize(tester, const Size(880, 640));
+    expect(find.byKey(const ValueKey('keymap-right')), findsNothing);
+    expect(find.byKey(const ValueKey('keymap-bottom')), findsNothing);
+    expect(find.text('変えたいキーを選んでください'), findsNothing);
+    final wide = tester.getSize(find.byType(KeyboardView));
+
+    await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('keymap-right')), findsOneWidget);
+    expect(find.byKey(const ValueKey('keymap-bottom')), findsOneWidget);
+    expect(find.text('キーの詳細'), findsOneWidget);
+    expect(find.text('選択中のキー'), findsOneWidget);
+    expect(find.byType(SearchBar), findsOneWidget);
+    expect(rectSize(tester, find.byKey(const ValueKey('keymap-right'))).width, greaterThanOrEqualTo(280));
+    final narrow = tester.getSize(find.byType(KeyboardView));
+    expect(narrow.width, lessThan(wide.width), reason: '配列図は左上に縮む');
+    expect(narrow.height, lessThan(wide.height));
+
+    // 選択をやめると閉じる（履歴は開いていない）
+    await tester.tap(find.text('選択をやめる'));
+    await settle(tester, 8);
+    expect(find.byKey(const ValueKey('keymap-right')), findsNothing);
+    expect(find.byKey(const ValueKey('keymap-bottom')), findsNothing);
+    await _unmount(tester);
+  });
+
+  testWidgets('L 字: 動きを減らす設定では即時に開く', (tester) async {
+    await connectedApp(tester);
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
+    await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+    await tester.pump();
+    await tester.pump();
+    expect(rectSize(tester, find.byKey(const ValueKey('keymap-right'))).width, greaterThanOrEqualTo(280));
+    expect(find.byKey(const ValueKey('keymap-bottom')), findsOneWidget);
+    await _unmount(tester);
+  });
+
+  testWidgets('L 字: 履歴ボタンで右だけ開いて履歴タブ。もう一度で閉じる', (tester) async {
+    await connectedApp(tester, history: true);
+    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await settle(tester, 8);
+    expect(find.byKey(const ValueKey('keymap-right')), findsOneWidget);
+    expect(find.byKey(const ValueKey('keymap-bottom')), findsNothing);
+    expect(find.byType(SearchBar), findsNothing);
+    expect(find.text('まだ適用した変更はありません。［適用］するとここに残り、Ctrl+Z で戻せます'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('履歴パネルを閉じる'));
+    await settle(tester, 8);
+    expect(find.byKey(const ValueKey('keymap-right')), findsNothing);
+    await _unmount(tester);
+  });
+
+  testWidgets('L 字: 履歴を開いたままキーを選ぶと詳細タブ、選択をやめると履歴が残る。閉じていたら閉じる', (tester) async {
+    await connectedApp(tester, history: true);
+    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await settle(tester, 8);
+    await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+    await settle(tester, 8);
+    expect(find.text('選択中のキー'), findsOneWidget);
+    expect(find.byKey(const ValueKey('keymap-bottom')), findsOneWidget);
+
+    await tester.tap(find.text('選択をやめる'));
+    await settle(tester, 8);
+    expect(find.byKey(const ValueKey('keymap-bottom')), findsNothing);
+    expect(find.byKey(const ValueKey('keymap-right')), findsOneWidget);
+    expect(find.text('選択中のキー'), findsNothing);
+    expect(find.textContaining('まだ適用した変更はありません'), findsOneWidget);
+
+    // 履歴を閉じてから選んで、やめると閉じる
+    await tester.tap(find.byTooltip('履歴パネルを閉じる'));
+    await settle(tester, 8);
+    await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+    await settle(tester, 8);
+    await tester.tap(find.text('選択をやめる'));
+    await settle(tester, 8);
+    expect(find.byKey(const ValueKey('keymap-right')), findsNothing);
+    await _unmount(tester);
+  });
+
+  testWidgets('L 字: キー選択中にタブで履歴へ切り替えると、選択をやめても履歴が残る', (tester) async {
+    await connectedApp(tester, history: true);
+    await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+    await settle(tester, 8);
+    await tester.tap(find.text('履歴'));
+    await settle(tester);
+    expect(find.text('選択中のキー'), findsNothing);
+    await tester.tap(find.text('キーの詳細'));
+    await settle(tester);
+    await tester.tap(find.text('選択をやめる'));
+    await settle(tester, 8);
+    expect(find.byKey(const ValueKey('keymap-right')), findsOneWidget);
+    await _unmount(tester);
+  });
+
+  testWidgets('L 字: 履歴タブのホバーで配列図に差分が重なり、クリックで下書きとして開く', (tester) async {
+    final fake = await connectedApp(tester, history: true);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    await tester.tap(find.text('適用'));
+    await settle(tester);
+    await tester.tap(find.text('選択をやめる'));
+    await settle(tester, 8);
+    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await settle(tester, 8);
+
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.text('L0 R0C0 KC_A → KC_ESCAPE')));
+    await settle(tester, 3);
+    expect(find.byTooltip('(0, 0)  KC_A → KC_ESCAPE（履歴）'), findsOneWidget);
+    await mouse.moveTo(Offset.zero);
+    await settle(tester, 3);
+    expect(find.byTooltip('(0, 0)  KC_A → KC_ESCAPE（履歴）'), findsNothing);
+
+    await tester.tap(find.text('最初の状態').last);
+    await settle(tester);
+    expect(historyCalls(fake), contains(IpcMethods.historyUndo));
+    expect(find.byTooltip('(0, 0)  KC_A（未適用）'), findsOneWidget, reason: '最初の状態を下書きとして開いた');
+    await _unmount(tester);
+  });
+
+  for (final size in const [Size(880, 640), Size(1120, 760)]) {
+    testWidgets('L 字: ${size.width.toInt()}x${size.height.toInt()} で選択・履歴・選択中の履歴でも溢れない', (tester) async {
+      await connectedApp(tester, history: true);
+      await resize(tester, size);
+      await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+      await settle(tester, 8);
+      expect(find.byKey(const ValueKey('keymap-bottom')), findsOneWidget);
+      await tester.tap(find.text('履歴'));
+      await settle(tester, 8);
+      await tester.tap(find.text('キーの詳細'));
+      await settle(tester, 8);
+      await tester.tap(find.text('選択をやめる'));
+      await settle(tester, 8);
+      // 履歴タブへ切り替えていたので、右の部分は履歴のまま残る。閉じてから、履歴ボタンで開き直す
+      await tester.tap(find.byTooltip('履歴パネルを閉じる'));
+      await settle(tester, 8);
+      await tester.tap(find.byTooltip('履歴パネルを開く'));
+      await settle(tester, 8);
+      expect(tester.takeException(), isNull);
+      await _unmount(tester);
+    });
+  }
+
+  Future<void> layeredApp(WidgetTester tester, int layers, Size size) async {
+    final fake = FakeDaemon(
+      const KeyboardStatus(state: KeyboardState.connected, wireStatus: 'connected', keyboard: _kbInfo),
+      keymap: _layered(layers),
+    );
+    await _pumpApp(tester, () async => fake);
+    await resize(tester, size);
+  }
+
+  Finder layerTab(int i) => find.byKey(ValueKey('keymap-layer-$i'));
+  final applyBar = find.byKey(const ValueKey('keymap-apply-bar'));
+  final innerCorner = find.byKey(const ValueKey('keymap-inner-corner'));
+
+  void expectTabsBesideBar(WidgetTester tester, int layers) {
+    final bar = tester.getRect(applyBar);
+    for (var i = 0; i < layers; i++) {
+      final tab = tester.getRect(layerTab(i));
+      expect(tab.right, lessThanOrEqualTo(bar.left), reason: 'レイヤー $i が適用バーに重なる・切れる');
+      expect(tab.left, greaterThanOrEqualTo(0));
+      expect(layerTab(i).hitTestable(), findsOneWidget);
+    }
+    expect(bar.right, lessThanOrEqualTo(tester.getRect(find.byKey(const ValueKey('keymap-right'))).left));
+  }
+
+  for (final size in const [Size(880, 640), Size(1120, 760), Size(1232, 743)]) {
+    testWidgets('${size.width.toInt()}x${size.height.toInt()}: キー選択中も 4 レイヤーのタブが適用バーと重ならない', (tester) async {
+      await layeredApp(tester, 4, size);
+      await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+      await settle(tester, 8);
+      expectTabsBesideBar(tester, 4);
+      expect(tester.takeException(), isNull);
+
+      // 変更ありでも同じ。件数は必ず見える
+      final tabs = [for (var i = 0; i < 4; i++) tester.getRect(layerTab(i))];
+      await tester.tap(find.byTooltip('KC_C\n0x0006'));
+      await settle(tester, 8);
+      expectTabsBesideBar(tester, 4);
+      expect([for (var i = 0; i < 4; i++) tester.getRect(layerTab(i))], tabs, reason: '下書きの有無でタブは変わらない');
+      expect(find.descendant(of: applyBar, matching: find.textContaining('1 キー')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _unmount(tester);
+    });
+  }
+
+  testWidgets('狭いときのタブは数字だけで、Tooltip は「レイヤー n」', (tester) async {
+    await layeredApp(tester, 4, const Size(880, 640));
+    await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+    await settle(tester, 8);
+    expect(find.text('レイヤー 1'), findsNothing);
+    await tester.tap(find.byTooltip('レイヤー 1'));
+    await settle(tester);
+    expect(find.byTooltip('(0, 0)  KC_TRNS'), findsOneWidget);
+    await _unmount(tester);
+  });
+
+  testWidgets('880x640・文字 1.3 倍でも溢れない', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await layeredApp(tester, 4, const Size(880, 640));
+    await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+    await settle(tester, 8);
+    expectTabsBesideBar(tester, 4);
+    await tester.tap(find.byTooltip('KC_C\n0x0006'));
+    await settle(tester, 8);
+    expect(tester.takeException(), isNull);
+    await _unmount(tester);
+  });
+
+  testWidgets('レイヤーが多いときは横スクロールになり、選択中のタブが見える位置に残る', (tester) async {
+    await layeredApp(tester, 32, const Size(1232, 743));
+    await tester.ensureVisible(layerTab(31));
+    await settle(tester);
+    await tester.tap(layerTab(31));
+    await settle(tester);
+    await settle(tester);
+    // キーを選ぶと幅が縮む
+    await tester.tap(find.byTooltip('(0, 0)  KC_TRNS'));
+    await settle(tester, 8);
+    expect(layerTab(31).hitTestable(), findsOneWidget);
+    expect(tester.getRect(layerTab(31)).right, lessThanOrEqualTo(tester.getRect(applyBar).left));
+    expect(tester.takeException(), isNull);
+    await _unmount(tester);
+  });
+
+  testWidgets('下の格子は 1232x743 でタイルが 3 段以上完全に見え、検索語は消せる', (tester) async {
+    await layeredApp(tester, 4, const Size(1232, 743));
+    await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+    await settle(tester, 8);
+    final grid = find.byType(GridView);
+    final area = tester.getRect(grid);
+    final tiles = find.descendant(of: grid, matching: find.byType(Tooltip));
+    final rows = <double>{
+      for (var i = 0; i < tiles.evaluate().length; i++)
+        if (tester.getRect(tiles.at(i)).bottom <= area.bottom) tester.getRect(tiles.at(i)).top,
+    };
+    expect(rows.length, greaterThanOrEqualTo(3));
+
+    await tester.enterText(find.byType(SearchBar), 'escape');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byTooltip('KC_ESCAPE\n0x0029'), findsOneWidget);
+    await tester.tap(find.byTooltip('検索語を消す'));
+    await settle(tester);
+    expect(tester.widget<SearchBar>(find.byType(SearchBar)).controller!.text, isEmpty);
+    expect(find.byTooltip('KC_C\n0x0006'), findsOneWidget, reason: '分類の表示に戻る');
+    expect(tester.takeException(), isNull);
+    await _unmount(tester);
+  });
+
+  testWidgets('L 字: 内側の丸みはキー選択中だけある', (tester) async {
+    await connectedApp(tester, history: true);
+    expect(innerCorner, findsNothing);
+    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await settle(tester, 8);
+    expect(innerCorner, findsNothing, reason: '右だけ開いているときは描かない');
+    await tester.tap(find.byTooltip('(0, 0)  KC_A'));
+    await settle(tester, 8);
+    final corner = tester.getRect(innerCorner);
+    final right = tester.getRect(find.byKey(const ValueKey('keymap-right')));
+    final bottom = tester.getRect(find.byKey(const ValueKey('keymap-bottom')));
+    expect(corner.right, closeTo(right.left + 1, 0.01));
+    expect(corner.bottom, closeTo(bottom.top + 1, 0.01));
+    expect(corner.width, closeTo(33, 0.5));
+    await tester.tap(find.text('選択をやめる'));
+    await settle(tester, 8);
+    expect(innerCorner, findsNothing);
     await _unmount(tester);
   });
 
