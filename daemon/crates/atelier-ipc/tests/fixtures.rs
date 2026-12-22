@@ -90,6 +90,9 @@ fn responses_round_trip_and_match_request_types() {
                         typed_round_trip::<ApprovalResolved>(result)
                     }
                     METHOD_AUDIT_LIST => typed_round_trip::<AuditListResult>(result),
+                    METHOD_BUNDLE_EXPORT => typed_round_trip::<BundleExportResult>(result),
+                    METHOD_BUNDLE_INSPECT => typed_round_trip::<BundleInspectResult>(result),
+                    METHOD_BUNDLE_IMPORT => typed_round_trip::<BundleImportResult>(result),
                     other => panic!("未知の method: {other}"),
                 }
             }

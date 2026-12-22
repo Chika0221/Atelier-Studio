@@ -103,6 +103,7 @@ impl App {
                     | Request::MacroTest(_)
                     | Request::ActionPlan(_)
                     | Request::ActionApply(_)
+                    | Request::BundleImport(_)
             )
         {
             conn.respond(Response::err(

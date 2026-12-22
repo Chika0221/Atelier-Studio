@@ -361,9 +361,17 @@ impl App {
             | Request::ActionList
             | Request::ActionGet(_)
             | Request::ActionPlan(_)
-            | Request::ActionApply(_)) => {
+            | Request::ActionApply(_)
+            | Request::BundleExport(_)
+            | Request::BundleInspect(_)
+            | Request::BundleImport(_)) => {
                 let method = req.method();
-                let writes = matches!(req, Request::MacroApply(_) | Request::ActionApply(_));
+                let writes = matches!(
+                    req,
+                    Request::MacroApply(_)
+                        | Request::ActionApply(_)
+                        | Request::BundleImport(_)
+                );
                 let result = match self.macros.as_mut() {
                     Some(m) => m.handle(req),
                     None => Err(ErrorBody::new(ErrorCode::Internal, "マクロは使えません")),

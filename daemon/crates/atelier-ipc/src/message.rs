@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 pub use crate::agent::*;
+pub use crate::bundle::*;
 pub use crate::history::*;
 pub use crate::macros::*;
 
@@ -405,6 +406,9 @@ pub const METHOD_APPROVAL_LIST: &str = "approval.list";
 pub const METHOD_APPROVAL_APPROVE: &str = "approval.approve";
 pub const METHOD_APPROVAL_REJECT: &str = "approval.reject";
 pub const METHOD_AUDIT_LIST: &str = "audit.list";
+pub const METHOD_BUNDLE_EXPORT: &str = "bundle.export";
+pub const METHOD_BUNDLE_INSPECT: &str = "bundle.inspect";
+pub const METHOD_BUNDLE_IMPORT: &str = "bundle.import";
 
 /// 要求（§4）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,6 +440,9 @@ pub enum Request {
     ApprovalApprove(ApprovalIdParams),
     ApprovalReject(ApprovalIdParams),
     AuditList(AuditListParams),
+    BundleExport(BundleExportParams),
+    BundleInspect(BundlePackParams),
+    BundleImport(BundleImportParams),
 }
 
 impl Request {
@@ -468,6 +475,9 @@ impl Request {
             Self::ApprovalApprove(_) => METHOD_APPROVAL_APPROVE,
             Self::ApprovalReject(_) => METHOD_APPROVAL_REJECT,
             Self::AuditList(_) => METHOD_AUDIT_LIST,
+            Self::BundleExport(_) => METHOD_BUNDLE_EXPORT,
+            Self::BundleInspect(_) => METHOD_BUNDLE_INSPECT,
+            Self::BundleImport(_) => METHOD_BUNDLE_IMPORT,
         }
     }
 
@@ -486,6 +496,9 @@ impl Request {
             Self::HistoryUndoNow(p) | Self::HistoryRedoNow(p) => serde_json::to_value(p).expect("serialize"),
             Self::ApprovalApprove(p) | Self::ApprovalReject(p) => serde_json::to_value(p).expect("serialize"),
             Self::AuditList(p) => serde_json::to_value(p).expect("serialize"),
+            Self::BundleExport(p) => serde_json::to_value(p).expect("serialize"),
+            Self::BundleInspect(p) => serde_json::to_value(p).expect("serialize"),
+            Self::BundleImport(p) => serde_json::to_value(p).expect("serialize"),
             _ => Value::Object(Map::new()),
         }
     }
@@ -524,6 +537,9 @@ impl Request {
             METHOD_APPROVAL_APPROVE => Self::ApprovalApprove(parse(params)?),
             METHOD_APPROVAL_REJECT => Self::ApprovalReject(parse(params)?),
             METHOD_AUDIT_LIST => Self::AuditList(parse(params)?),
+            METHOD_BUNDLE_EXPORT => Self::BundleExport(parse(params)?),
+            METHOD_BUNDLE_INSPECT => Self::BundleInspect(parse(params)?),
+            METHOD_BUNDLE_IMPORT => Self::BundleImport(parse(params)?),
             other => {
                 return Err(ErrorBody::new(
                     ErrorCode::UnknownMethod,

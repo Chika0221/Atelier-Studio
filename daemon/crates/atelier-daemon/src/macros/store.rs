@@ -155,6 +155,11 @@ impl Store {
         ids
     }
 
+    /// その ID のマクロのファイルがあるか（読めなくても、あれば `true`）。
+    pub fn macro_exists(&self, id: &str) -> bool {
+        is_valid_id(id) && std::fs::symlink_metadata(self.macro_path(id)).is_ok()
+    }
+
     /// `.atmacro` の中身。無ければ `None`。
     pub fn read_macro(&self, id: &str) -> std::io::Result<Option<Vec<u8>>> {
         if !is_valid_id(id) {
@@ -197,6 +202,11 @@ impl Store {
             .collect();
         ids.sort();
         ids
+    }
+
+    /// その ID のアクションのディレクトリ（シンボリックリンクを含む）があるか。
+    pub fn action_exists(&self, id: &str) -> bool {
+        is_valid_id(id) && std::fs::symlink_metadata(self.action_dir(id)).is_ok()
     }
 
     /// アクションのディレクトリを全部読む。ディレクトリが無ければ `None`。

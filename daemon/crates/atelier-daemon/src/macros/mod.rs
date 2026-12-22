@@ -11,6 +11,7 @@
 //!
 //! `plan_id` なしで書く口は作らない。
 
+pub mod bundle;
 pub mod exec;
 pub mod store;
 
@@ -318,6 +319,9 @@ impl MacroService {
             Request::ActionGet(p) => to_value(&self.get_action(&p.id)?),
             Request::ActionPlan(p) => to_value(&self.plan_action(p)?),
             Request::ActionApply(p) => to_value(&self.apply_action(&p.plan_id)?),
+            Request::BundleExport(p) => to_value(&self.export_bundle(p)?),
+            Request::BundleInspect(p) => to_value(&self.inspect_bundle(&p.pack)?),
+            Request::BundleImport(p) => to_value(&self.import_bundle(p)?),
             Request::MacroTest(_) => Err(err(
                 ErrorCode::Internal,
                 "macro.test は MacroService::test で受けます",

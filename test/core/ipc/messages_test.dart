@@ -44,6 +44,9 @@ void main() {
         IpcMethods.keymapApply => ApplyParams.fromJson(req.params).toJson(),
         IpcMethods.macroPlan => MacroPlanParams.fromJson(req.params).toJson(),
         IpcMethods.actionPlan => ActionPlanParams.fromJson(req.params).toJson(),
+        IpcMethods.bundleExport => BundleExportParams.fromJson(req.params).toJson(),
+        IpcMethods.bundleInspect => BundleInspectParams.fromJson(req.params).toJson(),
+        IpcMethods.bundleImport => BundleImportParams.fromJson(req.params).toJson(),
         _ => req.params,
       };
       final out = IpcRequest(id: req.id, method: req.method, params: params).toJson();
@@ -99,6 +102,9 @@ void main() {
         IpcMethods.approvalList => ApprovalListResult.fromJson(result).toJson(),
         IpcMethods.approvalApprove || IpcMethods.approvalReject => ApprovalResolved.fromJson(result).toJson(),
         IpcMethods.auditList => AuditListResult.fromJson(result).toJson(),
+        IpcMethods.bundleExport => BundleExportResult.fromJson(result).toJson(),
+        IpcMethods.bundleInspect => BundleInspectResult.fromJson(result).toJson(),
+        IpcMethods.bundleImport => BundleImportResult.fromJson(result).toJson(),
         final m => fail('id ${resp.id} の要求（$m）が requests.jsonl にありません'),
       };
       expect(_deepEq(_reencode(typed), result), isTrue, reason: '$line');

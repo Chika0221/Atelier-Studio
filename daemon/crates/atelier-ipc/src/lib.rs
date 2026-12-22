@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod auth;
+pub mod bundle;
 pub mod history;
 pub mod macros;
 pub mod message;

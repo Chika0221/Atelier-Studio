@@ -169,3 +169,23 @@ fn request_before_hello_is_unauthorized() {
     assert!(c.recv().is_none());
     assert!(rx.try_recv().is_err(), "未認証の要求は本体へ渡さない");
 }
+
+#[test]
+fn authenticated_line_limit_fits_an_atpack_but_pre_hello_stays_small() {
+    // 認証前は 1 MiB まで（超えたら切断）
+    let (port, _rx, _b) = start();
+    let mut c = Client::connect(port);
+    let pad = "x".repeat(2 * 1024 * 1024);
+    let _ = c.w.write_all(
+        format!("{{\"id\":1,\"method\":\"hello\",\"params\":{{\"pad\":\"{pad}\"}}}}\n").as_bytes(),
+    );
+    assert!(c.recv().is_none(), "認証前の長すぎる行は切断される");
+
+    // 認証後は 2 MiB の行（.atpack 並み）も受けて本体へ渡す
+    let (port, rx, _b) = start();
+    let mut c = Client::connect(port);
+    c.hello(TOKEN, 1);
+    c.send(json!({"id":2,"method":"bundle.inspect","params":{"pack":{"format":1,"pad":pad}}}));
+    let inc = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(inc.request, Request::BundleInspect(_)));
+}
