@@ -39,6 +39,10 @@ class MacroRepository {
   Future<ActionApplyResult> applyAction(String planId) async =>
       ActionApplyResult.fromJson(await _call(IpcMethods.actionApply, {'plan_id': planId}));
 
+  /// ユーザー定義アクションのひな形を作る（§4.31）。未承認で作られ、承認は plan → apply を通る。
+  Future<ActionCreateResult> createAction(ActionCreateParams params) async =>
+      ActionCreateResult.fromJson(await _call(IpcMethods.actionCreate, params.toJson()));
+
   // --- インポート・エクスポート（§4.28〜§4.30） ---
 
   /// 保存済みのマクロ・アクションから `.atpack` の中身を作る（デーモンは書かない）。
