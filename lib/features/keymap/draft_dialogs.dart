@@ -20,26 +20,35 @@ void showApplyOutcome(ScaffoldMessengerState messenger, ApplyOutcome outcome, Co
   );
 }
 
-/// 下書きを捨ててよいか（`Esc`）。
-Future<bool> confirmDiscard(BuildContext context, int count) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      icon: const Icon(Icons.delete_sweep_rounded),
-      title: const Text('下書きを破棄しますか？'),
-      content: Text('未適用の $count キーの変更を捨てます。キーボードには何も書き込みません。'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('破棄')),
-      ],
+/// 下書きを確認なしで破棄・置き換えたあとに出す、［元に戻す］付きのトースト。
+///
+/// ［元に戻す］は画面（Widget）が破棄されたあとでも押せるので、`ref` / `context` ではなく
+/// 呼び出し時に取っておいた [messenger] と [container] だけを使う。
+void showDraftUndoToast(
+  ScaffoldMessengerState messenger,
+  ProviderContainer container,
+  String message,
+  KeymapDraftSnapshot snapshot,
+) {
+  // 直前のトースト（適用の結果など）の後ろに並ばせず、すぐ見せる
+  messenger.hideCurrentSnackBar();
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(message),
+      action: SnackBarAction(
+        label: '元に戻す',
+        onPressed: () {
+          final failure = container.read(keymapControllerProvider.notifier).restoreDraft(snapshot);
+          if (failure != null) messenger.showSnackBar(SnackBar(content: Text(failure)));
+        },
+      ),
     ),
   );
-  return ok == true;
 }
 
 enum _LeaveChoice { apply, discard }
 
-/// 下書きを持ったまま画面を離れる・ウィンドウを閉じるときに「適用 / 破棄 / キャンセル」を聞く。
+/// 下書きを持ったままウィンドウを閉じるときに「適用 / 破棄 / キャンセル」を聞く（画面の移動では聞かない）。
 ///
 /// 離れてよければ `true`（下書きが無い・適用できた・破棄した）。
 Future<bool> guardKeymapDraft(BuildContext context, WidgetRef ref) async {

@@ -143,6 +143,16 @@ class ApplyOutcome {
   final String message;
 }
 
+/// 破棄・置き換えの前の下書き。［元に戻す］で [KeymapController.restoreDraft] に渡す。
+///
+/// どのキーボードの下書きか（[uid]）も覚えておき、別のキーボードには戻さない。
+class KeymapDraftSnapshot {
+  const KeymapDraftSnapshot._(this.draft, this.uid);
+
+  final KeymapDraft draft;
+  final String? uid;
+}
+
 /// キーマップ画面の状態を持つ。正はキーボードの EEPROM なので、
 /// 繋がったとき・Vialモードを抜けたとき・書き込みが食い違ったときに読み直す（上位仕様 6.3）。
 ///
@@ -355,13 +365,15 @@ class KeymapController extends Notifier<KeymapViewState> {
   /// 適用済みの履歴の位置 `pos` の状態を下書きとして開く（履歴パネルのクリック・Ctrl+Z の続き）。
   ///
   /// デーモンは書き込まず、照合のうえ状態を返す（ipc.md §4.19〜§4.21）。現在地なら下書きを空に戻すだけ。
-  /// 呼ぶ側は、手で変えた下書きを捨ててよいか先に確かめること。
-  Future<void> openHistory(int pos) async {
+  /// 手で変えた下書きを置き換えたときは、呼ぶ側が［元に戻す］用に [snapshotDraft] を先に取っておく。
+  ///
+  /// 下書きを置き換えたら `true`。開けなかったときは下書きに触れず `false`。
+  Future<bool> openHistory(int pos) async {
     final repo = _repo, d = state.draft, h = state.history;
-    if (repo == null || d == null || h == null || state.historyBusy || !state.editable) return;
+    if (repo == null || d == null || h == null || state.historyBusy || !state.editable) return false;
     if (pos == h.cursor) {
       state = state.copyWith(draft: d.discard(), conflicts: const []);
-      return;
+      return true;
     }
     final from = state.historyFrom ?? h.cursor;
     // 現在地から1つ動くだけなら undo / redo（デーモンの現在地が基準）、それ以外は goto
@@ -376,11 +388,12 @@ class KeymapController extends Notifier<KeymapViewState> {
       // 照合で外部変更が記録された = 実機が読み込んだときと違う。読み直してから下書きを作る
       if (r.external != null) await load(detectConflicts: false);
       final base = state.draft?.base;
-      if (base == null) return;
+      if (base == null) return false;
       state = state.copyWith(draft: KeymapDraft(base).withHistoryJump(r.cursor, r.keymap), conflicts: const []);
       if (r.external != null) {
         _notify('キーボードが外で変更されていたので、外部変更として履歴に記録しました');
       }
+      return true;
     } on IpcError catch (e) {
       _notify(switch (e.code) {
         IpcError.notFound => '履歴が変わったため開けませんでした。もう一度お試しください',
@@ -389,8 +402,10 @@ class KeymapController extends Notifier<KeymapViewState> {
         _ => e.message,
       });
       unawaited(refreshHistory());
+      return false;
     } catch (e) {
       _notify('$e');
+      return false;
     } finally {
       state = state.copyWith(historyBusy: false);
     }
@@ -406,8 +421,7 @@ class KeymapController extends Notifier<KeymapViewState> {
       _notify('その変更はもう履歴にありません');
       return false;
     }
-    await openHistory(prev);
-    return true;
+    return openHistory(prev);
   }
 
   /// 履歴の項目で変わったキー全部（ホバーの重ね表示用。一度読んだら覚えておく）。
@@ -426,6 +440,32 @@ class KeymapController extends Notifier<KeymapViewState> {
     } catch (_) {
       return null;
     }
+  }
+
+  /// 今の下書きの写し。空・無ければ `null`（［元に戻す］で戻すものが無い）。
+  KeymapDraftSnapshot? snapshotDraft() {
+    final d = state.draft;
+    if (d == null || d.isEmpty) return null;
+    return KeymapDraftSnapshot._(d, _draftUid);
+  }
+
+  /// 破棄・置き換えた下書き [s] を戻す。戻せたら `null`、戻さなかったときはその理由（画面に出す文）。
+  ///
+  /// 下書きに戻すだけで、キーボードへは書き込まない。
+  /// - 適用中・履歴を開いている最中・別のキーボード（未接続を含む）・新しい下書きができているときは戻さない
+  /// - 破棄した後に実機の値が変わっていたら、今の実機の上に載せ直し、食い違ったキーは競合として聞く
+  String? restoreDraft(KeymapDraftSnapshot s) {
+    final cur = state.draft;
+    if (cur == null) return 'キーマップを読み込めていないため、下書きを元に戻せませんでした';
+    if (state.applying || state.historyBusy) return '処理中のため、下書きを元に戻せませんでした';
+    if (_uid == null || _uid != s.uid || _draftUid != s.uid) {
+      return 'キーボードが替わった（または未接続）ため、下書きを元に戻せませんでした';
+    }
+    // 破棄の直後（空）か、履歴から開いただけ（手で変えていない）の下書きなら置き換えてよい
+    if (!(cur.isEmpty || cur.isPureJump)) return '新しい下書きがあるため、元に戻しませんでした';
+    final r = s.draft.rebase(cur.base);
+    state = state.copyWith(draft: r.draft, conflicts: r.conflicts);
+    return null;
   }
 
   /// 下書きを捨てる。

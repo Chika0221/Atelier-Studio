@@ -1,6 +1,7 @@
 // 偽のデーモン（DaemonApi）で、接続状態ごとの表示と「キーを選ぶ → キーコードを選ぶ（下書き）→ ［適用］」を確かめる。
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:atelier_studio/app/studio_app.dart';
 import 'package:atelier_studio/core/ipc/connection_file.dart';
@@ -407,7 +408,7 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('Esc で確認してから下書きを捨てる', (tester) async {
+  testWidgets('Esc は確認なしで下書きを破棄し、トーストの［元に戻す］で下書きに戻せる（書き込みは起きない）', (tester) async {
     final fake = await connectedApp(tester);
     await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
     await tester.tap(find.byTooltip('(0, 1)  KC_B'));
@@ -415,12 +416,124 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester, 3);
-    expect(find.text('下書きを破棄しますか？'), findsOneWidget);
-    await tester.tap(find.text('破棄').last);
-    await settle(tester, 3);
+    expect(find.text('下書きを破棄しますか？'), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('1 キーの下書きを破棄しました'), findsOneWidget);
     expect(find.byTooltip('(0, 0)  KC_A'), findsOneWidget);
     expect(find.textContaining('未適用 '), findsNothing);
+
+    await tester.tap(find.text('元に戻す'));
+    await settle(tester, 3);
+    expect(find.byTooltip('(0, 0)  KC_ESCAPE（未適用）'), findsOneWidget);
+    expect(find.text('未適用 1 キー'), findsOneWidget);
     expect(writes(fake), isEmpty);
+    await _unmount(tester);
+  });
+
+  testWidgets('破棄後に実機の値が変わっていたら、今の実機に載せ直して競合として聞く', (tester) async {
+    final fake = await connectedApp(tester);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    await pick(tester, '(0, 1)  KC_B', 'KC_C', 'KC_C\n0x0006');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester, 3);
+
+    // 破棄している間に (0,0) が外で G に、(0,1) は同じ C に変わった
+    fake.keymap = fake.keymap!.withKey(0, 0, 0, 0x0A).withKey(0, 0, 1, 0x06);
+    fake.emit(const KeymapChangedEvent(KeyChanged(layer: 0, row: 0, col: 0, keycode: 0x0A)));
+    fake.emit(const KeymapChangedEvent(KeyChanged(layer: 0, row: 0, col: 1, keycode: 0x06)));
+    await settle(tester, 3);
+    expect(find.text('先に変更されています'), findsNothing);
+
+    await tester.tap(find.text('元に戻す'));
+    await settle(tester, 3);
+    expect(find.text('先に変更されています'), findsOneWidget);
+    await tester.tap(find.text('下書きを残す'));
+    await settle(tester, 3);
+    // 今の実機（0,0 = G）の上に載せ直す。0,1 は実機が同じ値になったので差分から消える
+    expect(find.byTooltip('(0, 0)  KC_ESCAPE（未適用）'), findsOneWidget);
+    expect(find.byTooltip('(0, 1)  KC_C'), findsOneWidget);
+    expect(find.text('未適用 1 キー'), findsOneWidget);
+    await tester.tap(find.text('適用'));
+    await settle(tester);
+    expect(writes(fake).single.$2['changes'], [
+      {'layer': 0, 'row': 0, 'col': 0, 'keycode': 0x29, 'expected': 0x0A},
+    ]);
+    await _unmount(tester);
+  });
+
+  testWidgets('破棄後にキーボードが別の UID に替わったら、［元に戻す］で復元しない', (tester) async {
+    final fake = await connectedApp(tester);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester, 3);
+
+    const other = KeyboardInfo(
+      name: 'Other',
+      vendorId: 0xFEED,
+      productId: 2,
+      path: '/dev/hidraw8',
+      viaProtocol: 9,
+      vialProtocol: 6,
+      keyboardUid: 'aaaaaaaaaaaaaaaa',
+    );
+    fake.emit(
+      const KeyboardChanged(KeyboardStatus(state: KeyboardState.connected, wireStatus: 'connected', keyboard: other)),
+    );
+    await settle(tester, 8);
+    await tester.tap(find.text('元に戻す'));
+    await settle(tester, 3);
+    expect(find.textContaining('キーボードが替わった'), findsOneWidget);
+    expect(find.textContaining('未適用 '), findsNothing);
+    expect(writes(fake), isEmpty);
+    await _unmount(tester);
+  });
+
+  testWidgets('破棄後にキーボードが抜けていたら、［元に戻す］で復元しない', (tester) async {
+    final fake = await connectedApp(tester);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester, 3);
+
+    fake.emit(const KeyboardChanged(KeyboardStatus(state: KeyboardState.notFound, wireStatus: 'not_found')));
+    await settle(tester);
+    await tester.tap(find.text('元に戻す'));
+    await settle(tester, 3);
+    expect(find.textContaining('未接続'), findsWidgets);
+    expect(find.textContaining('未適用 '), findsNothing);
+    await _unmount(tester);
+  });
+
+  testWidgets('破棄後に新しい下書きを作っていたら、［元に戻す］で黙って上書きしない', (tester) async {
+    final fake = await connectedApp(tester);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester, 3);
+    await pick(tester, '(0, 1)  KC_B', 'KC_C', 'KC_C\n0x0006');
+
+    await tester.tap(find.text('元に戻す'));
+    await settle(tester, 3);
+    expect(find.textContaining('新しい下書きがある'), findsOneWidget);
+    expect(find.byTooltip('(0, 1)  KC_C（未適用）'), findsOneWidget);
+    expect(find.byTooltip('(0, 0)  KC_A'), findsOneWidget);
+    expect(writes(fake), isEmpty);
+    await _unmount(tester);
+  });
+
+  testWidgets('他の画面へ移ったあとにトーストの［元に戻す］を押しても例外にならず、戻ると下書きが見える', (tester) async {
+    await connectedApp(tester);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester, 3);
+
+    await tester.tap(find.text('診断'));
+    await settle(tester, 4);
+    await tester.tap(find.text('元に戻す'));
+    await settle(tester, 3);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.descendant(of: find.byType(NavigationRail), matching: find.text('キーマップ')));
+    await settle(tester, 4);
+    expect(find.byTooltip('(0, 0)  KC_ESCAPE（未適用）'), findsOneWidget);
     await _unmount(tester);
   });
 
@@ -487,24 +600,65 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('下書きを持ったまま他の画面へ移ろうとしたら聞く', (tester) async {
+  testWidgets('下書きを持ったまま他の画面へ移ってもダイアログは出ず、戻ると下書きがそのまま見えて適用できる', (tester) async {
     final fake = await connectedApp(tester);
     await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
 
     await tester.tap(find.text('診断'));
     await settle(tester, 3);
-    expect(find.text('未適用の変更があります'), findsOneWidget);
-    await tester.tap(find.text('キャンセル'));
-    await settle(tester, 3);
-    expect(find.text('未適用 1 キー'), findsOneWidget);
+    expect(find.text('未適用の変更があります'), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
 
-    await tester.tap(find.text('診断'));
-    await settle(tester, 3);
-    await tester.tap(find.widgetWithText(FilledButton, '適用').last);
+    await tester.tap(find.descendant(of: find.byType(NavigationRail), matching: find.text('キーマップ')));
+    await settle(tester, 4);
+    expect(find.text('未適用 1 キー'), findsOneWidget);
+    expect(find.byTooltip('(0, 0)  KC_ESCAPE（未適用）'), findsOneWidget);
+
+    await tester.tap(find.text('適用'));
     await settle(tester);
     expect(writes(fake).length, 1);
     expect(find.text('未適用 1 キー'), findsNothing);
-    expect(find.text('未適用の変更があります'), findsNothing);
+    await _unmount(tester);
+  });
+
+  testWidgets('別の画面にいる間に競合が起きたら、戻ったときに競合ダイアログが出る', (tester) async {
+    final fake = await connectedApp(tester);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    await tester.tap(find.text('診断'));
+    await settle(tester, 12);
+
+    fake.keymap = fake.keymap!.withKey(0, 0, 0, 0x07);
+    fake.emit(const KeymapChangedEvent(KeyChanged(layer: 0, row: 0, col: 0, keycode: 0x07)));
+    await settle(tester, 3);
+    expect(find.text('先に変更されています'), findsNothing);
+
+    await tester.tap(find.descendant(of: find.byType(NavigationRail), matching: find.text('キーマップ')));
+    await settle(tester, 6);
+    expect(find.text('先に変更されています'), findsOneWidget);
+    await tester.tap(find.text('下書きを残す'));
+    await settle(tester, 3);
+    expect(find.byTooltip('(0, 0)  KC_ESCAPE（未適用）'), findsOneWidget);
+    await _unmount(tester);
+  });
+
+  testWidgets('アプリを閉じるときは、下書きがあれば「適用 / 破棄 / キャンセル」を聞く（残してある確認）', (tester) async {
+    final fake = await connectedApp(tester);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+
+    final response = tester.binding.handleRequestAppExit();
+    await settle(tester, 3);
+    expect(find.text('未適用の変更があります'), findsOneWidget);
+    await tester.tap(find.text('キャンセル'));
+    await settle(tester, 3);
+    expect(await response, ui.AppExitResponse.cancel);
+    expect(find.text('未適用 1 キー'), findsOneWidget);
+
+    final response2 = tester.binding.handleRequestAppExit();
+    await settle(tester, 3);
+    await tester.tap(find.widgetWithText(FilledButton, '適用').last);
+    await settle(tester);
+    expect(await response2, ui.AppExitResponse.exit);
+    expect(writes(fake).length, 1);
     await _unmount(tester);
   });
 
@@ -569,6 +723,52 @@ void main() {
     expect(writes(fake).last.$2['history_goto'], 1);
     expect(fake.cursor, 1);
     expect(fake._history.length, 2, reason: 'Redo 側は残る');
+    await _unmount(tester);
+  });
+
+  Future<FakeDaemon> twoAppliedThenHandEdit(WidgetTester tester) async {
+    final fake = await connectedApp(tester, history: true);
+    await pick(tester, '(0, 0)  KC_A', 'escape', 'KC_ESCAPE\n0x0029');
+    await tester.tap(find.text('適用'));
+    await settle(tester);
+    await pick(tester, '(0, 1)  KC_B', 'KC_C', 'KC_C\n0x0006');
+    await tester.tap(find.text('適用'));
+    await settle(tester);
+    // 手で変えた下書き
+    await pick(tester, '(0, 0)  KC_ESCAPE', 'KC_D', 'KC_D\n0x0007');
+    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await settle(tester);
+    return fake;
+  }
+
+  testWidgets('手で変えた下書きがあるまま履歴の時点を開くと、確認なしで置き換え、［元に戻す］で下書きに戻せる', (tester) async {
+    final fake = await twoAppliedThenHandEdit(tester);
+    expect(find.text('未適用 1 キー'), findsOneWidget);
+
+    await tester.tap(find.text('L0 R0C0 KC_A → KC_ESCAPE'));
+    await settle(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('手で変えた 1 キーの下書きを置き換えました'), findsOneWidget);
+    expect(find.byTooltip('(0, 1)  KC_B（未適用）'), findsOneWidget);
+
+    await tester.tap(find.text('元に戻す'));
+    await settle(tester);
+    expect(find.byTooltip('(0, 0)  KC_D（未適用）'), findsOneWidget);
+    expect(find.byTooltip('(0, 1)  KC_C'), findsOneWidget);
+    expect(writes(fake).length, 2, reason: '書き込みは起きない');
+    await _unmount(tester);
+  });
+
+  testWidgets('履歴の時点を開けなかったら、下書きを失わず置き換えのトーストも出さない', (tester) async {
+    final fake = await twoAppliedThenHandEdit(tester);
+    fake.historyEnabled = false;
+
+    await tester.tap(find.text('L0 R0C0 KC_A → KC_ESCAPE'));
+    await settle(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.textContaining('置き換えました'), findsNothing);
+    expect(find.byTooltip('(0, 0)  KC_D（未適用）'), findsOneWidget);
+    expect(find.text('未適用 1 キー'), findsOneWidget);
     await _unmount(tester);
   });
 

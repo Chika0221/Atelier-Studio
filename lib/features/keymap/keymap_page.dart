@@ -20,7 +20,7 @@ import 'widgets/keyboard_view.dart';
 
 /// ③ キーマップ画面: レイヤーごとの配列図、キーを選んでキーコードを選ぶと下書きに入り、［適用］でまとめて書き込む。
 ///
-/// ショートカット（上位仕様 7.3.2）: `Ctrl+S` 適用 / `Esc` 下書きの破棄（確認あり）/
+/// ショートカット（上位仕様 7.3.2）: `Ctrl+S` 適用 / `Esc` 下書きの破棄（確認なし。トーストの［元に戻す］で戻せる）/
 /// `Ctrl+Z` 戻す / `Ctrl+Shift+Z`・`Ctrl+Y` やり直す。戻す・やり直すは下書きの中を辿り、尽きたら適用済みの履歴へ続く
 /// （履歴の時点を下書きとして開くだけで、書き込みは［適用］まで起きない）。
 ///
@@ -44,6 +44,17 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
   final _focus = FocusNode(debugLabel: 'keymap');
   bool _askingConflict = false;
 
+  @override
+  void initState() {
+    super.initState();
+    // 他の画面にいる間に競合ができていたら、戻ったときに聞く（listen は変化したときしか呼ばれない）
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final st = ref.read(keymapControllerProvider);
+      if (st.conflicts.isNotEmpty && st.data != null) _askConflicts(st.conflicts, st.data!.keycodeVersion);
+    });
+  }
+
   /// 履歴パネルを開いているか（既定は畳む）。
   bool _historyOpen = false;
 
@@ -64,27 +75,38 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     showApplyOutcome(messenger, outcome, iconColor);
   }
 
-  Future<void> _discard() async {
+  /// 下書きを確認なしで破棄し、［元に戻す］付きのトーストで知らせる。
+  void _discard() {
     final st = ref.read(keymapControllerProvider);
     final draft = st.draft;
     if (draft == null || draft.isEmpty || st.applying) return;
-    if (await confirmDiscard(context, draft.count)) {
-      ref.read(keymapControllerProvider.notifier).discard();
+    final ctrl = ref.read(keymapControllerProvider.notifier);
+    final snapshot = ctrl.snapshotDraft();
+    ctrl.discard();
+    if (snapshot != null) {
+      showDraftUndoToast(
+        ScaffoldMessenger.of(context),
+        ProviderScope.containerOf(context),
+        '${draft.count} キーの下書きを破棄しました',
+        snapshot,
+      );
     }
     _focus.requestFocus();
   }
 
-  /// 履歴の時点を下書きとして開く。手で変えた下書きがあれば、捨ててよいか先に聞く。
+  /// 履歴の時点を下書きとして開く。手で変えた下書きを置き換えたときだけ、［元に戻す］付きのトーストを出す。
   Future<void> _openHistory(int pos) async {
+    final ctrl = ref.read(keymapControllerProvider.notifier);
     final draft = ref.read(keymapControllerProvider).draft;
-    if (draft != null && draft.isNotEmpty && !draft.isPureJump) {
-      if (!await confirmDiscard(context, draft.count)) {
-        _focus.requestFocus();
-        return;
-      }
+    final replaced = draft != null && draft.isNotEmpty && !draft.isPureJump;
+    final snapshot = replaced ? ctrl.snapshotDraft() : null;
+    final messenger = ScaffoldMessenger.of(context);
+    final container = ProviderScope.containerOf(context);
+    final ok = await ctrl.openHistory(pos);
+    if (ok && snapshot != null) {
+      showDraftUndoToast(messenger, container, '手で変えた ${draft!.count} キーの下書きを置き換えました', snapshot);
     }
-    await ref.read(keymapControllerProvider.notifier).openHistory(pos);
-    _focus.requestFocus();
+    if (mounted) _focus.requestFocus();
   }
 
   Future<void> _onHover(HistorySummary? entry) async {
