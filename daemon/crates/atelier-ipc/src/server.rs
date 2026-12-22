@@ -20,8 +20,10 @@ use crate::message::{
     Caller, DecodedRequest, ErrorBody, ErrorCode, Event, HelloResult, Request, Response, decode_request,
 };
 
-/// 1 行の上限（壊れたクライアントでメモリを食わないため）。
+/// 認証前（`hello` まで）の 1 行の上限（壊れたクライアントでメモリを食わないため）。
 const MAX_LINE: u64 = 1024 * 1024;
+/// 認証後の 1 行の上限。`.atpack`（最大 32 MiB。ipc.md §4.28）を `bundle.inspect` / `bundle.import` で運べる大きさ。
+const MAX_LINE_AUTHED: u64 = 40 * 1024 * 1024;
 
 /// サーバーの設定。
 #[derive(Debug, Clone)]
@@ -177,12 +179,12 @@ fn spawn_writer(mut stream: TcpStream, rx: Receiver<String>) {
 }
 
 /// 1 行読む。EOF なら `None`。
-fn read_line(reader: &mut impl BufRead) -> Option<String> {
+fn read_line(reader: &mut impl BufRead, max: u64) -> Option<String> {
     let mut buf = Vec::new();
-    match reader.by_ref().take(MAX_LINE).read_until(b'\n', &mut buf) {
+    match reader.by_ref().take(max).read_until(b'\n', &mut buf) {
         Ok(0) | Err(_) => None,
         Ok(_) => {
-            if buf.last() != Some(&b'\n') && buf.len() as u64 >= MAX_LINE {
+            if buf.last() != Some(&b'\n') && buf.len() as u64 >= max {
                 log::warn!("IPC: 1 行が長すぎるので切断します");
                 return None;
             }
@@ -216,7 +218,7 @@ fn handle_connection(
     let mut authed = false;
     let mut caller = Caller::default();
 
-    while let Some(line) = read_line(&mut reader) {
+    while let Some(line) = read_line(&mut reader, if authed { MAX_LINE_AUTHED } else { MAX_LINE }) {
         if line.trim().is_empty() {
             continue;
         }

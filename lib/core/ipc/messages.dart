@@ -1185,6 +1185,195 @@ class ActionApplyResult {
   Map<String, Object?> toJson() => {'op': op, 'id': id, 'status': status};
 }
 
+/// §4.28 `bundle.export` / §4.30 `bundle.import` の `kind`。
+abstract final class BundleKind {
+  static const macro = 'macro';
+  static const action = 'action';
+}
+
+/// §4.28 `bundle.export` の params。
+class BundleExportParams {
+  const BundleExportParams({required this.kind, required this.id});
+  final String kind;
+  final String id;
+  factory BundleExportParams.fromJson(Map<String, Object?> j) =>
+      BundleExportParams(kind: j['kind'] as String, id: j['id'] as String);
+  Map<String, Object?> toJson() => {'kind': kind, 'id': id};
+}
+
+/// §4.28 `bundle.export` の result。`pack` は `.atpack` の中身そのまま（GUI が JSON にしてファイルへ書く）。
+class BundleExportResult {
+  const BundleExportResult({required this.pack});
+  final Map<String, Object?> pack;
+  factory BundleExportResult.fromJson(Map<String, Object?> j) => BundleExportResult(pack: _map(j['pack']));
+  Map<String, Object?> toJson() => {'pack': pack};
+}
+
+/// §4.29 `bundle.inspect` の params。
+class BundleInspectParams {
+  const BundleInspectParams({required this.pack});
+  final Map<String, Object?> pack;
+  factory BundleInspectParams.fromJson(Map<String, Object?> j) => BundleInspectParams(pack: _map(j['pack']));
+  Map<String, Object?> toJson() => {'pack': pack};
+}
+
+/// §4.29 `.atpack` の中のマクロ。
+class PackMacroInfo {
+  const PackMacroInfo({
+    required this.id,
+    required this.name,
+    required this.actionCount,
+    required this.uses,
+    required this.exists,
+  });
+  final String id;
+  final String name;
+  final int actionCount;
+
+  /// `custom` で呼ぶユーザー定義アクションの ID。
+  final List<String> uses;
+
+  /// 同じ ID のマクロが既にある。
+  final bool exists;
+  factory PackMacroInfo.fromJson(Map<String, Object?> j) => PackMacroInfo(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    actionCount: j['action_count'] as int,
+    uses: (j['uses'] as List).cast<String>(),
+    exists: j['exists'] as bool,
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'action_count': actionCount,
+    'uses': uses,
+    'exists': exists,
+  };
+}
+
+/// §4.29 `.atpack` の中のアクションのファイル1個。
+class PackFileInfo {
+  const PackFileInfo({required this.path, required this.size});
+  final String path;
+  final int size;
+  factory PackFileInfo.fromJson(Map<String, Object?> j) =>
+      PackFileInfo(path: j['path'] as String, size: j['size'] as int);
+  Map<String, Object?> toJson() => {'path': path, 'size': size};
+}
+
+/// §4.29 `.atpack` の中のユーザー定義アクション。
+class PackActionInfo {
+  const PackActionInfo({
+    required this.id,
+    required this.name,
+    this.description,
+    required this.files,
+    required this.exists,
+  });
+  final String id;
+  final String name;
+  final String? description;
+  final List<PackFileInfo> files;
+
+  /// 同じ ID のアクションが既にある。
+  final bool exists;
+  factory PackActionInfo.fromJson(Map<String, Object?> j) => PackActionInfo(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    description: j['description'] as String?,
+    files: [for (final f in (j['files'] as List)) PackFileInfo.fromJson(_map(f))],
+    exists: j['exists'] as bool,
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    if (description != null) 'description': description,
+    'files': [for (final f in files) f.toJson()],
+    'exists': exists,
+  };
+}
+
+/// §4.29 `bundle.inspect` の result。
+class BundleInspectResult {
+  const BundleInspectResult({required this.macros, required this.actions});
+  final List<PackMacroInfo> macros;
+  final List<PackActionInfo> actions;
+  factory BundleInspectResult.fromJson(Map<String, Object?> j) => BundleInspectResult(
+    macros: [for (final m in (j['macros'] as List)) PackMacroInfo.fromJson(_map(m))],
+    actions: [for (final a in (j['actions'] as List)) PackActionInfo.fromJson(_map(a))],
+  );
+  Map<String, Object?> toJson() => {
+    'macros': [for (final m in macros) m.toJson()],
+    'actions': [for (final a in actions) a.toJson()],
+  };
+}
+
+/// §4.30 ID が重なるときの扱い。
+abstract final class ConflictResolution {
+  static const skip = 'skip';
+  static const rename = 'rename';
+  static const overwrite = 'overwrite';
+}
+
+/// §4.30 項目ごとの選択。
+class ImportResolution {
+  const ImportResolution({required this.kind, required this.id, required this.resolution});
+  final String kind;
+  final String id;
+  final String resolution;
+  factory ImportResolution.fromJson(Map<String, Object?> j) =>
+      ImportResolution(kind: j['kind'] as String, id: j['id'] as String, resolution: j['resolution'] as String);
+  Map<String, Object?> toJson() => {'kind': kind, 'id': id, 'resolution': resolution};
+}
+
+/// §4.30 `bundle.import` の params。
+class BundleImportParams {
+  const BundleImportParams({required this.pack, this.resolutions = const []});
+  final Map<String, Object?> pack;
+  final List<ImportResolution> resolutions;
+  factory BundleImportParams.fromJson(Map<String, Object?> j) => BundleImportParams(
+    pack: _map(j['pack']),
+    resolutions: [for (final r in ((j['resolutions'] as List?) ?? const [])) ImportResolution.fromJson(_map(r))],
+  );
+  Map<String, Object?> toJson() => {'pack': pack, 'resolutions': [for (final r in resolutions) r.toJson()]};
+}
+
+/// §4.30 取り込み結果の `outcome`。
+abstract final class ImportOutcome {
+  static const added = 'added';
+  static const renamed = 'renamed';
+  static const overwritten = 'overwritten';
+  static const skipped = 'skipped';
+}
+
+/// §4.30 取り込み結果の1行。
+class ImportedItem {
+  const ImportedItem({required this.id, required this.outcome, this.newId});
+  final String id;
+  final String outcome;
+
+  /// `renamed` のとき、実際に付けた ID。
+  final String? newId;
+  factory ImportedItem.fromJson(Map<String, Object?> j) =>
+      ImportedItem(id: j['id'] as String, outcome: j['outcome'] as String, newId: j['new_id'] as String?);
+  Map<String, Object?> toJson() => {'id': id, 'outcome': outcome, if (newId != null) 'new_id': newId};
+}
+
+/// §4.30 `bundle.import` の result。
+class BundleImportResult {
+  const BundleImportResult({required this.macros, required this.actions});
+  final List<ImportedItem> macros;
+  final List<ImportedItem> actions;
+  factory BundleImportResult.fromJson(Map<String, Object?> j) => BundleImportResult(
+    macros: [for (final m in (j['macros'] as List)) ImportedItem.fromJson(_map(m))],
+    actions: [for (final a in (j['actions'] as List)) ImportedItem.fromJson(_map(a))],
+  );
+  Map<String, Object?> toJson() => {
+    'macros': [for (final m in macros) m.toJson()],
+    'actions': [for (final a in actions) a.toJson()],
+  };
+}
+
 /// §5.5 `macro.changed` の data。`change` は `created` / `updated` / `deleted`。
 class MacroChanged {
   const MacroChanged({required this.id, required this.change, this.revision});
@@ -1890,4 +2079,7 @@ abstract final class IpcMethods {
   static const approvalApprove = 'approval.approve';
   static const approvalReject = 'approval.reject';
   static const auditList = 'audit.list';
+  static const bundleExport = 'bundle.export';
+  static const bundleInspect = 'bundle.inspect';
+  static const bundleImport = 'bundle.import';
 }

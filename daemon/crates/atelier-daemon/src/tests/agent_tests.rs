@@ -544,6 +544,17 @@ fn macro_writes_from_the_cli_are_refused() {
         env.call(test, Caller::cli_interactive()).unwrap_err().code,
         ErrorCode::PermissionDenied
     );
+    // .atpack の取り込みも同じ（承認ダイアログを飛ばして未承認のものを置けてしまうため）
+    let import = Request::BundleImport(BundleImportParams {
+        pack: serde_json::json!({"format": 1}),
+        resolutions: Vec::new(),
+    });
+    for caller in [Caller::cli_interactive(), Caller::cli_agent()] {
+        assert_eq!(
+            env.call(import.clone(), caller).unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

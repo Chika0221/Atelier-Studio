@@ -10,6 +10,7 @@
 - 2026-12-19: マクロ・ユーザー定義アクション（§4.8〜§4.16・§5.5〜§5.7・§6 のコード）と、診断の任意フィールド `uinput`（§4.2）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-19: キーマップの適用済みの履歴（§4.17〜§4.21・§5.8）と、`keymap.apply` の任意の params `history_goto`（§4.7）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-19: CLI・AI エージェント連携（§4.22〜§4.27・§5.9〜§5.10）。hello の呼び出し元の申告（§4.1）、`keymap.get` の `revision`（§4.5）、`keymap.apply` の `dry_run` / `base_revision` / `command` / `wait_secs` と result の `guard` など（§4.7）、`history.undo_now` / `history.redo_now`、承認キュー（`approval.*`）、`audit.list`、エラーコード 3 つ（§6）、`history.changed` の任意フィールド（§5.8）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
+- 2026-12-22: マクロ・ユーザー定義アクションのインポート・エクスポート（§4.28〜§4.30）を追加。`.atpack` の中身は GUI がファイルに読み書きし、デーモンとは JSON でやり取りする。認証後の 1 行の上限を 1 MiB から 40 MiB に拡大（認証前は 1 MiB のまま）。追加だけなのでプロトコルバージョンは 1 のまま。
 
 ---
 
@@ -738,7 +739,7 @@ GUI 向けの Undo / Redo / goto。**デーモンは書き込まない**。開�
 上位仕様 7.7。CLI `atelier`（`daemon/crates/atelier-cli`）は HID に触らない、GUI と同じ IPC の**薄いクライアント**。ガードレールは**デーモン側の1枚**（CLI が省いても、IPC を直接叩いても同じ検査が掛かる）。
 
 - **呼び出し元**は §4.1 の申告で決まる。**承認・却下（§4.24・§4.25）は `gui` からだけ**できる（CLI からは `permission_denied`。エージェントが自分で承認する道を作らない）。
-- **CLI からのマクロ・ユーザー定義アクションの書き込みと実行**（`macro.plan` / `macro.apply` / `macro.test` / `action.plan` / `action.apply`）は今回未対応で、`permission_denied`（承認ダイアログを飛ばせてしまうため。読み取りの `*.list` / `*.get` は通る）。
+- **CLI からのマクロ・ユーザー定義アクションの書き込みと実行**（`macro.plan` / `macro.apply` / `macro.test` / `action.plan` / `action.apply` / `bundle.import`）は今回未対応で、`permission_denied`（承認ダイアログを飛ばせてしまうため。読み取りの `*.list` / `*.get` は通る）。
 - **監査ログ**（G8）: 全ての書き込み（GUI・CLI・エージェント）と、止めた・却下した・期限切れの試みを `<config>/audit.jsonl`（JSON Lines、`0600`、追記。5 MiB を超えたら `audit.jsonl.1` に回して新しく始める）に1行ずつ残す。形は §4.27 の AuditEntry。**打鍵の中身・マクロの入力テキストは入れない**（G9）。
 - **履歴との関係**（G6）: 自動スナップショットは §4.17 の履歴と同じもの。CLI・エージェントの書き込みは `source: "cli"` / `"agent"` で記録され、承認を経たものは `approval` に承認 ID が入る。
 
@@ -868,6 +869,103 @@ CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19
 | `changed_count` | int | 変わったキーの数 |
 | `changes` | KeyDiff[] | 変わったキー（先頭 64 件まで） |
 
+### インポート・エクスポートの共通事項（§4.28〜§4.30。2026-12-22 追加）
+
+マクロとユーザー定義アクションを `.atpack`（独自拡張子の JSON 1 ファイル）で持ち出し・取り込みする。**ファイルの読み書きは GUI がする**。デーモンとは `.atpack` の**中身（JSON）**でやり取りし、**ファイルパスは受け取らない**（デーモンに任意のパスを読み書きさせないため）。
+
+**`.atpack`**（`pack`）
+
+```json
+{
+  "format": 1,
+  "macros": [
+    {"id": "obs-live", "name": "配信を始める", "actions": [{"type": "custom", "action": "obs-scene", "params": {"scene": "配信"}}]}
+  ],
+  "actions": [
+    {"id": "obs-scene", "files": [
+      {"path": "action.atact", "content_base64": "eyJmb3JtYXQiOjEs…"},
+      {"path": "run.sh", "content_base64": "b2JzLWNtZCBzY2VuZS…"}
+    ]}
+  ]
+}
+```
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `format` | int | `1`（知らない値は `invalid_params`） |
+| `macros` | Macro[] | `{id, name, actions}`（§4.9 と同じ。`format` は付けない）。無ければ空 |
+| `actions` | PackAction[] | `{id, files}`。`files` は `{path, content_base64}`（`path` は `/` 区切りの相対パス、中身は標準の base64・`=` 詰め）。アクションのディレクトリの全ファイル（`action.atact` を含む）。無ければ空 |
+
+- **承認記録（`approvals.json` の中身）は入れない**。取り込んだものは必ず未承認になる。
+- **中身の注意**: マクロのコマンド・定型文・スクリプトなどが**そのまま入る**。共有する前に、パスワード・トークンなどが入っていないか確かめること（GUI は書き出すときに短く知らせる）。
+- **検証**（`bundle.inspect` / `bundle.import` が同じ検査をし、不正なら `invalid_params` で**どこが悪いか**を返して何も書かない）: `format` / マクロは `.atmacro` と同じスキーマと ID の規則（§4 共通事項）/ アクションは ID の規則・`action.atact` が入っていて ActionFile のスキーマに合う / `path` は相対パスのみ（空・`.`・`..`・絶対パス・`\`・`:` は不可、1 区切り 200 バイトまで）・重複不可・ファイルとディレクトリが同じ名前になる並びは不可 / ファイル数 256 個まで・中身の合計 16 MiB まで（アクション1個あたり。`action.get` の読み取り上限と同じ）/ マクロ・アクションは各 100 個まで / **`.atpack` 全体は JSON にして 32 MiB まで** / マクロが `custom` で呼ぶアクションは**同じ `.atpack` に入っていること**（引数も定義に合うこと）。
+- **IPC の 1 行の上限**: 認証前は 1 MiB のまま、認証後（`hello` 済み）は 40 MiB（`.atpack` を 1 行で運べるように。2026-12-22）。
+
+### 4.28. `bundle.export`
+
+保存済みのマクロ・ユーザー定義アクションから `.atpack` の中身を作る（**書かない**。GUI が受け取った JSON をファイルに書く）。マクロを書き出すと、その `custom` が呼ぶアクションも一緒に入る。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `kind` | string | `macro` / `action` |
+| `id` | string | マクロ ID / アクション ID |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `pack` | Pack | 上の `.atpack` の中身（`kind: "macro"` は `macros` に1個＋呼び先の `actions`、`kind: "action"` は `actions` に1個） |
+
+承認状態は問わない（未承認・`modified` でも、今のファイルをそのまま入れる）。GUI は保存前の編集中の内容ではなく、保存済みのファイルが書き出されることを伝える。
+
+エラー: `not_found` / `invalid_definition`（読めないマクロ・アクション、呼び先が無い・読めない、シンボリックリンクを含む等）/ `invalid_params`（`kind` が不正）。書き出す内容が上の 32 MiB を超えるときは `invalid_definition`。
+
+### 4.29. `bundle.inspect`
+
+`.atpack` を検証して、取り込む前の確認画面に出す内容と ID の重なりを返す（**何も書かない**）。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `pack` | object | 読み込んだ `.atpack` の中身そのまま（検証はデーモンがする） |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `macros` | PackMacroInfo[] | `.atpack` の順 |
+| `actions` | PackActionInfo[] | `.atpack` の順 |
+
+**PackMacroInfo**: `id` / `name` / `action_count`（int）/ `uses`（string[]。`custom` で呼ぶアクション ID）/ `exists`（bool。同じ ID のマクロが既にある）
+
+**PackActionInfo**: `id` / `name` / `description`? / `files`（`{path, size}` の配列。`.atpack` の順）/ `exists`（bool。同じ ID のアクションが既にある）
+
+エラー: `invalid_params`（上の検証に通らない。`message` に場所と理由）
+
+### 4.30. `bundle.import`
+
+`.atpack` の項目を取り込む。**すべて未承認**で追加する。マクロは保存時の承認ダイアログ、アクションは §4.15 の承認を通るまで実行されない（実行前の照合は `approval_required`）。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `pack` | object | `.atpack` の中身（§4.29 と同じ） |
+| `resolutions` | Resolution[]? | ID が重なる項目の扱い。`{kind, id, resolution}`（`kind` は `macro` / `action`、`id` は `.atpack` の中の ID、`resolution` は下表）。**書かれていない項目は `skip`**。`.atpack` に無い項目を指すと `invalid_params`。ID が重ならない項目には効かず、常にそのまま追加する |
+
+| `resolution` | 動き |
+| --- | --- |
+| `skip` | 取り込まない（既存のまま。既定） |
+| `rename` | 別の ID で追加する。`<id>-2`、`<id>-3` … のうち、既存にも `.atpack` の中にも無い最初のもの（64 文字を超えるときは元の ID を縮める）。**アクションを別 ID で追加したら、取り込むマクロの `custom.action` を新しい ID に書き換える**。マクロの `id` も新しい ID になる |
+| `overwrite` | 既存を上書きする。アクションはディレクトリごと入れ替わり（`.atpack` に無い古いファイルは残らない）、**承認記録（`approvals.json` の該当エントリ）は消える**＝上書きしたものも未承認になる |
+
+- **承認記録は常に消す**: 書いた ID に承認記録が残っていても（ファイルだけ消された等）消す。取り込んだものが承認済みになることは無い。
+- **スキップしたアクションを呼ぶマクロ**を取り込むときは、既にあるそのアクションの引数の定義にマクロの `params` が合うことも確かめる（合わなければ `invalid_params`。何も書かない）。
+- **書き方**: 先に全部を検証し（不正なら何も書かない）、アクションは一時ディレクトリに全ファイルを書いてから差し替える。途中で書けなくなったら、書いたものを元に戻して `internal` を返す。成功したら §5.5 `macro.changed`（`created` / `updated`）・§5.7 `action.changed`（`status: "unapproved"`）を項目ごとに全接続へ送る。
+- **CLI からは使えない**（`permission_denied`）。監査ログ（§4.27）に `bundle.import` として残る。
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `macros` | ImportedItem[] | `.atpack` の順 |
+| `actions` | ImportedItem[] | `.atpack` の順 |
+
+**ImportedItem**: `id`（`.atpack` の中の ID）/ `outcome`（`added` / `renamed` / `overwritten` / `skipped`）/ `new_id`?（`renamed` のとき、実際に付けた ID）
+
+エラー: `invalid_params`（検証に通らない・スキップしたアクションと引数が合わない）/ `internal`（書けなかった。書いたものは戻してある）
+
 ---
 
 ## 5. イベント一覧
@@ -903,7 +1001,7 @@ Vialモードに入った / 抜けたとき。
 
 ### 5.5. `macro.changed`
 
-`macro.apply` でマクロを作った・変えた・消したとき。要求した接続を含む全接続に送る。
+`macro.apply` / `bundle.import` でマクロを作った・変えた・消したとき。要求した接続を含む全接続に送る。
 
 | data | 型 | 内容 |
 | --- | --- | --- |
@@ -924,7 +1022,7 @@ Vialモードに入った / 抜けたとき。
 
 ### 5.7. `action.changed`
 
-ユーザー定義アクションの状態が変わったとき（`action.apply` での承認・削除、実行前の照合でハッシュの不一致を見つけたとき）。
+ユーザー定義アクションの状態が変わったとき（`action.apply` での承認・削除、`bundle.import` での取り込み（`unapproved`）、実行前の照合でハッシュの不一致を見つけたとき）。
 
 | data | 型 | 内容 |
 | --- | --- | --- |
@@ -1002,6 +1100,7 @@ Vialモードに入った / 抜けたとき。
 - [ ] 実行中の音声セッション一覧（割り当てダイアログ用）
 - [x] マクロ（2026-12-19、旧・コマンド。上位 7.3.3）: 一覧 / 取得 / plan → apply（`base_revision`、plan → apply の2段が常に必要）/ テスト実行。イベント `macro.changed`・`macro.executed`（§4.8〜§4.12・§5.5〜§5.6）
 - [x] ユーザー定義アクション（2026-12-19）: 一覧 / 取得（引数定義を含む）/ 承認（登録・再承認）/ 削除（常に承認）。イベント `action.changed`（§4.13〜§4.16・§5.7）
+- [x] マクロ・ユーザー定義アクションのインポート・エクスポート（2026-12-22）: `.atpack` の書き出し / 検証つきの確認 / 競合を選べる取り込み（常に未承認）。§4.28〜§4.30
 - [ ] マクロ: キーボードからの起動（カスタムキーコード → マクロ ID の対応・Raw HID の通知形式。ファーム側が未定）、モジュール操作子への割り当て、Windows の実装（今は `unsupported`）
 - [ ] OLED: 設定の取得 / 保存
 - [ ] 自動起動の取得 / 設定
@@ -1022,4 +1121,4 @@ Vialモードに入った / 抜けたとき。
 >
 > `responses.jsonl` の `id` は `requests.jsonl` の同じ `id` の要求への応答として書く（Rust のテストは `id` から method を引いて result の型を確かめる）。`requests.jsonl` に無い `id` はエラー応答だけに使う。
 >
-> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台、履歴（§4.17〜§4.21）の例は `id` 200 番台、CLI・AI エージェント連携（§4.22〜§4.27）の例は `id` 300 番台を使う（他の節の例と番号がぶつからないように）。
+> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台、履歴（§4.17〜§4.21）の例は `id` 200 番台、CLI・AI エージェント連携（§4.22〜§4.27）の例は `id` 300 番台、インポート・エクスポート（§4.28〜§4.30）の例は `id` 400 番台を使う（他の節の例と番号がぶつからないように）。
