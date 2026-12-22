@@ -6,14 +6,18 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../core/ipc/messages.dart';
 import '../../data/bundle_files.dart';
 import '../../data/daemon_connection.dart';
+import '../../data/folder_opener.dart';
 import '../../data/macro_repository.dart';
 import 'macro_draft.dart';
 
 /// 操作の結果（画面にスナックバーで出す）。
 class MacroOutcome {
-  const MacroOutcome({required this.ok, required this.message});
+  const MacroOutcome({required this.ok, required this.message, this.folder});
   final bool ok;
   final String message;
+
+  /// 結果のトーストに［フォルダを開く］を付けるときの、開くフォルダ（絶対パス）。
+  final String? folder;
 }
 
 /// ④ マクロ画面の状態。
@@ -507,6 +511,46 @@ class MacrosController extends Notifier<MacrosState> {
   Future<void> _loadCustomDetails(List<MacroAction> actions) async {
     for (final a in actions) {
       if (a.type == MacroAction.custom) await ensureActionDetail(a.str('action') ?? '');
+    }
+  }
+
+  /// アクションの一覧と、選んでいるアクションの中身を読み直す（タブを開いたとき。フォルダで編集した内容を出す）。
+  Future<void> reloadActions() async {
+    await _refreshActions();
+    final sel = state.selectedActionId;
+    if (sel != null) await _loadActionDetail(sel);
+  }
+
+  /// ユーザー定義アクションのひな形を作り（未承認）、そのアクションを選んだ状態にする（ipc.md §4.31）。
+  Future<MacroOutcome> createAction({required String id, required String name, String? description}) async {
+    final repo = _repo;
+    if (repo == null) return const MacroOutcome(ok: false, message: 'デーモンに繋がっていません');
+    state = state.copyWith(busy: true);
+    try {
+      final r = await repo.createAction(ActionCreateParams(id: id, name: name, description: description));
+      await _refreshActions();
+      state = state.copyWith(busy: false, selectedActionId: r.id);
+      await _loadActionDetail(r.id);
+      return MacroOutcome(
+        ok: true,
+        message: 'アクション ${r.id} のひな形を作りました。フォルダを開いて編集し、承認してください',
+        folder: r.dir,
+      );
+    } on IpcError catch (e) {
+      state = state.copyWith(busy: false);
+      if (e.code == IpcError.conflict) await _refreshActions();
+      return MacroOutcome(ok: false, message: '作成できません: ${explainMacroError(e)}');
+    }
+  }
+
+  /// OS のファイルマネージャーで [dir] を開く。開けなければ理由をトーストに出す文で返す。
+  Future<MacroOutcome?> openFolder(String? dir) async {
+    if (dir == null) return const MacroOutcome(ok: false, message: 'フォルダの場所が分かりません。デーモンを更新してください');
+    try {
+      await ref.read(folderOpenerProvider).open(dir);
+      return null;
+    } on FolderOpenException catch (e) {
+      return MacroOutcome(ok: false, message: e.message);
     }
   }
 

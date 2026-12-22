@@ -7,6 +7,7 @@ import '../../core/ipc/messages.dart';
 import '../../data/bundle_files.dart';
 import '../../data/daemon_connection.dart';
 import '../home/connection_status.dart';
+import 'action_create_dialog.dart';
 import 'approval_dialogs.dart';
 import 'bundle_dialogs.dart';
 import 'macro_draft.dart';
@@ -75,8 +76,25 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
             Expanded(child: Text(o.message)),
           ],
         ),
+        // 作ったアクションなど、結果から開くフォルダがあるときは、トーストからそのまま開ける
+        action: o.folder == null
+            ? null
+            : SnackBarAction(label: 'フォルダを開く', onPressed: () => unawaited(_openFolder(o.folder))),
       ),
     );
+  }
+
+  Future<void> _openFolder(String? dir) async => _show(await _ctrl.openFolder(dir));
+
+  /// 名前・ID・説明を入力 → デーモンがひな形を作る（未承認）→ そのアクションを選んで、編集と承認を促すトーストを出す。
+  Future<void> _newAction() async {
+    final existing = ref.read(macrosControllerProvider).actions.map((a) => a.id);
+    final input = await showNewActionDialog(context, existingIds: existing);
+    if (input == null || !mounted) return;
+    final o = await _ctrl.createAction(id: input.id, name: input.name, description: input.description);
+    if (!mounted) return;
+    if (o.ok) setState(() => _tab = _Tab.actions);
+    _show(o);
   }
 
   /// 編集中の変更がある状態から別のマクロへ移る。確認はせず、［元に戻す］付きのトーストで直前の編集に戻せる。
@@ -282,14 +300,22 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
                     ButtonSegment(value: _Tab.actions, label: Text('アクション'), icon: Icon(Icons.extension_rounded)),
                   ],
                   selected: {_tab},
-                  onSelectionChanged: (s) => setState(() => _tab = s.first),
+                  onSelectionChanged: (s) {
+                    setState(() => _tab = s.first);
+                    // フォルダで編集した内容を出すため、アクションのタブを開くたびに読み直す
+                    if (s.first == _Tab.actions) unawaited(_ctrl.reloadActions());
+                  },
                 ),
                 const SizedBox(height: 12),
                 Expanded(
                   child: Card(
                     child: _tab == _Tab.macros
                         ? _MacroList(state: st, onOpen: _open, onNew: _new)
-                        : _ActionList(state: st, onSelect: (id) async => _show(await _ctrl.selectAction(id))),
+                        : _ActionList(
+                            state: st,
+                            onSelect: (id) async => _show(await _ctrl.selectAction(id)),
+                            onNew: _newAction,
+                          ),
                   ),
                 ),
               ],
@@ -319,7 +345,7 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
                           icon: Icons.extension_rounded,
                           title: 'ユーザー定義アクションを選んでください',
                           message:
-                              '<設定>/actions/<id>/ に action.atact とスクリプトを置くと、ここに出ます。\n'
+                              '［新規］でひな形を作るか、<設定>/actions/<id>/ に action.atact とスクリプトを置くと、ここに出ます。\n'
                               '承認するまで（ファイルを変えたら承認し直すまで）実行されません。',
                         )
                       : _ActionPanel(
@@ -327,6 +353,7 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
                           busy: st.busy,
                           onApprove: () => _runActionPlan(ActionOp.approve, st.selectedAction!.id),
                           onRemove: () => _runActionPlan(ActionOp.remove, st.selectedAction!.id),
+                          onOpenFolder: () => _openFolder(st.selectedAction!.dir),
                         )),
           ),
         ],
@@ -424,28 +451,44 @@ class _MacroList extends StatelessWidget {
 }
 
 class _ActionList extends StatelessWidget {
-  const _ActionList({required this.state, required this.onSelect});
+  const _ActionList({required this.state, required this.onSelect, required this.onNew});
   final MacrosState state;
   final ValueChanged<String> onSelect;
+  final VoidCallback onNew;
 
   @override
   Widget build(BuildContext context) {
-    if (state.actions.isEmpty) {
-      return const Center(
-        child: Padding(padding: EdgeInsets.all(16), child: Text('ユーザー定義アクションはありません')),
-      );
-    }
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final a in state.actions)
-          ListTile(
-            selected: a.id == state.selectedActionId,
-            title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(a.id, maxLines: 1, overflow: TextOverflow.ellipsis),
-            trailing: StatusChip(status: a.status),
-            onTap: () => onSelect(a.id),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+          child: FilledButton.tonalIcon(
+            key: const ValueKey('action-new'),
+            onPressed: state.busy ? null : onNew,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('新規'),
           ),
+        ),
+        Expanded(
+          child: state.actions.isEmpty
+              ? const Center(
+                  child: Padding(padding: EdgeInsets.all(16), child: Text('ユーザー定義アクションはありません')),
+                )
+              : ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  children: [
+                    for (final a in state.actions)
+                      ListTile(
+                        selected: a.id == state.selectedActionId,
+                        title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(a.id, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: StatusChip(status: a.status),
+                        onTap: () => onSelect(a.id),
+                      ),
+                  ],
+                ),
+        ),
       ],
     );
   }
@@ -669,11 +712,18 @@ class _MacroEditor extends ConsumerWidget {
 
 /// ユーザー定義アクションの詳細（全ファイル）と承認・削除。
 class _ActionPanel extends StatelessWidget {
-  const _ActionPanel({required this.action, required this.busy, required this.onApprove, required this.onRemove});
+  const _ActionPanel({
+    required this.action,
+    required this.busy,
+    required this.onApprove,
+    required this.onRemove,
+    required this.onOpenFolder,
+  });
   final ActionDetail action;
   final bool busy;
   final VoidCallback onApprove;
   final VoidCallback onRemove;
+  final VoidCallback onOpenFolder;
 
   @override
   Widget build(BuildContext context) {
@@ -732,18 +782,35 @@ class _ActionPanel extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
+            // 狭いとき（最小ウィンドウ 880x640 など）は、収まらない操作を折り返す
             Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 TextButton.icon(
                   onPressed: busy ? null : onRemove,
                   icon: const Icon(Icons.delete_outline_rounded),
                   label: const Text('削除'),
                 ),
-                const Spacer(),
-                FilledButton.icon(
-                  onPressed: canApprove ? onApprove : null,
-                  icon: const Icon(Icons.verified_user_rounded),
-                  label: Text(a.status == ApprovalStatus.modified ? '再承認' : '承認'),
+                Expanded(
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const ValueKey('action-open-folder'),
+                        onPressed: onOpenFolder,
+                        icon: const Icon(Icons.folder_open_rounded),
+                        label: const Text('フォルダを開く'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: canApprove ? onApprove : null,
+                        icon: const Icon(Icons.verified_user_rounded),
+                        label: Text(a.status == ApprovalStatus.modified ? '再承認' : '承認'),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

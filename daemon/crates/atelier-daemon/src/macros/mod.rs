@@ -13,6 +13,7 @@
 
 pub mod bundle;
 pub mod exec;
+pub mod scaffold;
 pub mod store;
 
 #[cfg(test)]
@@ -167,7 +168,7 @@ fn changed_files(approval: &ActionApproval, scan: &ActionScan) -> Vec<FileChange
     out
 }
 
-fn action_detail(id: &str, a: &InspectedAction) -> ActionDetail {
+fn action_detail(id: &str, a: &InspectedAction, dir: &std::path::Path) -> ActionDetail {
     let (name, description, params, run, timeout_ms) = match &a.def {
         Ok(d) => (
             d.name.clone(),
@@ -204,6 +205,7 @@ fn action_detail(id: &str, a: &InspectedAction) -> ActionDetail {
             })
             .collect(),
         changed_files: a.changed.clone(),
+        dir: Some(dir.display().to_string()),
     }
 }
 
@@ -322,6 +324,7 @@ impl MacroService {
             Request::BundleExport(p) => to_value(&self.export_bundle(p)?),
             Request::BundleInspect(p) => to_value(&self.inspect_bundle(&p.pack)?),
             Request::BundleImport(p) => to_value(&self.import_bundle(p)?),
+            Request::ActionCreate(p) => to_value(&self.create_action(p)?),
             Request::MacroTest(_) => Err(err(
                 ErrorCode::Internal,
                 "macro.test は MacroService::test で受けます",
@@ -424,7 +427,7 @@ impl MacroService {
                         .map_err(|e| err(ErrorCode::InvalidParams, e))?;
                 }
             }
-            details.push(action_detail(&action_id, &a));
+            details.push(action_detail(&action_id, &a, &self.store.action_dir(&action_id)));
         }
         Ok((mac, details))
     }
@@ -614,7 +617,7 @@ impl MacroService {
         for id in self.store.action_ids() {
             match inspect_action(&self.store, &approvals, &id) {
                 Ok(Some(a)) => {
-                    let d = action_detail(&id, &a);
+                    let d = action_detail(&id, &a, &self.store.action_dir(&id));
                     actions.push(ActionSummary {
                         id: d.id,
                         name: d.name,
@@ -641,7 +644,7 @@ impl MacroService {
     fn get_action(&self, id: &str) -> Result<ActionGetResult, ErrorBody> {
         let a = self.inspect(id)?;
         Ok(ActionGetResult {
-            action: action_detail(id, &a),
+            action: action_detail(id, &a, &self.store.action_dir(id)),
         })
     }
 
@@ -679,7 +682,7 @@ impl MacroService {
             op: p.op,
             hash,
             expires_in_ms: self.plan_ttl.as_millis() as u64,
-            action: action_detail(&p.id, &a),
+            action: action_detail(&p.id, &a, &self.store.action_dir(&p.id)),
             used_by: self.used_by(&p.id),
             id: p.id,
         })

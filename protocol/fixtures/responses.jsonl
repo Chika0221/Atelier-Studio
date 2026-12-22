@@ -43,7 +43,7 @@
 {"id":106,"error":{"code":"execution_failed","message":"1 番目のアクション（transform_paste）: コマンドが終了コード 1 で終了しました"}}
 {"id":106,"error":{"code":"timeout","message":"1 番目のアクション（transform_paste）: 60000 ms でタイムアウトしたので止めました"}}
 {"id":107,"result":{"actions":[{"id":"broken-act","name":"broken-act","status":"invalid","message":"action.atact がありません"},{"id":"obs-scene","name":"OBS のシーン切替","description":"obs-cmd でシーンを切り替える","status":"modified","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b"},{"id":"spotify-like","name":"Spotify のいいね","status":"unapproved","hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}]}}
-{"id":108,"result":{"action":{"id":"obs-scene","name":"OBS のシーン切替","status":"modified","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b","params":[{"name":"scene","type":"string","required":true}],"run":{"linux":"run.sh"},"files":[{"path":"action.atact","size":120,"content":"{}"},{"path":"run.sh","size":40,"content":"#!/bin/sh\n"}],"changed_files":[{"path":"run.sh","change":"modified"},{"path":"extra.sh","change":"added"}]}}}
+{"id":108,"result":{"action":{"id":"obs-scene","name":"OBS のシーン切替","status":"modified","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b","params":[{"name":"scene","type":"string","required":true}],"run":{"linux":"run.sh"},"files":[{"path":"action.atact","size":120,"content":"{}"},{"path":"run.sh","size":40,"content":"#!/bin/sh\n"}],"changed_files":[{"path":"run.sh","change":"modified"},{"path":"extra.sh","change":"added"}],"dir":"/home/user/.config/atelier/actions/obs-scene"}}}
 {"id":108,"error":{"code":"not_found","message":"アクション obs-scene がありません"}}
 {"id":109,"result":{"plan_id":"7215ee9c7d9dc229d2921a40e899ec5f","op":"approve","id":"obs-scene","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b","expires_in_ms":600000,"action":{"id":"obs-scene","name":"OBS のシーン切替","status":"modified","hash":"3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b","params":[],"run":{"linux":"run.sh"},"files":[{"path":"run.sh","size":40,"content":"#!/bin/sh\n"}],"changed_files":[{"path":"run.sh","change":"modified"}]},"used_by":["copy-and-note"]}}
 {"id":109,"error":{"code":"invalid_definition","message":"action.atact: params[0].type: 知らない型です: date"}}
@@ -81,3 +81,6 @@
 {"id":402,"result":{"macros":[{"id":"obs-live","name":"配信を始める","action_count":2,"uses":["obs-scene"],"exists":false}],"actions":[{"id":"obs-scene","name":"OBS のシーン切替","files":[{"path":"action.atact","size":129},{"path":"run.sh","size":42}],"exists":true}]}}
 {"id":403,"result":{"macros":[{"id":"obs-live","outcome":"renamed","new_id":"obs-live-2"}],"actions":[{"id":"obs-scene","outcome":"overwritten"}]}}
 {"id":404,"error":{"code":"invalid_params","message":"format: 知らない形式のバージョンです: 2"}}
+{"id":500,"result":{"id":"hello","status":"unapproved","dir":"/home/user/.config/atelier/actions/hello"}}
+{"id":500,"error":{"code":"conflict","message":"アクション hello は既にあります。何も書いていません"}}
+{"id":500,"error":{"code":"invalid_params","message":"id が使えません: Hello（英小文字・数字で始まる英小文字・数字・_ ・- の 64 文字以内）"}}

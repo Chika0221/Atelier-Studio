@@ -364,13 +364,15 @@ impl App {
             | Request::ActionApply(_)
             | Request::BundleExport(_)
             | Request::BundleInspect(_)
-            | Request::BundleImport(_)) => {
+            | Request::BundleImport(_)
+            | Request::ActionCreate(_)) => {
                 let method = req.method();
                 let writes = matches!(
                     req,
                     Request::MacroApply(_)
                         | Request::ActionApply(_)
                         | Request::BundleImport(_)
+                        | Request::ActionCreate(_)
                 );
                 let result = match self.macros.as_mut() {
                     Some(m) => m.handle(req),

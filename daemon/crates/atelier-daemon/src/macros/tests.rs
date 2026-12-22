@@ -1483,3 +1483,150 @@ mod bundle_tests {
         assert!(p.resolutions.is_empty());
     }
 }
+
+// ---------------------------------------------------------------------------
+// ひな形づくり（ipc.md §4.31）
+// ---------------------------------------------------------------------------
+
+mod scaffold_tests {
+    use super::*;
+    use crate::macros::store::{ActionApproval, Approvals};
+
+    fn create(env: &mut Env, id: &str, name: &str, description: Option<&str>) -> Result<Value, ErrorBody> {
+        let mut p = json!({"id": id, "name": name});
+        if let Some(d) = description {
+            p["description"] = json!(d);
+        }
+        env.call("action.create", p)
+    }
+
+    #[test]
+    fn creates_a_valid_unapproved_template_and_broadcasts() {
+        let mut env = Env::new();
+        let r = create(&mut env, "hello", "あいさつ", Some("通知を出す")).unwrap();
+        assert_eq!(r["id"], "hello");
+        assert_eq!(r["status"], "unapproved");
+        assert_eq!(r["dir"], env.action_dir("hello").display().to_string());
+
+        // ActionFile として valid で、入力した名前・説明・例の引数・run が入っている
+        let text = std::fs::read_to_string(env.action_dir("hello").join("action.atact")).unwrap();
+        let def = atelier_core::macros::parse_action_file(&serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(def.name, "あいさつ");
+        assert_eq!(def.description.as_deref(), Some("通知を出す"));
+        assert_eq!(def.params.len(), 1);
+        assert_eq!(def.params[0].name, "message");
+        assert!(def.params[0].required);
+        assert_eq!(def.run.linux.as_deref(), Some("run.sh"));
+        let script = std::fs::read_to_string(env.action_dir("hello").join("run.sh")).unwrap();
+        assert!(script.contains("ATELIER_ARG_MESSAGE"));
+        assert!(script.contains("notify-send"));
+
+        // action.get で未承認として読め、dir も返る。実行は approval_required
+        let got = env.call("action.get", json!({"id": "hello"})).unwrap();
+        assert_eq!(got["action"]["status"], "unapproved");
+        assert_eq!(got["action"]["dir"], r["dir"]);
+        assert!(env.store().load_approvals().actions.is_empty());
+
+        // イベント
+        let evs = env.events();
+        assert_eq!(evs.len(), 1);
+        let Event::ActionChanged(c) = &evs[0] else {
+            panic!("{evs:?}")
+        };
+        assert_eq!((c.id.as_str(), c.status), ("hello", ApprovalStatus::Unapproved));
+    }
+
+    #[test]
+    fn template_can_be_approved_and_run_from_a_macro() {
+        let mut env = Env::new();
+        create(&mut env, "hello", "あいさつ", None).unwrap();
+        env.approve_action("hello");
+        let got = env.call("action.get", json!({"id": "hello"})).unwrap();
+        assert_eq!(got["action"]["status"], "approved");
+        // 説明が無ければ description は書かない
+        let text = std::fs::read_to_string(env.action_dir("hello").join("action.atact")).unwrap();
+        assert!(!text.contains("description\": \"\""));
+        assert!(
+            !serde_json::from_str::<Value>(&text)
+                .unwrap()
+                .get("description")
+                .is_some()
+        );
+        // 例の引数を渡すマクロが plan を通る（引数の定義に合う）
+        env.create(json!({
+            "id": "m", "name": "m",
+            "actions": [{"type": "custom", "action": "hello", "params": {"message": "やあ"}}]
+        }));
+    }
+
+    #[test]
+    fn stale_approval_is_removed() {
+        let mut env = Env::new();
+        let mut a = Approvals::default();
+        a.actions.insert(
+            "hello".into(),
+            ActionApproval {
+                sha256: "0".repeat(64),
+                files: Default::default(),
+                approved_at: 1,
+            },
+        );
+        env.store().save_approvals(&a).unwrap();
+        create(&mut env, "hello", "あいさつ", None).unwrap();
+        assert!(env.store().load_approvals().actions.is_empty());
+        let got = env.call("action.get", json!({"id": "hello"})).unwrap();
+        assert_eq!(got["action"]["status"], "unapproved");
+    }
+
+    #[test]
+    fn existing_directory_is_conflict_and_nothing_is_written() {
+        let mut env = Env::new();
+        env.put_action("obs", obs_atact(), "echo hi\n");
+        let before = std::fs::read(env.action_dir("obs").join("action.atact")).unwrap();
+        env.events();
+        assert_eq!(code(create(&mut env, "obs", "x", None)), ErrorCode::Conflict);
+        assert_eq!(
+            std::fs::read(env.action_dir("obs").join("action.atact")).unwrap(),
+            before
+        );
+        assert_eq!(
+            std::fs::read_to_string(env.action_dir("obs").join("run.sh")).unwrap(),
+            "echo hi\n"
+        );
+        assert!(env.events().is_empty());
+        // 空のディレクトリ・リンクでも conflict
+        std::fs::create_dir_all(env.action_dir("empty")).unwrap();
+        assert_eq!(code(create(&mut env, "empty", "x", None)), ErrorCode::Conflict);
+        assert!(
+            std::fs::read_dir(env.action_dir("empty"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn invalid_id_or_name_is_invalid_params_and_writes_nothing() {
+        let mut env = Env::new();
+        for id in ["", "A", "-a", "a/b", "..", "a b", &"a".repeat(65)] {
+            assert_eq!(
+                code(create(&mut env, id, "x", None)),
+                ErrorCode::InvalidParams,
+                "{id:?}"
+            );
+        }
+        assert_eq!(
+            code(create(&mut env, "ok", "   ", None)),
+            ErrorCode::InvalidParams
+        );
+        assert_eq!(
+            code(create(&mut env, "ok", &"あ".repeat(101), None)),
+            ErrorCode::InvalidParams
+        );
+        assert!(!env.action_dir("ok").exists());
+        assert!(env.store().action_ids().is_empty());
+        assert!(env.events().is_empty());
+        // params の形が違う
+        assert!(Request::from_parts("action.create", json!({"id": "a"})).is_err());
+    }
+}

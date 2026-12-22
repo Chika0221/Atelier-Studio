@@ -11,6 +11,7 @@
 - 2026-12-19: キーマップの適用済みの履歴（§4.17〜§4.21・§5.8）と、`keymap.apply` の任意の params `history_goto`（§4.7）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-19: CLI・AI エージェント連携（§4.22〜§4.27・§5.9〜§5.10）。hello の呼び出し元の申告（§4.1）、`keymap.get` の `revision`（§4.5）、`keymap.apply` の `dry_run` / `base_revision` / `command` / `wait_secs` と result の `guard` など（§4.7）、`history.undo_now` / `history.redo_now`、承認キュー（`approval.*`）、`audit.list`、エラーコード 3 つ（§6）、`history.changed` の任意フィールド（§5.8）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-22: マクロ・ユーザー定義アクションのインポート・エクスポート（§4.28〜§4.30）を追加。`.atpack` の中身は GUI がファイルに読み書きし、デーモンとは JSON でやり取りする。認証後の 1 行の上限を 1 MiB から 40 MiB に拡大（認証前は 1 MiB のまま）。追加だけなのでプロトコルバージョンは 1 のまま。
+- 2026-12-22: ユーザー定義アクションのひな形づくり `action.create`（§4.31）と、`action.get` の `ActionDetail` の任意フィールド `dir`（§4.14）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 
 ---
 
@@ -350,7 +351,7 @@ CLI からの `keymap.set_key` は内部的に1件の `keymap.apply` として�
 | パス | 中身 | 書くのは |
 | --- | --- | --- |
 | `<config>/macros/<id>.atmacro` | マクロ1個（JSON。下の MacroFile） | デーモン（`macro.apply` だけ） |
-| `<config>/actions/<id>/action.atact` | ユーザー定義アクションの定義（JSON。下の ActionFile） | 人・AI（直接置く） |
+| `<config>/actions/<id>/action.atact` | ユーザー定義アクションの定義（JSON。下の ActionFile） | 人・AI（直接置く）。ひな形はデーモン（`action.create` だけ） |
 | `<config>/actions/<id>/run.sh` など | ActionFile の `run` が指すスクリプト | 人・AI（直接置く） |
 | `<config>/approvals.json` | 承認の記録（ハッシュ） | デーモンだけ |
 
@@ -564,6 +565,7 @@ params: なし
 | `timeout_ms` | int? | |
 | `files` | FileEntry[] | ディレクトリ内の全ファイル（相対パス順） |
 | `changed_files` | FileChange[] | 承認時から変わったファイル（`modified` のときだけ中身がある） |
+| `dir`? | string | アクションのディレクトリの絶対パス（GUI の［フォルダを開く］用。2026-12-22 追加。デーモンは常に入れる） |
 
 **FileEntry**: `path`（`/` 区切りの相対パス）/ `size`（バイト）/ `content`?（UTF-8 として読めて 256 KiB 以下なら全文。それ以外は無し）
 
@@ -966,6 +968,35 @@ CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19
 
 エラー: `invalid_params`（検証に通らない・スキップしたアクションと引数が合わない）/ `internal`（書けなかった。書いたものは戻してある）
 
+### 4.31. `action.create`
+
+ユーザー定義アクションの**ひな形**を作る（2026-12-22 追加）。アプリ内でスクリプトや引数を編集する口は無く、作ったあとは人がファイルマネージャー・エディタで編集して、§4.15 で承認する。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | アクション ID（§4 共通事項の規則。だめなら `invalid_params`） |
+| `name` | string | 表示名（前後の空白は落とす。1〜100 文字。だめなら `invalid_params`） |
+| `description` | string? | 説明（前後の空白を落として空なら書かない） |
+
+`<config>/actions/<id>/` に次の 2 ファイルを書く（`action.atact` は `run.sh` とともに ActionFile として valid）。
+
+- `action.atact`: `format` / `name` / `description`? / `params`（例の引数 `message`: `string`・`required`）/ `run: {"linux": "run.sh"}`
+- `run.sh`: 例の引数を環境変数 `ATELIER_ARG_MESSAGE` で受けて `notify-send` で通知するスクリプト。引数は環境変数で渡ること・シェルの文字列に埋め込まずダブルクォートで使うこと・ファイルを変えたら再承認が必要なことを日本語のコメントで説明する
+
+- **未承認で作る**: 承認記録は作らない。同じ ID の古い承認記録が `approvals.json` に残っていれば消す。承認して使うには §4.15 の plan → apply を通る
+- ディレクトリ（またはリンク）が既にあれば、何も書かずに `conflict`
+- ファイルは `write_atomic`（一時ファイル → rename）で書く。途中で書けなければ作ったディレクトリを消して `internal`
+- 成功したら §5.7 `action.changed`（`status: "unapproved"`）を全接続に送る
+- **CLI からは使えない**（`permission_denied`）。監査ログ（§4.27）に `action.create` として残る
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | params と同じ |
+| `status` | string | 常に `unapproved` |
+| `dir` | string | 作ったディレクトリの絶対パス |
+
+エラー: `invalid_params` / `conflict` / `internal`
+
 ---
 
 ## 5. イベント一覧
@@ -1022,7 +1053,7 @@ Vialモードに入った / 抜けたとき。
 
 ### 5.7. `action.changed`
 
-ユーザー定義アクションの状態が変わったとき（`action.apply` での承認・削除、`bundle.import` での取り込み（`unapproved`）、実行前の照合でハッシュの不一致を見つけたとき）。
+ユーザー定義アクションの状態が変わったとき（`action.apply` での承認・削除、`bundle.import` での取り込み・`action.create` でのひな形づくり（どちらも `unapproved`）、実行前の照合でハッシュの不一致を見つけたとき）。
 
 | data | 型 | 内容 |
 | --- | --- | --- |
@@ -1101,6 +1132,7 @@ Vialモードに入った / 抜けたとき。
 - [x] マクロ（2026-12-19、旧・コマンド。上位 7.3.3）: 一覧 / 取得 / plan → apply（`base_revision`、plan → apply の2段が常に必要）/ テスト実行。イベント `macro.changed`・`macro.executed`（§4.8〜§4.12・§5.5〜§5.6）
 - [x] ユーザー定義アクション（2026-12-19）: 一覧 / 取得（引数定義を含む）/ 承認（登録・再承認）/ 削除（常に承認）。イベント `action.changed`（§4.13〜§4.16・§5.7）
 - [x] マクロ・ユーザー定義アクションのインポート・エクスポート（2026-12-22）: `.atpack` の書き出し / 検証つきの確認 / 競合を選べる取り込み（常に未承認）。§4.28〜§4.30
+- [x] ユーザー定義アクションのひな形づくり（2026-12-22）: `action.create`（§4.31）、`action.get` の `dir`
 - [ ] マクロ: キーボードからの起動（カスタムキーコード → マクロ ID の対応・Raw HID の通知形式。ファーム側が未定）、モジュール操作子への割り当て、Windows の実装（今は `unsupported`）
 - [ ] OLED: 設定の取得 / 保存
 - [ ] 自動起動の取得 / 設定
@@ -1121,4 +1153,4 @@ Vialモードに入った / 抜けたとき。
 >
 > `responses.jsonl` の `id` は `requests.jsonl` の同じ `id` の要求への応答として書く（Rust のテストは `id` から method を引いて result の型を確かめる）。`requests.jsonl` に無い `id` はエラー応答だけに使う。
 >
-> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台、履歴（§4.17〜§4.21）の例は `id` 200 番台、CLI・AI エージェント連携（§4.22〜§4.27）の例は `id` 300 番台、インポート・エクスポート（§4.28〜§4.30）の例は `id` 400 番台を使う（他の節の例と番号がぶつからないように）。
+> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台、履歴（§4.17〜§4.21）の例は `id` 200 番台、CLI・AI エージェント連携（§4.22〜§4.27）の例は `id` 300 番台、インポート・エクスポート（§4.28〜§4.30）の例は `id` 400 番台、ひな形づくり（§4.31）の例は `id` 500 番台を使う（他の節の例と番号がぶつからないように）。

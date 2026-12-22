@@ -1065,6 +1065,7 @@ class ActionDetail {
     this.timeoutMs,
     required this.files,
     required this.changedFiles,
+    this.dir,
   });
   final String id;
   final String name;
@@ -1078,6 +1079,9 @@ class ActionDetail {
   final int? timeoutMs;
   final List<FileEntry> files;
   final List<FileChange> changedFiles;
+
+  /// アクションのディレクトリの絶対パス（［フォルダを開く］用。デーモンが返す）。
+  final String? dir;
 
   factory ActionDetail.fromJson(Map<String, Object?> j) {
     final run = _map(j['run'] ?? const <String, Object?>{});
@@ -1094,6 +1098,7 @@ class ActionDetail {
       timeoutMs: j['timeout_ms'] as int?,
       files: [for (final f in j['files'] as List) FileEntry.fromJson(_map(f))],
       changedFiles: [for (final c in j['changed_files'] as List) FileChange.fromJson(_map(c))],
+      dir: j['dir'] as String?,
     );
   }
   Map<String, Object?> toJson() => {
@@ -1108,6 +1113,7 @@ class ActionDetail {
     if (timeoutMs != null) 'timeout_ms': timeoutMs,
     'files': [for (final f in files) f.toJson()],
     'changed_files': [for (final c in changedFiles) c.toJson()],
+    if (dir != null) 'dir': dir,
   };
 }
 
@@ -1183,6 +1189,33 @@ class ActionApplyResult {
   factory ActionApplyResult.fromJson(Map<String, Object?> j) =>
       ActionApplyResult(op: j['op'] as String, id: j['id'] as String, status: j['status'] as String);
   Map<String, Object?> toJson() => {'op': op, 'id': id, 'status': status};
+}
+
+/// §4.31 `action.create` の params。
+class ActionCreateParams {
+  const ActionCreateParams({required this.id, required this.name, this.description});
+  final String id;
+  final String name;
+  final String? description;
+  factory ActionCreateParams.fromJson(Map<String, Object?> j) => ActionCreateParams(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    description: j['description'] as String?,
+  );
+  Map<String, Object?> toJson() => {'id': id, 'name': name, if (description != null) 'description': description};
+}
+
+/// §4.31 `action.create` の result。
+class ActionCreateResult {
+  const ActionCreateResult({required this.id, required this.status, required this.dir});
+  final String id;
+  final String status;
+
+  /// 作ったディレクトリの絶対パス。
+  final String dir;
+  factory ActionCreateResult.fromJson(Map<String, Object?> j) =>
+      ActionCreateResult(id: j['id'] as String, status: j['status'] as String, dir: j['dir'] as String);
+  Map<String, Object?> toJson() => {'id': id, 'status': status, 'dir': dir};
 }
 
 /// §4.28 `bundle.export` / §4.30 `bundle.import` の `kind`。
@@ -2082,4 +2115,5 @@ abstract final class IpcMethods {
   static const bundleExport = 'bundle.export';
   static const bundleInspect = 'bundle.inspect';
   static const bundleImport = 'bundle.import';
+  static const actionCreate = 'action.create';
 }

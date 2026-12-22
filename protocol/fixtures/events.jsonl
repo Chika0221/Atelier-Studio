@@ -15,3 +15,4 @@
 {"event":"approval.resolved","data":{"id":"p1","outcome":"approved"}}
 {"event":"approval.resolved","data":{"id":"p2","outcome":"failed","message":"呼び出し元の CLI が切れました"}}
 {"event":"history.changed","data":{"keyboard_uid":"1122334455667788","cursor":4,"source":"agent","entry_id":4,"changed_count":1}}
+{"event":"action.changed","data":{"id":"hello","status":"unapproved","message":"ひな形を作りました。編集して承認が必要です"}}
