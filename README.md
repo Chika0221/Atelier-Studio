@@ -22,7 +22,7 @@
 | 配布 | 同梱ビルドスクリプト、udev ルール、systemd user unit、deb 定義あり。deb の Maintainer などは未確定 |
 | テスト | Rust（`daemon/` の単体・結合テスト、偽デバイス使用）と Flutter（`test/`）の自動テストあり |
 
-キーマップ画面を使うにはデーモンの起動と Vial ファームのキーボードが必要です。Linux での手順は [Linux での準備と実機確認](docs/linux-setup.md) にあります。Windows での動作と Atelier Board 本体での動作は未確認です。
+キーマップ画面を使うにはデーモンの起動と Vial ファームのキーボードが必要です（開発時は[仮想キーボード](#実機なしで開発する仮想キーボード)でも動かせます）。Linux での手順は [Linux での準備と実機確認](docs/linux-setup.md) にあります。Windows での動作と Atelier Board 本体での動作は未確認です。
 
 ### CLI（`atelier`）
 
@@ -91,6 +91,24 @@ flutter run -d windows
 ```
 
 サイドバーに「キーマップ」「診断」が表示されます。デーモンが動いていない、またはキーボードが見つからないときは、その案内が表示されます。設定の保存はまだ行いません。
+
+### 実機なしで開発する（仮想キーボード）
+
+`ATELIER_FAKE_KEYBOARD=1` を付けてデーモンを起動すると、実機の代わりに Atelier Board の配列（50 キー・4 レイヤー）を持つ仮想キーボードに繋ぎます。
+
+```sh
+# daemon/ で
+ATELIER_CONFIG_DIR=/tmp/atelier-dev ATELIER_FAKE_KEYBOARD=1 cargo run -p atelier-daemon
+
+# 別のターミナルで、リポジトリのルートから
+ATELIER_CONFIG_DIR=/tmp/atelier-dev flutter run -d linux
+```
+
+- `ATELIER_CONFIG_DIR` を分けるのは、普段使う `daemon.json`・適用履歴などと混ざらないようにするためです。
+- 実機の HID には触れません。キーマップはメモリ上だけで、デーモンを再起動すると初期状態に戻ります（履歴やマクロのファイルは設定ディレクトリに残ります）。
+- USB の抜き差し・udev の権限・実ファーム固有の挙動は確認できません。
+- **マクロのテスト実行は仮想ではありません。** この PC に実際にキーを送り、コマンドを実行します。
+- 値は `1` で有効、未設定・空・`0` で実機です。それ以外はエラーで起動しません。
 
 ## 解析・ビルド
 

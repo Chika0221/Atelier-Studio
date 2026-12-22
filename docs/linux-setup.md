@@ -64,6 +64,23 @@ INFO  atelier_daemon::app] キーボードの状態: Connected
 
 > デーモンが起動時にキーボードへ送るのは**読み取りのコマンドだけ**（Vial の ID・定義、VIA のプロトコル版・レイヤー数・キーマップ・レイアウトオプション）。書き込みは GUI から頼まれたときだけ。
 
+### 2.1. 実機なしで動かす（仮想キーボード）
+
+開発用に、実機の代わりに仮想キーボード（50 キー・4 レイヤー）を使える。§1 の udev ルールは要らない。
+
+```sh
+# daemon/ で
+ATELIER_CONFIG_DIR=/tmp/atelier-dev ATELIER_FAKE_KEYBOARD=1 cargo run -p atelier-daemon
+
+# 別のターミナルで、リポジトリのルートから
+ATELIER_CONFIG_DIR=/tmp/atelier-dev flutter run -d linux
+```
+
+- `ATELIER_CONFIG_DIR` を分けるのは、普段の `daemon.json`・適用履歴と混ざらないようにするため。CLI を使うときも同じ値を付ける。
+- 実機の HID は初期化も列挙もしない。キーマップはメモリ上だけで、デーモンを再起動すると初期状態に戻る（履歴やマクロのファイルは設定ディレクトリに残る）。
+- 試せないもの: USB の抜き差し、udev の権限、実ファーム固有の挙動。「診断」の udev / uinput はこの PC の実際の状態を表示する。
+- **マクロのテスト実行は本物**。この PC に実際にキーを送り、コマンドを実行する。
+
 ## 3. GUI でキーマップを読む
 
 ```sh
