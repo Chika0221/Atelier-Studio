@@ -102,7 +102,7 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     if (_askingConflict || conflicts.isEmpty) return;
     _askingConflict = true;
     try {
-      // AI の書き込みは keymap.changed が先に届き、history.changed（AI の印）が少し後に届く。印を待ってから文言を決める
+      // AI・CLI の書き込みは keymap.changed が先に届き、history.changed（出どころの印）が少し後に届く。印を待ってから文言を決める
       await Future<void>.delayed(const Duration(milliseconds: 200));
       if (!mounted) return;
       final agent = ref.read(agentControllerProvider);
@@ -110,7 +110,11 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
         context,
         conflicts,
         KeycodeTable(keycodeVersion),
-        byAgent: agent.recent || agent.banner != null,
+        source: agent.recent || agent.banner != null
+            ? ConflictSource.agent
+            : agent.cliRecent
+            ? ConflictSource.cli
+            : ConflictSource.other,
       );
       ref.read(keymapControllerProvider.notifier).resolveConflicts(keepDraft: keep);
     } finally {

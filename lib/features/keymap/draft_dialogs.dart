@@ -80,14 +80,17 @@ Future<bool> guardKeymapDraft(BuildContext context, WidgetRef ref) async {
   }
 }
 
+/// 競合ダイアログで、先に変更した相手。
+enum ConflictSource { agent, cli, other }
+
 /// 下書きしたキーが外で変わっていたとき、どちらを残すか聞く。下書きを残すなら `true`。
 ///
-/// `byAgent` なら AI（CLI・エージェント）が先に変えたとき。同じ選び方で、文言だけ変える。
+/// `source` は先に変えた相手（AI・CLI・それ以外）。同じ選び方で、文言だけ変える。
 Future<bool> askConflictChoice(
   BuildContext context,
   List<DraftConflict> conflicts,
   KeycodeTable table, {
-  bool byAgent = false,
+  ConflictSource source = ConflictSource.other,
 }) async {
   final scheme = Theme.of(context).colorScheme;
   final keep = await showDialog<bool>(
@@ -95,14 +98,22 @@ Future<bool> askConflictChoice(
     barrierDismissible: false,
     builder: (ctx) => AlertDialog(
       icon: const Icon(Icons.sync_problem_rounded),
-      title: Text(byAgent ? 'AI が先に変更しました' : '先に変更されています'),
+      title: Text(switch (source) {
+        ConflictSource.agent => 'AI が先に変更しました',
+        ConflictSource.cli => 'CLI で先に変更されました',
+        ConflictSource.other => '先に変更されています',
+      }),
       content: SizedBox(
         width: 420,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(byAgent ? '下書きしたキーを、AI が先に変更しました。どちらを残しますか？' : '下書きしたキーが、別の場所（Vial など）で変更されました。どちらを残しますか？'),
+            Text(switch (source) {
+              ConflictSource.agent => '下書きしたキーを、AI が先に変更しました。どちらを残しますか？',
+              ConflictSource.cli => '下書きしたキーが、CLI で先に変更されました。どちらを残しますか？',
+              ConflictSource.other => '下書きしたキーが、別の場所（Vial など）で変更されました。どちらを残しますか？',
+            }),
             const SizedBox(height: 12),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 220),
@@ -125,7 +136,14 @@ Future<bool> askConflictChoice(
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(byAgent ? 'AI の変更を残す' : '実機の値にする')),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: Text(switch (source) {
+            ConflictSource.agent => 'AI の変更を残す',
+            ConflictSource.cli => 'CLI の変更を残す',
+            ConflictSource.other => '実機の値にする',
+          }),
+        ),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('下書きを残す')),
       ],
     ),

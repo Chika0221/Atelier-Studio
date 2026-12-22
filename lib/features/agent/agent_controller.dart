@@ -38,7 +38,14 @@ class AgentBanner {
 }
 
 class AgentState {
-  const AgentState({this.pending = const [], this.banner, this.recent = false, this.notice});
+  const AgentState({
+    this.pending = const [],
+    this.banner,
+    this.recent = false,
+    this.notice,
+    this.cliWrite,
+    this.cliRecent = false,
+  });
 
   final List<PendingItem> pending;
   final AgentBanner? banner;
@@ -48,6 +55,12 @@ class AgentState {
 
   /// 画面に一度だけ出す知らせ。
   final ({int seq, String message})? notice;
+
+  /// 人間が CLI で書いた直後の知らせ（一度だけ SnackBar に出す。AI 扱いにはしない）。
+  final ({int seq, int entryId, int count})? cliWrite;
+
+  /// CLI で直近に書かれたか（競合ダイアログの文言用。AGENT 状態にはしない）。
+  final bool cliRecent;
 
   /// アプリ全体を AGENT 状態にするか。承認待ちがあるか、AI が書いた直後。
   bool get active => pending.isNotEmpty || recent;
@@ -61,24 +74,29 @@ class AgentState {
     bool clearBanner = false,
     bool? recent,
     ({int seq, String message})? notice,
+    ({int seq, int entryId, int count})? cliWrite,
+    bool? cliRecent,
   }) => AgentState(
     pending: pending ?? this.pending,
     banner: clearBanner ? null : (banner ?? this.banner),
     recent: recent ?? this.recent,
     notice: notice ?? this.notice,
+    cliWrite: cliWrite ?? this.cliWrite,
+    cliRecent: cliRecent ?? this.cliRecent,
   );
 }
 
 /// AI が書いた直後として、アプリ全体を AGENT 状態にしておく長さ。
 const agentRecentDuration = Duration(seconds: 8);
 
-/// AI（CLI・エージェント）連携の状態。承認待ちの一覧・件数・変更バナー。
+/// AI（エージェント）連携の状態。承認待ちの一覧・件数・変更バナー。
 ///
 /// イベントは `approval.created` / `approval.resolved`（承認キュー）と、`history.changed` の `source`
-/// （`cli` / `agent` なら AI が書いた）を受ける。
+/// （`agent` なら AI が書いた。`cli` は人間の CLI 操作なので AI 扱いにせず、控えめな通知だけ出す）を受ける。
 class AgentController extends Notifier<AgentState> {
   StreamSubscription<IpcEvent>? _sub;
   Timer? _recentTimer;
+  Timer? _cliTimer;
   DaemonApi? _api;
   var _noticeSeq = 0;
 
@@ -87,6 +105,7 @@ class AgentController extends Notifier<AgentState> {
     ref.onDispose(() {
       _sub?.cancel();
       _recentTimer?.cancel();
+      _cliTimer?.cancel();
     });
     final api = ref.watch(daemonConnectionProvider.select((s) => s.api));
     _api = api;
@@ -123,9 +142,13 @@ class AgentController extends Notifier<AgentState> {
         _remove(resolved.id);
         if (resolved.outcome == ApprovalOutcome.approved) _markRecent();
       case HistoryChangedEvent(:final change):
-        if (!change.isAgentWrite || change.entryId == null) return;
+        if (change.entryId == null) return;
         if (change.keyboardUid != ref.read(keyboardStatusProvider)?.keyboard?.keyboardUid) return;
-        _onAgentWrite(change);
+        if (change.isAgentWrite) {
+          _onAgentWrite(change);
+        } else if (change.isCliWrite) {
+          _onCliWrite(change);
+        }
       default:
         break;
     }
@@ -144,6 +167,16 @@ class AgentController extends Notifier<AgentState> {
     _recentTimer?.cancel();
     state = state.copyWith(recent: true);
     _recentTimer = Timer(agentRecentDuration, () => state = state.copyWith(recent: false));
+  }
+
+  /// 人間の CLI 書き込み。AI 扱い（枠・バナー・印）にはせず、通知用の状態だけ更新する。
+  void _onCliWrite(HistoryChanged change) {
+    _cliTimer?.cancel();
+    state = state.copyWith(
+      cliRecent: true,
+      cliWrite: (seq: ++_noticeSeq, entryId: change.entryId!, count: change.changedCount ?? 0),
+    );
+    _cliTimer = Timer(agentRecentDuration, () => state = state.copyWith(cliRecent: false));
   }
 
   Future<void> _onAgentWrite(HistoryChanged change) async {

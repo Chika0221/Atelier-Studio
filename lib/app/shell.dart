@@ -74,15 +74,15 @@ class _ShellState extends ConsumerState<Shell> {
     if (mounted) setState(() => _index = i);
   }
 
-  /// バナーの［元に戻す］。AI が書いた項目の1つ前の時点を、キーマップ画面で下書きとして開く（書き込みは［適用］まで起きない）。
-  Future<void> _undoAgent(int entryId) async {
+  /// バナー・CLI 通知の［元に戻す］。AI が書いた項目の1つ前の時点を、キーマップ画面で下書きとして開く（書き込みは［適用］まで起きない）。
+  Future<void> _undoAgent(int entryId, {bool dismissBanner = true}) async {
     if (_index != _keymapIndex) setState(() => _index = _keymapIndex);
     final draft = ref.read(keymapControllerProvider).draft;
     if (draft != null && draft.isNotEmpty && !draft.isPureJump) {
       if (!await confirmDiscard(context, draft.count)) return;
     }
     final ok = await ref.read(keymapControllerProvider.notifier).openBeforeEntry(entryId);
-    if (ok) ref.read(agentControllerProvider.notifier).dismissBanner();
+    if (ok && dismissBanner) ref.read(agentControllerProvider.notifier).dismissBanner();
   }
 
   @override
@@ -92,6 +92,16 @@ class _ShellState extends ConsumerState<Shell> {
     ref.listen(agentControllerProvider.select((s) => s.notice), (prev, n) {
       if (n == null || n.seq == prev?.seq) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(n.message)));
+    });
+    // 人間が CLI で書いたときは、AI 扱いにせず控えめな通知だけ出す
+    ref.listen(agentControllerProvider.select((s) => s.cliWrite), (prev, n) {
+      if (n == null || n.seq == prev?.seq) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('CLI で ${n.count} 件変更しました'),
+          action: SnackBarAction(label: '元に戻す', onPressed: () => _undoAgent(n.entryId, dismissBanner: false)),
+        ),
+      );
     });
     final conn = ref.watch(daemonConnectionProvider);
     final kb = ref.watch(keyboardStatusProvider);
