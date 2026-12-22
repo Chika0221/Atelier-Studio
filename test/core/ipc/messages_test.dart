@@ -47,6 +47,7 @@ void main() {
         IpcMethods.bundleExport => BundleExportParams.fromJson(req.params).toJson(),
         IpcMethods.bundleInspect => BundleInspectParams.fromJson(req.params).toJson(),
         IpcMethods.bundleImport => BundleImportParams.fromJson(req.params).toJson(),
+        IpcMethods.actionCreate => ActionCreateParams.fromJson(req.params).toJson(),
         _ => req.params,
       };
       final out = IpcRequest(id: req.id, method: req.method, params: params).toJson();
@@ -105,6 +106,7 @@ void main() {
         IpcMethods.bundleExport => BundleExportResult.fromJson(result).toJson(),
         IpcMethods.bundleInspect => BundleInspectResult.fromJson(result).toJson(),
         IpcMethods.bundleImport => BundleImportResult.fromJson(result).toJson(),
+        IpcMethods.actionCreate => ActionCreateResult.fromJson(result).toJson(),
         final m => fail('id ${resp.id} の要求（$m）が requests.jsonl にありません'),
       };
       expect(_deepEq(_reencode(typed), result), isTrue, reason: '$line');

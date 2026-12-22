@@ -275,6 +275,9 @@ pub struct ActionDetail {
     pub timeout_ms: Option<u64>,
     pub files: Vec<FileEntry>,
     pub changed_files: Vec<FileChange>,
+    /// アクションのディレクトリの絶対パス（GUI の［フォルダを開く］用。デーモンは常に入れる）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
 }
 
 /// §4.14 `action.get` の result。
@@ -358,4 +361,23 @@ pub struct ActionChanged {
     pub status: ApprovalStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+/// §4.31 `action.create` の params。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionCreateParams {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// §4.31 `action.create` の result。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionCreateResult {
+    pub id: String,
+    /// 常に `unapproved`。
+    pub status: ApprovalStatus,
+    /// 作ったディレクトリの絶対パス。
+    pub dir: String,
 }

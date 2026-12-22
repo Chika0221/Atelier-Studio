@@ -104,6 +104,7 @@ impl App {
                     | Request::ActionPlan(_)
                     | Request::ActionApply(_)
                     | Request::BundleImport(_)
+                    | Request::ActionCreate(_)
             )
         {
             conn.respond(Response::err(

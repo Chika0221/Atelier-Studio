@@ -409,6 +409,7 @@ pub const METHOD_AUDIT_LIST: &str = "audit.list";
 pub const METHOD_BUNDLE_EXPORT: &str = "bundle.export";
 pub const METHOD_BUNDLE_INSPECT: &str = "bundle.inspect";
 pub const METHOD_BUNDLE_IMPORT: &str = "bundle.import";
+pub const METHOD_ACTION_CREATE: &str = "action.create";
 
 /// 要求（§4）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -443,6 +444,7 @@ pub enum Request {
     BundleExport(BundleExportParams),
     BundleInspect(BundlePackParams),
     BundleImport(BundleImportParams),
+    ActionCreate(ActionCreateParams),
 }
 
 impl Request {
@@ -478,6 +480,7 @@ impl Request {
             Self::BundleExport(_) => METHOD_BUNDLE_EXPORT,
             Self::BundleInspect(_) => METHOD_BUNDLE_INSPECT,
             Self::BundleImport(_) => METHOD_BUNDLE_IMPORT,
+            Self::ActionCreate(_) => METHOD_ACTION_CREATE,
         }
     }
 
@@ -499,6 +502,7 @@ impl Request {
             Self::BundleExport(p) => serde_json::to_value(p).expect("serialize"),
             Self::BundleInspect(p) => serde_json::to_value(p).expect("serialize"),
             Self::BundleImport(p) => serde_json::to_value(p).expect("serialize"),
+            Self::ActionCreate(p) => serde_json::to_value(p).expect("serialize"),
             _ => Value::Object(Map::new()),
         }
     }
@@ -540,6 +544,7 @@ impl Request {
             METHOD_BUNDLE_EXPORT => Self::BundleExport(parse(params)?),
             METHOD_BUNDLE_INSPECT => Self::BundleInspect(parse(params)?),
             METHOD_BUNDLE_IMPORT => Self::BundleImport(parse(params)?),
+            METHOD_ACTION_CREATE => Self::ActionCreate(parse(params)?),
             other => {
                 return Err(ErrorBody::new(
                     ErrorCode::UnknownMethod,

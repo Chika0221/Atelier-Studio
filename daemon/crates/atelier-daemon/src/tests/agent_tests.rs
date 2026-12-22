@@ -555,6 +555,18 @@ fn macro_writes_from_the_cli_are_refused() {
             ErrorCode::PermissionDenied
         );
     }
+    // ひな形づくり（action.create）も同じ
+    let create = Request::ActionCreate(ActionCreateParams {
+        id: "x".into(),
+        name: "x".into(),
+        description: None,
+    });
+    for caller in [Caller::cli_interactive(), Caller::cli_agent()] {
+        assert_eq!(
+            env.call(create.clone(), caller).unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
