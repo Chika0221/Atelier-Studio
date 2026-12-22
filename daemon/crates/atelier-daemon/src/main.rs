@@ -5,6 +5,8 @@
 //! 2. IPC スレッドを起動する（GUI からの接続を待つ）
 //! 3. このスレッドで状態機械（[`app::App`]）を回す。HID を開くのはこのスレッドだけ
 //!
+//! `ATELIER_FAKE_KEYBOARD=1` を付けると、実機の代わりに仮想キーボードを使う（[`virtual_keyboard`]）。
+//!
 //! ログは `RUST_LOG=debug` などで細かくできる（既定は info）。
 //!
 //! 設定ディレクトリは `ATELIER_CONFIG_DIR` があればそこ、無ければ
@@ -21,6 +23,7 @@ mod keymap_service;
 mod macros;
 mod notify;
 mod platform;
+mod virtual_keyboard;
 
 #[cfg(test)]
 mod tests;
@@ -29,6 +32,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::mpsc;
 
+use atelier_hid::HidBackend;
 use atelier_ipc::auth::{ConnectionFile, generate_token, write_connection_file};
 use atelier_ipc::server::{ServerConfig, spawn};
 
@@ -49,6 +53,8 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
+    // 値がおかしいときは、接続ファイルを書く前に起動をやめる
+    let use_virtual = virtual_keyboard::is_enabled(std::env::var_os(virtual_keyboard::ENV_VAR).as_deref())?;
     let dir = config_dir().ok_or("設定ディレクトリが分かりません")?;
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("listen できません: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -77,14 +83,21 @@ fn run() -> Result<(), String> {
         path.display()
     );
 
-    let backend =
-        atelier_hid::transport::HidapiBackend::new().map_err(|e| format!("HID を初期化できません: {e}"))?;
+    // 実機用と仮想は別の型なので、`Box<dyn HidBackend>`（trait オブジェクト）にそろえて実行時に選ぶ
+    let backend: Box<dyn HidBackend> = if use_virtual {
+        virtual_keyboard::backend()
+    } else {
+        Box::new(
+            atelier_hid::transport::HidapiBackend::new()
+                .map_err(|e| format!("HID を初期化できません: {e}"))?,
+        )
+    };
     // マクロ（ipc.md §4.8〜）。ファイルは設定ディレクトリの macros/・actions/・approvals.json
     let macros = macros::MacroService::new(dir.clone(), platform::default_adapter(), broadcaster.clone());
     // 適用済みの履歴（ipc.md §4.17〜）。ファイルは設定ディレクトリの history.json
     let history = history::HistoryService::load(dir.clone());
     // 監査ログ（ipc.md §4.27）。ファイルは設定ディレクトリの audit.jsonl
-    app::App::new(Box::new(backend), broadcaster)
+    app::App::new(backend, broadcaster)
         .with_macros(macros)
         .with_history(history)
         .with_audit(audit::AuditLog::new(dir.clone()))
