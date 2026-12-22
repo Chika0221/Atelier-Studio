@@ -10,6 +10,8 @@ import '../../core/ipc/messages.dart';
 import '../../core/keyboard/keycodes.dart';
 import '../../data/keyboard_repository.dart';
 import '../agent/agent_controller.dart';
+import '../agent/chat/chat_controller.dart';
+import '../agent/chat/proposal.dart';
 import '../home/connection_status.dart';
 import 'draft_dialogs.dart';
 import 'keycode_picker.dart';
@@ -19,6 +21,10 @@ import 'widgets/history_panel.dart';
 import 'widgets/inner_corner.dart';
 import 'widgets/keyboard_view.dart';
 import 'widgets/layer_apply_row.dart';
+
+/// 下の部分（キーコードの一覧）の高さ。[available] は画面の下の余白を除いた高さ。
+/// 会話の提案の面（`ChatLayout`）も同じ高さに広げる。
+double keymapBottomHeight(double available) => (available * 0.36).clamp(230.0, 320.0);
 
 /// ③ キーマップ画面: レイヤーごとの配列図、キーを選んでキーコードを選ぶと下書きに入り、［適用］でまとめて書き込む。
 ///
@@ -54,7 +60,16 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
       if (!mounted) return;
       final st = ref.read(keymapControllerProvider);
       if (st.conflicts.isNotEmpty && st.data != null) _askConflicts(st.conflicts, st.data!.keycodeVersion);
+      _showProposalLayer(ref.read(keymapProposalProvider));
     });
+  }
+
+  /// 提案が届いたら、変わるキーのあるレイヤーを見せる（キーを選んでいる間は動かさない）。
+  void _showProposalLayer(Pending? proposal) {
+    if (proposal == null || !ref.read(chatPanelOpenProvider)) return;
+    final st = ref.read(keymapControllerProvider);
+    if (st.selected != null || proposal.changes.any((c) => c.layer == st.layer)) return;
+    ref.read(keymapControllerProvider.notifier).selectLayer(proposal.changes.first.layer);
   }
 
   /// 履歴を開いたままにするか（履歴ボタン・履歴タブで true。キーを選んでいなくても右の部分を履歴で残す）。
@@ -201,6 +216,11 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
       final iconColor = Theme.of(context).colorScheme.inversePrimary;
       showApplyOutcome(ScaffoldMessenger.of(context), ApplyOutcome(ok: false, message: notice.message), iconColor);
     });
+    ref.listen(keymapProposalProvider, (_, p) => _showProposalLayer(p));
+    ref.listen(chatPanelOpenProvider, (_, open) {
+      // 開いた直後は provider が更新済みなので、そのまま合わせる
+      if (open) _showProposalLayer(ref.read(keymapProposalProvider));
+    });
     final st = ref.watch(keymapControllerProvider);
     final ctrl = ref.read(keymapControllerProvider.notifier);
     final kb = ref.watch(keyboardStatusProvider)?.keyboard;
@@ -225,6 +245,9 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
 
     final table = KeycodeTable(data.keycodeVersion);
     final agent = ref.watch(agentControllerProvider);
+    // チャットを開いている間は、右の部分の代わりにチャットのパネルが並ぶ（提案の面も出る）
+    final chatOpen = ref.watch(chatPanelOpenProvider);
+    final proposal = chatOpen ? ref.watch(keymapProposalProvider) : null;
 
     // 右の縦長部分のタブ。キーを選んだ・やめた瞬間に切り替える（選ぶと詳細、やめると履歴）
     final hasSel = st.selected != null;
@@ -232,8 +255,13 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
       _hadSelection = hasSel;
       _tab = hasSel ? _RightTab.detail : _RightTab.history;
     }
-    if (hasSel) _lastEditor = st;
-    final rightOpen = hasSel || _historyOpen;
+    if (hasSel) {
+      _lastEditor = st;
+    } else if (proposal != null) {
+      // 提案の面が閉じるときに、前のキーコードの一覧が一瞬見えないようにする
+      _lastEditor = null;
+    }
+    final rightOpen = !chatOpen && (hasSel || _historyOpen);
     final tab = hasSel ? _tab : _RightTab.history;
     final historyVisible = rightOpen && tab == _RightTab.history;
     if (!historyVisible && _hover != null) {
@@ -264,7 +292,8 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
           state: st,
           onReload: ctrl.load,
           historyOpen: historyVisible,
-          onToggleHistory: _toggleHistory,
+          onToggleHistory: chatOpen ? null : _toggleHistory,
+          proposedKeys: proposal?.changedCount,
         ),
         const SizedBox(height: 12),
         // 適用バーはレイヤー切り替えの右に置く（縦の余白を使わない）。狭いときは段階的に詰める
@@ -282,8 +311,9 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
         const SizedBox(height: 12),
         Expanded(
           // AI が触った直後・承認待ちの間は、配列図の枠を AGENT の状態にする
+          // チャットを開いている間は、提案の印がその役を持つ
           child: AgentScope(
-            active: agent.active,
+            active: agent.active && !chatOpen,
             padding: const EdgeInsets.all(6),
             child: Card(
               child: Padding(
@@ -294,6 +324,10 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
                   selected: shownLayer == st.layer ? st.selected : null,
                   enabled: !st.applying,
                   preview: preview,
+                  proposal: {
+                    for (final c in proposal?.changes ?? const <KeyDiff>[])
+                      if (c.layer == shownLayer) (row: c.row, col: c.col): c,
+                  },
                   agentKeys: {
                     for (final t in agent.touched)
                       if (t.$1 == shownLayer) (row: t.$2, col: t.$3),
@@ -324,14 +358,14 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
         child: LayoutBuilder(
           builder: (context, box) {
             final rightFull = box.maxWidth < 1000 ? 280.0 : 320.0;
-            final bottomFull = (box.maxHeight * 0.36).clamp(230.0, 320.0);
+            final bottomFull = keymapBottomHeight(box.maxHeight);
             // 右の縦長部分と下の部分が開く度合い（0〜1。ばねで伸び縮みする）
             return TweenAnimationBuilder<double>(
               tween: Tween(end: rightOpen ? 1.0 : 0.0),
               duration: duration,
               curve: spatial.curve,
               builder: (context, tr0, _) => TweenAnimationBuilder<double>(
-                tween: Tween(end: hasSel ? 1.0 : 0.0),
+                tween: Tween(end: hasSel || proposal != null ? 1.0 : 0.0),
                 duration: duration,
                 curve: spatial.curve,
                 builder: (context, tb0, _) {
@@ -359,30 +393,38 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
                           // 右の面の下に少し潜らせて、継ぎ目の隙間を出さない
                           right: tr > 0.01 ? math.max(0, r - 1) : 0,
                           height: b,
-                          child: Card(
-                            key: const ValueKey('keymap-bottom'),
-                            color: surface,
-                            shape: const RoundedRectangleBorder(
-                              borderRadius: BorderRadius.only(
-                                topLeft: Radius.circular(32),
-                                bottomLeft: Radius.circular(32),
-                              ),
-                            ),
-                            child: OverflowBox(
-                              alignment: Alignment.topCenter,
-                              minHeight: bottomFull,
-                              maxHeight: bottomFull,
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: KeycodePicker(
-                                  table: table,
-                                  layers: data.layers,
-                                  current: editorState.selectedKeycode,
-                                  enabled: editorState.editable,
-                                  onPick: (entry) {
-                                    ctrl.edit(entry.code);
-                                    _focus.requestFocus();
-                                  },
+                          // 提案の面が被さっている間は、下の一覧にフォーカスを渡さない
+                          child: ExcludeFocus(
+                            excluding: proposal != null,
+                            child: ExcludeSemantics(
+                              excluding: proposal != null,
+                              child: Card(
+                                key: const ValueKey('keymap-bottom'),
+                                color: surface,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.horizontal(
+                                    left: const Radius.circular(32),
+                                    // 右の部分が無いときは、右の角も丸める
+                                    right: Radius.circular(32 * (1 - tr.clamp(0.0, 1.0))),
+                                  ),
+                                ),
+                                child: OverflowBox(
+                                  alignment: Alignment.topCenter,
+                                  minHeight: bottomFull,
+                                  maxHeight: bottomFull,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(14),
+                                    child: KeycodePicker(
+                                      table: table,
+                                      layers: data.layers,
+                                      current: editorState.selectedKeycode,
+                                      enabled: editorState.editable,
+                                      onPick: (entry) {
+                                        ctrl.edit(entry.code);
+                                        _focus.requestFocus();
+                                      },
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -490,6 +532,7 @@ class _Header extends StatelessWidget {
     required this.onReload,
     required this.historyOpen,
     required this.onToggleHistory,
+    this.proposedKeys,
   });
 
   final KeyboardInfo? keyboard;
@@ -497,7 +540,12 @@ class _Header extends StatelessWidget {
   final KeymapViewState state;
   final VoidCallback onReload;
   final bool historyOpen;
-  final VoidCallback onToggleHistory;
+
+  /// `null` なら履歴ボタンを出さない（チャットを開いている間）。
+  final VoidCallback? onToggleHistory;
+
+  /// AI が提案している変更のキー数。提案が無ければ `null`。
+  final int? proposedKeys;
 
   @override
   Widget build(BuildContext context) {
@@ -525,6 +573,23 @@ class _Header extends StatelessWidget {
             ],
           ),
         ),
+        if (proposedKeys case final count?)
+          Flexible(
+            child: Container(
+              margin: const EdgeInsets.only(left: 8, right: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: ShapeDecoration(
+                color: scheme.surfaceContainerLow,
+                shape: StadiumBorder(side: BorderSide(color: AgentColors.of(scheme.brightness).accent)),
+              ),
+              child: Text(
+                'AI の提案・$count キー（まだ書き込んでいません）',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: text.labelMedium,
+              ),
+            ),
+          ),
         if (state.loading || state.applying)
           const Padding(
             padding: EdgeInsets.only(right: 8),
@@ -535,13 +600,15 @@ class _Header extends StatelessWidget {
           onPressed: state.loading || state.applying ? null : onReload,
           icon: const Icon(Icons.refresh_rounded),
         ),
-        const SizedBox(width: 4),
-        IconButton.filledTonal(
-          tooltip: historyOpen ? '履歴パネルを閉じる' : '履歴パネルを開く',
-          isSelected: historyOpen,
-          onPressed: onToggleHistory,
-          icon: const Icon(Icons.history_rounded),
-        ),
+        if (onToggleHistory != null) ...[
+          const SizedBox(width: 4),
+          IconButton.filledTonal(
+            tooltip: historyOpen ? '履歴パネルを閉じる' : '履歴パネルを開く',
+            isSelected: historyOpen,
+            onPressed: onToggleHistory,
+            icon: const Icon(Icons.history_rounded),
+          ),
+        ],
       ],
     );
   }

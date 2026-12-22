@@ -96,7 +96,7 @@ class MarkdownLite extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final style = theme.textTheme.bodyMedium;
+    final style = theme.textTheme.bodyMedium?.copyWith(fontSize: 15, height: 1.75);
     final code = TextStyle(fontFamily: 'monospace', backgroundColor: theme.colorScheme.surfaceContainerHigh);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

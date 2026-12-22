@@ -29,6 +29,12 @@ class TextDelta extends ClaudeEvent {
   final String text;
 }
 
+/// 考えている中身の増分。中身が送られてこない設定・モデルでは出ない。
+class ThinkingDelta extends ClaudeEvent {
+  const ThinkingDelta(this.text);
+  final String text;
+}
+
 /// まとまった返事の文章。増分で受け取っていなければ、これを表示する。
 class AssistantText extends ClaudeEvent {
   const AssistantText({required this.messageId, required this.text, this.error});
@@ -101,6 +107,9 @@ List<ClaudeEvent> parseClaudeLine(String line) {
           if (event['content_block'] case {'type': 'text'}) return const [TextStarted()];
         case 'content_block_delta':
           if (event['delta'] case {'type': 'text_delta', 'text': final String text}) return [TextDelta(text)];
+          if (event['delta'] case {'type': 'thinking_delta', 'thinking': final String text} when text.isNotEmpty) {
+            return [ThinkingDelta(text)];
+          }
       }
     case 'assistant':
       final message = json['message'];

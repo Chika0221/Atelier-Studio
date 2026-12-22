@@ -25,6 +25,7 @@ class KeyboardView extends StatelessWidget {
     this.enabled = true,
     this.preview,
     this.agentKeys = const {},
+    this.proposal = const {},
   });
 
   final KeymapDraft draft;
@@ -38,6 +39,9 @@ class KeyboardView extends StatelessWidget {
 
   /// AI が書いたキー（[layer] の位置。AGENT の色の枠と印を付ける）。
   final Set<KeyPos> agentKeys;
+
+  /// AI が提案していて、まだ書き込んでいない変更（[layer] のキーだけ）。提案の値を AGENT の色の枠と字で出す。
+  final Map<KeyPos, KeyDiff> proposal;
 
   @override
   Widget build(BuildContext context) {
@@ -62,6 +66,17 @@ class KeyboardView extends StatelessWidget {
               children: [
                 for (final k in keys)
                   _positioned(k, unit, switch (preview?[(row: k.row, col: k.col)]) {
+                    _ when proposal.containsKey((row: k.row, col: k.col)) => KeyCap(
+                      label: table.describe(proposal[(row: k.row, col: k.col)]!.after),
+                      selected: false,
+                      proposed: true,
+                      enabled: enabled,
+                      unit: unit,
+                      tooltip:
+                          '(${k.row}, ${k.col})  ${table.qmkName(proposal[(row: k.row, col: k.col)]!.before)}'
+                          ' → ${table.qmkName(proposal[(row: k.row, col: k.col)]!.after)}（AI の提案）',
+                      onTap: () => onSelect((row: k.row, col: k.col)),
+                    ),
                     final p? => KeyCap(
                       label: table.describe(p.after),
                       selected: false,
@@ -125,9 +140,13 @@ class KeyCap extends StatefulWidget {
     this.pending = false,
     this.previewing = false,
     this.agent = false,
+    this.proposed = false,
   });
 
   final KeycodeLabel label;
+
+  /// AI が提案しているキー（面は変えず、丸い形と AGENT の色の枠・字）。
+  final bool proposed;
 
   /// AI が書いたキー（AGENT の色の枠と「AI」の印。色だけに頼らない）。
   final bool agent;
@@ -167,15 +186,24 @@ class _KeyCapState extends State<KeyCap> {
         : _hover
         ? scheme.secondaryContainer
         : scheme.surfaceContainerHigh;
-    final fg = sel
+    final accent = AgentColors.of(scheme.brightness).accent;
+    final fg = widget.proposed
+        ? accent
+        : sel
         ? scheme.onPrimary
         : widget.previewing
         ? scheme.onTertiaryContainer
         : unknown
         ? scheme.onTertiaryContainer
         : scheme.onSurface;
-    // 選択中は角を大きく丸める（形の変化で選択を伝える）
-    final radius = sel ? widget.unit * 0.32 : widget.unit * 0.14;
+    // 選択中は角を大きく丸める（形の変化で選択を伝える）。AI の提案はさらに丸い形にして、ほかのキーと形で分ける
+    final radius =
+        widget.unit *
+        (widget.proposed
+            ? 0.45
+            : sel
+            ? 0.32
+            : 0.14);
     final spatial = SpringMotion.fastSpatial;
     final effects = SpringMotion.defaultEffects;
 
@@ -190,8 +218,10 @@ class _KeyCapState extends State<KeyCap> {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(radius),
-          border: widget.agent
-              ? Border.all(color: AgentColors.of(scheme.brightness).accent, width: 2.5)
+          border: widget.proposed
+              ? Border.all(color: accent, width: 2)
+              : widget.agent
+              ? Border.all(color: accent, width: 2.5)
               : widget.previewing
               ? Border.all(color: scheme.tertiary, width: 2.5)
               : widget.pending

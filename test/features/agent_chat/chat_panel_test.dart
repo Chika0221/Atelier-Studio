@@ -1,24 +1,87 @@
-// チャットパネル: 開閉とウィンドウの 2 通りの扱い、送信、返事とコマンドの表示、承認待ち、止める・新しい会話、
-// 起動できない・落ちたときの表示。claude とウィンドウは偽物。
+// チャットパネル: 開閉と並び方、提案の承認（広げた面・たたんだカード）、送信、返事とコマンドの表示、
+// 止める・新しい会話、起動できない・落ちたときの表示。claude は偽物。
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:atelier_studio/app/agent_scope.dart';
 import 'package:atelier_studio/app/studio_app.dart';
 import 'package:atelier_studio/core/ipc/messages.dart';
 import 'package:atelier_studio/data/daemon_connection.dart';
 import 'package:atelier_studio/features/agent/chat/chat_controller.dart';
-import 'package:atelier_studio/features/agent/chat/chat_frame.dart';
+import 'package:atelier_studio/features/agent/chat/chat_layout.dart';
 import 'package:atelier_studio/features/agent/chat/chat_panel.dart';
-import 'package:atelier_studio/features/agent/chat/chat_window.dart';
 import 'package:atelier_studio/features/agent/chat/claude_launch.dart';
 import 'package:atelier_studio/features/agent/chat/claude_process.dart';
+import 'package:atelier_studio/features/keymap/widgets/keyboard_view.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../agent_test.dart' show FakeAgentDaemon;
+
+/// 承認した書き込みが、承認の番号つきで履歴に載るデーモン。
+class _ApprovedHistoryDaemon extends FakeAgentDaemon {
+  @override
+  Future<Object> request(String method, [Map<String, Object?> params = const {}]) async {
+    if (method == IpcMethods.historyList && calls.any((c) => c.$1 == IpcMethods.approvalApprove)) {
+      calls.add((method, params));
+      return const HistoryListResult(
+        keyboardUid: _uid,
+        cursor: 1,
+        entries: [
+          HistorySummary(
+            id: 1,
+            at: '2026-12-19T12:00:00+09:00',
+            source: HistorySource.agent,
+            target: 'keymap',
+            summary: '1 キー',
+            changedCount: 1,
+            changes: [KeyDiff(layer: 0, row: 0, col: 0, before: 0x04, after: 0x07)],
+            approval: 'ap-1',
+          ),
+        ],
+      ).toJson();
+    }
+    if (method == IpcMethods.historyUndo) {
+      calls.add((method, params));
+      return const HistoryMoveResult(
+        cursor: 0,
+        keymap: KeymapState(
+          layers: 1,
+          rows: 1,
+          cols: 3,
+          keymap: [
+            [
+              [0x08, 0x05, 0x06],
+            ],
+          ],
+        ),
+      ).toJson();
+    }
+    return super.request(method, params);
+  }
+}
+
+const _uid = '1122334455667788';
+
+Pending _pending({
+  String uid = _uid,
+  List<Finding> findings = const [],
+  List<KeyDiff> changes = const [KeyDiff(layer: 0, row: 0, col: 0, before: 0x04, after: 0x07)],
+}) => Pending(
+  id: 'ap-1',
+  at: '2026-12-19T12:00:00Z',
+  expiresAt: '2026-12-19T12:02:00Z',
+  expiresInSecs: 120,
+  source: HistorySource.agent,
+  method: 'keymap.apply',
+  command: 'atelier keymap apply /dev/stdin',
+  summary: 'AI がキーマップを 1 キー変更しようとしています',
+  keyboardUid: uid,
+  changedCount: changes.length,
+  changes: changes,
+  findings: findings,
+);
 
 class FakeClaude implements ClaudeProcess {
   final _lines = StreamController<String>();
@@ -65,46 +128,17 @@ class FakeClaude implements ClaudeProcess {
   void result({bool isError = false}) => emit({'type': 'result', 'subtype': 'success', 'is_error': isError});
 }
 
-class FakeWindow implements ChatWindow {
-  FakeWindow(this.tester, {this.maximized = false, this.ignores = false, this.screen});
-  final WidgetTester tester;
-  final bool maximized;
-
-  /// 大きさの変更を聞き入れない（タイル配置）。
-  final bool ignores;
-  final Size? screen;
-  final requests = <Size>[];
-
-  @override
-  bool get isMaximized => maximized;
-  @override
-  Size? screenSize(BuildContext context) => screen ?? const Size(2560, 1440);
-  @override
-  void resize(Size size) {
-    requests.add(size);
-    if (!ignores) tester.view.physicalSize = size;
-  }
-}
-
 class _Harness {
-  _Harness(this.tester);
+  _Harness(this.tester, {FakeAgentDaemon? daemon}) : daemon = daemon ?? FakeAgentDaemon();
   final WidgetTester tester;
-  final daemon = FakeAgentDaemon();
+  final FakeAgentDaemon daemon;
   final processes = <FakeClaude>[];
   final resumes = <String?>[];
-  late FakeWindow window;
   ChatProblem? problem;
 
   FakeClaude get claude => processes.last;
 
-  Future<void> pump({
-    Size size = const Size(1120, 760),
-    bool maximized = false,
-    bool ignores = false,
-    Size? screen,
-    bool disableAnimations = false,
-  }) async {
-    window = FakeWindow(tester, maximized: maximized, ignores: ignores, screen: screen);
+  Future<void> pump({Size size = const Size(1120, 760), bool disableAnimations = false}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -118,7 +152,6 @@ class _Harness {
       ProviderScope(
         overrides: [
           daemonConnectorProvider.overrideWithValue(() async => daemon),
-          chatWindowProvider.overrideWithValue(window),
           claudePrepareProvider.overrideWithValue(({String? resume}) async {
             resumes.add(resume);
             if (problem case final p?) throw p;
@@ -158,6 +191,13 @@ class _Harness {
     await settle(2);
   }
 
+  Future<void> propose([Pending? pending]) async {
+    daemon.emit(ApprovalCreatedEvent(pending ?? _pending()));
+    await settle(10);
+  }
+
+  bool called(String method) => daemon.calls.any((c) => c.$1 == method);
+
   Future<void> unmount() async {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 10));
@@ -166,129 +206,248 @@ class _Harness {
 
 final _input = find.descendant(of: find.byType(ChatPanel), matching: find.byType(TextField));
 
-/// アプリ画面（Scaffold）の大きさ。縮小していれば見た目の大きさ。
-Rect _appRect(WidgetTester tester) => tester.getRect(find.byType(Scaffold));
+final _surface = find.byKey(const ValueKey('proposal-surface'));
+final _keyboard = find.byType(KeyboardView);
+final _changeRows = find.byWidgetPredicate(
+  (w) => switch (w.key) {
+    ValueKey<String>(:final value) => value.startsWith('change-'),
+    _ => false,
+  },
+);
 
 void main() {
-  testWidgets('フローティングならウィンドウを広げて、アプリ画面の大きさを保つ。閉じたら戻す', (tester) async {
+  testWidgets('開くと右にパネルが並び、画面はその分だけ狭くなる。閉じると戻る', (tester) async {
     final h = _Harness(tester);
     await h.pump();
-    final before = _appRect(tester).size;
+    final before = tester.getRect(_keyboard);
 
     await h.open();
-    expect(h.window.requests, [Size(1120 + chatWindowGrowth.width, 760 + chatWindowGrowth.height)]);
-    expect(_appRect(tester).size, before);
-    expect(_appRect(tester).topLeft, const Offset(chatFrameWidth, chatFrameWidth));
-    expect(tester.getRect(find.byType(ChatPanel)).width, chatPanelWidth);
+    final panel = tester.getRect(find.byType(ChatPanel));
+    expect(panel.width, chatPanelWidth);
+    expect(panel.right, 1100);
+    expect(panel.bottom, 740);
+    expect(tester.getRect(_keyboard).right, lessThan(panel.left));
+    expect(tester.view.physicalSize, const Size(1120, 760), reason: 'ウィンドウは広げない');
+    expect(Theme.of(tester.element(find.byType(ChatPanel))).brightness, Brightness.light, reason: '画面と同じテーマ');
 
     await h.close();
-    expect(h.window.requests.last, const Size(1120, 760));
     expect(find.byType(ChatPanel), findsNothing);
-    expect(_appRect(tester).size, before);
+    expect(tester.getRect(_keyboard), before);
+    await h.unmount();
+  });
+
+  for (final size in const [Size(880, 640), Size(1120, 760)]) {
+    testWidgets('${size.width.toInt()}x${size.height.toInt()} で長い返事と提案を出し、画面を移っても overflow しない', (tester) async {
+      final h = _Harness(tester);
+      await h.pump(size: size);
+      await h.open();
+      await h.send('質問');
+      h.claude.emit({
+        'type': 'assistant',
+        'message': {
+          'id': 'm1',
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 't1',
+              'name': 'Bash',
+              'input': {'command': 'atelier keymap export -o ${'very-long-name' * 8}.yaml'},
+            },
+          ],
+        },
+      });
+      h.claude.delta('# 見出し\n- ${'長い項目' * 30}\n```\n${'code ' * 30}\n');
+      await h.settle();
+      await h.propose(
+        _pending(
+          findings: const [Finding(guard: 'G3', code: 'x', message: 'Esc が無くなります', blocking: false)],
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('マクロ'));
+      await h.settle();
+      expect(tester.takeException(), isNull);
+      await h.close();
+      await h.unmount();
+    });
+  }
+
+  testWidgets('提案が届くと配列図の下へ広がり、変わるキーが並ぶ。［適用する］で承認し、［元に戻す］は下書きにする', (tester) async {
+    final h = _Harness(tester, daemon: _ApprovedHistoryDaemon());
+    await h.pump(size: const Size(1440, 900));
+    await h.open();
+    expect(_surface, findsNothing);
+
+    await h.propose();
+    expect(_surface, findsOneWidget);
+    expect(find.text('キーを変える提案'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('proposal-count'))).data, '1');
+    expect(find.text('レイヤー 0・ガードレール 問題なし・適用前のキーマップは履歴に残ります'), findsOneWidget);
+    expect(_changeRows, findsOneWidget);
+    expect(find.text('KC_D'), findsOneWidget);
+    expect(find.text('AI の提案・1 キー（まだ書き込んでいません）'), findsOneWidget);
+    expect(find.byTooltip('(0, 0)  KC_A → KC_D（AI の提案）'), findsOneWidget);
+    expect(find.text('承認待ち'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '適用する'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '取り消す'), findsOneWidget);
+    expect(tester.getSize(find.widgetWithText(FilledButton, '適用する')).height, 56);
+    expect(tester.getSize(find.widgetWithText(FilledButton, '取り消す')), const Size(104, 56));
+    expect(find.text('左で確かめる'), findsNothing);
+    expect(find.text('AI が操作中'), findsNothing, reason: '周回する枠は出さない');
+    // 帯は入力欄のすぐ上、面は配列図の下
+    expect(tester.getRect(find.text('適用する')).bottom, lessThan(tester.getRect(_input).top));
+    expect(tester.getRect(find.text('キーを変える提案')).top, greaterThan(tester.getRect(_keyboard).bottom));
+
+    await tester.tap(find.text('適用する'));
+    await h.settle(8);
+    expect(h.daemon.calls.any((c) => c.$1 == IpcMethods.approvalApprove && c.$2['id'] == 'ap-1'), isTrue);
+    expect(_surface, findsNothing);
+    expect(find.text('1 キーを書き込みました'), findsOneWidget);
+    final toast = tester.getRect(find.descendant(of: find.byType(SnackBar), matching: find.byType(Material)).first);
+    expect(toast.right, lessThanOrEqualTo(tester.getRect(find.byType(ChatPanel)).left), reason: 'トーストは画面の側');
+
+    await tester.tap(find.text('元に戻す'));
+    await h.settle(8);
+    expect(h.called(IpcMethods.historyUndo), isTrue);
+    expect(h.called(IpcMethods.keymapApply), isFalse, reason: '下書きにするだけ');
+    expect(find.byTooltip('(0, 0)  KC_E（未適用）'), findsOneWidget);
+    await h.unmount();
+  });
+
+  testWidgets('変わるキーは 2 列のかたまりに並び、角は端だけ大きい', (tester) async {
+    final h = _Harness(tester);
+    await h.pump(size: const Size(1440, 900));
+    await h.open();
+    await h.propose(
+      _pending(changes: [for (var i = 0; i < 3; i++) KeyDiff(layer: 0, row: 0, col: i, before: 0x04, after: 0x07)]),
+    );
+    expect(_changeRows, findsNWidgets(3));
+    BorderRadius radius(int col) =>
+        (tester
+                        .widget<Container>(
+                          find
+                              .descendant(of: find.byKey(ValueKey('change-0-0-$col')), matching: find.byType(Container))
+                              .first,
+                        )
+                        .decoration!
+                    as BoxDecoration)
+                .borderRadius!
+            as BorderRadius;
+    // 左の列は 0 と 2、右の列は 1
+    expect(radius(0).topLeft.x, 20);
+    expect(radius(0).bottomLeft.x, 6);
+    expect(radius(2).topLeft.x, 6);
+    expect(radius(2).bottomLeft.x, 20);
+    expect(radius(1), BorderRadius.circular(20));
     expect(tester.takeException(), isNull);
     await h.unmount();
   });
 
-  for (final (name, maximized, ignores, screen, requests) in [
-    ('最大化している', true, false, null, 0),
-    ('画面に収まらない', false, false, const Size(1280, 800), 0),
-    ('大きさの変更が聞き入れられない', false, true, null, 2),
-  ]) {
-    for (final size in const [Size(880, 640), Size(1120, 760)]) {
-      testWidgets('$name（${size.width.toInt()}x${size.height.toInt()}）は、アプリ画面を縮めて右に出す', (tester) async {
-        final h = _Harness(tester);
-        await h.pump(size: size, maximized: maximized, ignores: ignores, screen: screen);
-        await h.open();
-        expect(h.window.requests.length, requests);
-        final app = _appRect(tester);
-        final panel = tester.getRect(find.byType(ChatPanel));
-        expect(app.right, lessThanOrEqualTo(panel.left + 0.01));
-        expect(panel.right, size.width);
-        expect(panel.width, inInclusiveRange(chatPanelMinWidth, chatPanelWidth));
-        expect(app.bottom, lessThanOrEqualTo(size.height));
+  testWidgets('［取り消す］は approval.reject を呼び、キーを選んでいた状態に戻る', (tester) async {
+    final h = _Harness(tester);
+    await h.pump();
+    await h.open();
+    await tester.tap(find.byTooltip('(0, 1)  KC_B'));
+    await h.settle();
+    expect(find.byType(SearchBar), findsOneWidget);
 
-        // ページを移り、コマンドと長い返事を出しても崩れない
-        await h.send('質問');
-        h.claude.emit({
-          'type': 'assistant',
-          'message': {
-            'id': 'm1',
-            'content': [
-              {
-                'type': 'tool_use',
-                'id': 't1',
-                'name': 'Bash',
-                'input': {'command': 'atelier keymap export -o ${'very-long-name' * 8}.yaml'},
-              },
-            ],
-          },
-        });
-        h.claude.delta('# 見出し\n- ${'長い項目' * 30}\n```\n${'code ' * 30}\n');
-        await h.settle();
-        await tester.tap(find.text('マクロ'));
-        await h.settle();
-        expect(tester.takeException(), isNull);
+    await h.propose();
+    expect(_surface, findsOneWidget);
+    // 下のキーコードの一覧は面の下に隠れて押せない
+    expect(find.byType(SearchBar).hitTestable(), findsNothing);
 
-        await h.close();
-        expect(_appRect(tester).width, size.width - 8);
-        await h.unmount();
-      });
-    }
-  }
-
-  testWidgets('880x640 と 1120x760 で広げて開いても overflow しない', (tester) async {
-    for (final size in const [Size(880, 640), Size(1120, 760)]) {
-      final h = _Harness(tester);
-      await h.pump(size: size);
-      await h.open();
-      expect(tester.takeException(), isNull);
-      await h.unmount();
-    }
+    await tester.tap(find.text('取り消す'));
+    await h.settle();
+    expect(h.called(IpcMethods.approvalReject), isTrue);
+    expect(h.called(IpcMethods.approvalApprove), isFalse);
+    expect(_surface, findsNothing);
+    expect(find.byType(SearchBar).hitTestable(), findsOneWidget);
+    await h.unmount();
   });
 
-  testWidgets('パネルのテーマは逆で、AI 操作中の枠はフレームの上を回る。動きを減らす設定では即時に開く', (tester) async {
+  testWidgets('止める検査に掛かる提案は［適用する］を押せない', (tester) async {
     final h = _Harness(tester);
-    await h.pump(maximized: true, disableAnimations: true);
+    await h.pump();
+    await h.open();
+    await h.propose(
+      _pending(
+        findings: const [Finding(guard: 'G4', code: 'x', message: '禁止', blocking: true)],
+      ),
+    );
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '適用する')).onPressed, isNull);
+    expect(find.text('ブロック [G4] 禁止'), findsOneWidget);
+    await h.unmount();
+  });
+
+  testWidgets('別の画面ではたたんだカードを出し、［広げて確かめる］でキーマップ画面に移って広がる', (tester) async {
+    final h = _Harness(tester);
+    await h.pump();
+    await h.open();
+    await tester.tap(find.text('マクロ'));
+    await h.settle();
+    await h.propose();
+    expect(_surface, findsNothing);
+    expect(find.text('AI がキーマップを 1 キー変更しようとしています'), findsOneWidget);
+
+    await tester.tap(find.text('広げて確かめる'));
+    await h.settle(10);
+    expect(_surface, findsOneWidget);
+    expect(find.text('キーを変える提案'), findsOneWidget);
+    await h.unmount();
+  });
+
+  testWidgets('別のキーボードの提案は重ねず、詳細のダイアログを開ける', (tester) async {
+    final h = _Harness(tester);
+    await h.pump();
+    await h.open();
+    await h.propose(_pending(uid: 'other'));
+    expect(_surface, findsNothing);
+    await tester.tap(find.text('詳細を見る'));
+    await h.settle();
+    expect(find.text('AI の変更を承認しますか？'), findsOneWidget);
+    await h.unmount();
+  });
+
+  testWidgets('開いている間は右のタブを隠し、閉じると［キーの詳細］［履歴］が戻る', (tester) async {
+    final h = _Harness(tester);
+    await h.pump();
+    await tester.tap(find.byTooltip('(0, 1)  KC_B'));
+    await h.settle();
+    expect(find.text('キーの詳細'), findsOneWidget);
+
+    await h.open();
+    expect(find.text('キーの詳細'), findsNothing);
+    expect(find.byTooltip('履歴パネルを開く'), findsNothing);
+    expect(find.byType(SearchBar), findsOneWidget, reason: 'キーコードの一覧は使える');
+
+    await h.close();
+    expect(find.text('キーの詳細'), findsOneWidget);
+    expect(find.text('履歴'), findsOneWidget);
+    await h.unmount();
+  });
+
+  testWidgets('応答待ちは秒数を出し、考えている中身が届いたら開ける。動きを減らす設定では即時に開く', (tester) async {
+    final h = _Harness(tester);
+    await h.pump(disableAnimations: true);
     await tester.tap(find.byTooltip('AI チャットを開く'));
     await tester.pump();
     await tester.pump();
-    expect(tester.getRect(find.byType(ChatPanel)).right, 1120);
-    expect(Theme.of(tester.element(find.byType(ChatPanel))).brightness, Brightness.dark);
+    expect(tester.getRect(find.byType(ChatPanel)).right, 1100);
 
-    h.daemon.emit(
-      ApprovalCreatedEvent(
-        const Pending(
-          id: 'ap-1',
-          at: '2026-12-19T12:00:00Z',
-          expiresAt: '2026-12-19T12:02:00Z',
-          expiresInSecs: 120,
-          source: HistorySource.agent,
-          method: 'keymap.apply',
-          command: 'atelier keymap apply /dev/stdin',
-          summary: '1 キー（L0）',
-          keyboardUid: '1122334455667788',
-          changedCount: 1,
-          changes: [KeyDiff(layer: 0, row: 0, col: 0, before: 0x04, after: 0x07)],
-          findings: [],
-        ),
-      ),
-    );
-    await h.settle();
-    final scope = tester.widget<AgentScope>(find.byType(AgentScope).first);
-    expect(scope.active, isTrue);
-    expect(scope.frameBrightness, Brightness.dark);
-    // 枠はウィンドウ全体（パネルを含むフレーム）を囲む
-    expect(tester.getSize(find.byType(AgentScope).first), const Size(1120, 760), reason: '枠の外側に余白を作らない');
-
-    // 承認待ちの表示と、ダイアログを開く（アプリ側のテーマ）
-    expect(find.text('承認待ちがあります'), findsOneWidget);
-    await tester.tap(find.text('承認ダイアログを開く'));
-    await h.settle();
-    expect(find.text('AI の変更を承認しますか？'), findsOneWidget);
-    expect(Theme.of(tester.element(find.text('AI の変更を承認しますか？'))).brightness, Brightness.light);
-    await tester.tap(find.text('却下'));
-    await h.settle();
-    expect(find.text('承認待ちがあります'), findsNothing);
+    await h.send('考えて');
+    expect(find.textContaining('考えています…'), findsOneWidget);
+    expect(find.text('思考を表示'), findsNothing);
+    h.claude.emit({
+      'type': 'stream_event',
+      'event': {
+        'type': 'content_block_delta',
+        'delta': {'type': 'thinking_delta', 'thinking': '左下のキーを確かめる'},
+      },
+    });
+    await h.settle(2);
+    await tester.tap(find.text('思考を表示'));
+    await h.settle(2);
+    expect(find.text('左下のキーを確かめる'), findsOneWidget);
     await h.unmount();
   });
 
@@ -379,7 +538,7 @@ void main() {
     await h.settle();
     expect(find.text('接続されています', findRichText: true), findsOneWidget);
     expect(find.text('成功'), findsOneWidget);
-    expect(find.text('止める'), findsNothing);
+    expect(find.byTooltip('止める'), findsNothing);
     await tester.tap(find.text('`atelier status` を実行'));
     await h.settle();
     expect(find.text('キーボード: connected'), findsOneWidget);
@@ -398,8 +557,11 @@ void main() {
     await h.open();
     await h.send('長い話');
     final first = h.claude;
+    // 送信のボタンがそのまま［止める］になる
+    expect(find.byTooltip('送信'), findsNothing);
+    expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
     first.emit({'type': 'system', 'subtype': 'init', 'session_id': 's-1'});
-    await tester.tap(find.text('止める'));
+    await tester.tap(find.byTooltip('止める'));
     await h.settle(2);
     expect(first.written.last['type'], 'control_request');
     expect((first.written.last['request'] as Map)['subtype'], 'interrupt');
@@ -410,14 +572,14 @@ void main() {
 
     // 割り込みに返事が無ければプロセスを止め、次の送信は --resume
     await h.send('もう一度');
-    await tester.tap(find.text('止める'));
+    await tester.tap(find.byTooltip('止める'));
     await h.settle(25);
     expect(first.killed, isTrue);
     await h.send('続き');
     expect(h.processes.length, 2);
     expect(h.resumes.last, 's-1');
 
-    await tester.tap(find.text('新しい会話'));
+    await tester.tap(find.byTooltip('新しい会話'));
     await h.settle();
     expect(h.claude.killed, isTrue);
     expect(find.text('続き'), findsNothing);
@@ -493,19 +655,7 @@ void main() {
     await h.unmount();
   });
 
-  testWidgets('トーストはアプリ画面の側に出る', (tester) async {
-    final h = _Harness(tester);
-    await h.pump(maximized: true);
-    await h.open();
-    ScaffoldMessenger.of(tester.element(find.byType(Scaffold))).showSnackBar(const SnackBar(content: Text('知らせ')));
-    await h.settle();
-    final toast = tester.getRect(find.descendant(of: find.byType(SnackBar), matching: find.byType(Material)).first);
-    expect(toast.right, lessThanOrEqualTo(tester.getRect(find.byType(ChatPanel)).left));
-    expect(toast.width, greaterThan(200));
-    await h.unmount();
-  });
-
-  testWidgets('ウィンドウを動かせる見出し（実アプリと同じ draggable）でもレイアウトが壊れない', (tester) async {
+  testWidgets('パネル単体でも、高さを決めた場所でレイアウトが壊れない', (tester) async {
     final daemon = FakeAgentDaemon();
     await tester.pumpWidget(
       ProviderScope(
@@ -518,16 +668,15 @@ void main() {
           claudeLauncherProvider.overrideWithValue((_) async => FakeClaude()),
         ],
         child: const MaterialApp(
-          home: Center(
-            child: SizedBox(width: 420, height: 700, child: Material(child: ChatPanel(draggable: true))),
-          ),
+          home: Center(child: SizedBox(width: 340, height: 500, child: ChatPanel())),
         ),
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
-    expect(find.text('Claude Code'), findsOneWidget);
-    expect(tester.getSize(find.byType(TextField)).height, greaterThan(0));
+    expect(find.text('AI アシスタント'), findsOneWidget);
+    expect(tester.getSize(find.byType(TextField)).height, greaterThanOrEqualTo(56));
+    expect(tester.getSize(find.byTooltip('送信')), const Size(56, 56));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 10));
   });

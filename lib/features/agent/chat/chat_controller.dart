@@ -60,7 +60,14 @@ class NoticeItem extends ChatItem {
 }
 
 class ChatState {
-  const ChatState({this.items = const [], this.busy = false, this.problem, this.status});
+  const ChatState({
+    this.items = const [],
+    this.busy = false,
+    this.problem,
+    this.status,
+    this.busySince,
+    this.thinking = '',
+  });
 
   final List<ChatItem> items;
 
@@ -72,6 +79,12 @@ class ChatState {
 
   /// 応答を待っている間の一言（API の再試行中など）。
   final String? status;
+
+  /// 応答が始まった時刻。
+  final DateTime? busySince;
+
+  /// 今の応答で考えている中身（送られてこなければ空）。
+  final String thinking;
 }
 
 /// 割り込みに返事が無いとき、プロセスを止めるまでの時間。
@@ -102,10 +115,25 @@ class ChatController extends Notifier<ChatState> {
     return const ChatState();
   }
 
-  void _set({List<ChatItem>? items, bool? busy, ChatProblem? problem, bool clearProblem = false, String? status}) {
+  void _set({
+    List<ChatItem>? items,
+    bool? busy,
+    ChatProblem? problem,
+    bool clearProblem = false,
+    String? status,
+    String? thinking,
+  }) {
+    final nowBusy = busy ?? state.busy;
+    final started = nowBusy && !state.busy;
     state = ChatState(
       items: items ?? state.items,
-      busy: busy ?? state.busy,
+      busy: nowBusy,
+      busySince: !nowBusy
+          ? null
+          : started
+          ? DateTime.now()
+          : state.busySince,
+      thinking: started ? '' : thinking ?? state.thinking,
       problem: clearProblem ? null : problem ?? state.problem,
       status: status,
     );
@@ -204,6 +232,8 @@ class ChatController extends Notifier<ChatState> {
         _messageId = messageId;
       case TextStarted():
         _closeText();
+      case ThinkingDelta(:final text):
+        _set(thinking: state.thinking + text);
       case TextDelta(:final text):
         _streamed.add(_messageId);
         final last = state.items.lastOrNull;
