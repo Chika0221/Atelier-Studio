@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -24,6 +25,7 @@ class MacrosState {
     this.draft,
     this.original,
     this.originalStatus,
+    this.fromUnapproved = false,
     this.selectedActionId,
     this.actionDetails = const {},
     this.busy = false,
@@ -44,6 +46,9 @@ class MacrosState {
   final MacroDef? original;
   final String? originalStatus;
 
+  /// 承認済みでないマクロを［複製］した下書き。中身を確かめずに承認できてしまうため、保存でも承認ダイアログを出す。
+  final bool fromUnapproved;
+
   /// 「ユーザー定義アクション」で選んでいるもの。
   final String? selectedActionId;
 
@@ -62,6 +67,15 @@ class MacrosState {
   /// [externalResult] が変わるたびに増える（同じ内容でも知らせるため）。
   final int resultSeq;
 
+  /// ［保存］で承認ダイアログを出すか。保存する下書きの状態だけで決め、判定できなければ出す側に倒す。
+  /// 出さないのは「新規（承認済みでない複製を除く）」と「承認済みのマクロを自分で編集した保存」だけ。
+  bool get needsApprovalDialog {
+    final d = draft;
+    if (d == null || fromUnapproved) return true;
+    if (d.isNew) return false;
+    return originalStatus != ApprovalStatus.approved;
+  }
+
   bool get dirty => draft != null && draft!.differsFrom(original);
   ActionDetail? get selectedAction => selectedActionId == null ? null : actionDetails[selectedActionId];
 
@@ -75,6 +89,7 @@ class MacrosState {
     bool clearDraft = false,
     MacroDef? original,
     String? originalStatus,
+    bool? fromUnapproved,
     bool clearOriginal = false,
     String? selectedActionId,
     bool clearSelectedAction = false,
@@ -91,6 +106,7 @@ class MacrosState {
     draft: clearDraft ? null : (draft ?? this.draft),
     original: clearOriginal || clearDraft ? null : (original ?? this.original),
     originalStatus: clearOriginal || clearDraft ? null : (originalStatus ?? this.originalStatus),
+    fromUnapproved: clearOriginal || clearDraft ? (fromUnapproved ?? false) : (fromUnapproved ?? this.fromUnapproved),
     selectedActionId: clearSelectedAction ? null : (selectedActionId ?? this.selectedActionId),
     actionDetails: actionDetails ?? this.actionDetails,
     busy: busy ?? this.busy,
@@ -98,6 +114,25 @@ class MacrosState {
     externalResult: externalResult ?? this.externalResult,
     resultSeq: resultSeq ?? this.resultSeq,
   );
+}
+
+/// 編集中のマクロの写し（別のマクロを開く・新規・複製で置き換える前）。［元に戻す］で [MacrosController.restoreEditor] に渡す。
+///
+/// 下書きだけでなく、保存時の動き（承認ダイアログの要否・conflict の検出）を決める状態も一緒に持つ。
+/// `fromUnapproved` と `originalStatus` を落とすと、未承認マクロの保存で承認ダイアログが出なくなる。
+class MacroEditorSnapshot {
+  const MacroEditorSnapshot._({
+    required this.draft,
+    required this.original,
+    required this.originalStatus,
+    required this.fromUnapproved,
+  });
+
+  /// `baseRevision` もこの中にある。
+  final MacroDraft draft;
+  final MacroDef? original;
+  final String? originalStatus;
+  final bool fromUnapproved;
 }
 
 /// エラーを人が読む文に。
@@ -110,7 +145,9 @@ String explainMacroError(IpcError e) => switch (e.code) {
 
 /// ④ マクロ画面の状態を持つ。正はデーモンのファイル（`<config>/macros/`）なので、イベントで読み直す。
 ///
-/// 保存・削除・アクションの承認は必ず plan → 承認ダイアログ → apply（画面側が [planSave] などの結果を見せる）。
+/// 保存・削除・アクションの承認は必ず plan → apply の2段。承認ダイアログは、承認済みでないマクロの保存・削除・
+/// ユーザー定義アクションの承認で出す（新規と承認済みマクロの自分での編集保存は［保存］操作自体を承認とみなす。
+/// [MacrosState.needsApprovalDialog]）。
 class MacrosController extends Notifier<MacrosState> {
   StreamSubscription<IpcEvent>? _sub;
 
@@ -202,6 +239,7 @@ class MacrosController extends Notifier<MacrosState> {
         draft: MacroDraft.fromDef(r.macro, r.revision),
         original: r.macro,
         originalStatus: r.status,
+        fromUnapproved: false,
       );
       await _loadCustomDetails(r.macro.actions);
       return null;
@@ -210,15 +248,26 @@ class MacrosController extends Notifier<MacrosState> {
     }
   }
 
-  void newMacro() =>
-      state = state.copyWith(draft: MacroDraft.blank(state.macros.map((m) => m.id)), clearOriginal: true);
+  void newMacro() => state = state.copyWith(
+    draft: MacroDraft.blank(state.macros.map((m) => m.id)),
+    clearOriginal: true,
+    fromUnapproved: false,
+  );
 
   /// 開いているマクロ（保存済みの内容）を複製する。
   void duplicate() {
     final o = state.original;
     if (o == null) return;
-    state = state.copyWith(draft: MacroDraft.duplicate(o, state.macros.map((m) => m.id)), clearOriginal: true);
+    state = state.copyWith(
+      draft: MacroDraft.duplicate(o, state.macros.map((m) => m.id)),
+      clearOriginal: true,
+      // 複製元が承認済みでなければ、その下書きの保存でも承認ダイアログを出す
+      fromUnapproved: state.originalStatus != ApprovalStatus.approved,
+    );
   }
+
+  /// 保存・削除の plan → apply の間、二重に走らないようにする。
+  void setBusy(bool busy) => state = state.copyWith(busy: busy);
 
   void closeEditor() => state = state.copyWith(clearDraft: true);
 
@@ -229,6 +278,45 @@ class MacrosController extends Notifier<MacrosState> {
     final o = state.original, d = state.draft;
     if (o == null || d == null) return;
     state = state.copyWith(draft: MacroDraft.fromDef(o, d.baseRevision ?? ''));
+  }
+
+  /// 置き換える前の編集中の状態。守るべき変更が無ければ `null`（未保存の変更が無い・触っていない新規）。
+  MacroEditorSnapshot? snapshotEditor() {
+    final d = state.draft;
+    if (d == null || !state.dirty) return null;
+    if (d.isNew && !state.fromUnapproved) {
+      // 追加しただけで何も触っていない新規は、戻すほどのものではない
+      final blank = MacroDraft.blank(const []);
+      if (d.name == blank.name && jsonEncode(d.toDef().toJson()['actions']) == jsonEncode(blank.toDef().toJson()['actions'])) {
+        return null;
+      }
+    }
+    return MacroEditorSnapshot._(
+      draft: d,
+      original: state.original,
+      originalStatus: state.originalStatus,
+      fromUnapproved: state.fromUnapproved,
+    );
+  }
+
+  /// 置き換えた編集 [s] を戻す。戻せたら `null`、戻さなかったときはその理由（画面に出す文）。
+  ///
+  /// [replacedBy] は置き換えた直後の下書き。その後に手で触っていれば、その変更を黙って捨てないため戻さない。
+  /// 元のファイルが外で変わっていたら、古い `baseRevision` のまま保存して conflict になる（既存の動き）。
+  String? restoreEditor(MacroEditorSnapshot s, {required MacroDraft? replacedBy}) {
+    if (state.busy) return '保存中のため、編集を元に戻せませんでした';
+    final cur = state.draft;
+    final untouched = cur == null || identical(cur, replacedBy) || (!cur.isNew && !state.dirty);
+    if (!untouched) return '今の編集中の変更を残すため、元に戻しませんでした';
+    state = state.copyWith(
+      draft: s.draft,
+      original: s.original,
+      originalStatus: s.originalStatus,
+      fromUnapproved: s.fromUnapproved,
+      clearOriginal: s.original == null,
+    );
+    unawaited(_loadCustomDetails(s.draft.actions));
+    return null;
   }
 
   /// 保存の計画を立てる（create / update）。デーモンは何も書かない。
@@ -261,7 +349,7 @@ class MacrosController extends Notifier<MacrosState> {
       }
       state = state.copyWith(busy: false);
       await openMacro(r.id);
-      return MacroOutcome(ok: true, message: 'マクロ ${r.id} を保存しました（承認済み）');
+      return MacroOutcome(ok: true, message: 'マクロ ${r.id} を保存しました');
     } on IpcError catch (e) {
       state = state.copyWith(busy: false);
       if (e.code == IpcError.conflict) await refresh();

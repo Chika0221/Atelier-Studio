@@ -889,7 +889,7 @@ class MacroPlanResult {
   /// 今のファイルの全文（create は無し）。
   final String? before;
 
-  /// 書く全文（delete は無し）。承認ダイアログはこれをそのまま見せる。
+  /// 書く全文（delete は無し）。承認ダイアログを出すときは［詳細を見る］で、これをそのまま見せる。
   final String? after;
 
   /// `after` が呼ぶユーザー定義アクションの全文。
