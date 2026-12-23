@@ -180,6 +180,7 @@ docs/                    本リポジトリの仕様・構成設計・Linux で�
 - [ディレクトリ構成設計](docs/directory-structure.md): Flutter / Rust の予定配置と依存方向。
 - [IPC メッセージ仕様](protocol/ipc.md): GUI ↔ デーモン間の通信契約の正。
 - [Linux での準備と実機確認](docs/linux-setup.md): udev ルールの導入、デーモンの起動、Vial キーボードでの読み書きの確認手順。
+- [Rust 学習ロードマップ](docs/rust-learning-roadmap.md): 本製品に必要な知識の学習順、練習課題、到達条件。
 
 全体の上位仕様は Obsidian 保管庫で管理されています。
 
