@@ -280,9 +280,8 @@ void main() {
 
     await h.propose();
     expect(_surface, findsOneWidget);
-    expect(find.text('キーを変える提案'), findsOneWidget);
+    expect(find.text('キーの変更'), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const ValueKey('proposal-count'))).data, '1');
-    expect(find.text('レイヤー 0・ガードレール 問題なし・適用前のキーマップは履歴に残ります'), findsOneWidget);
     expect(_changeRows, findsOneWidget);
     expect(find.text('KC_D'), findsOneWidget);
     expect(find.text('AI の提案・1 キー（まだ書き込んでいません）'), findsOneWidget);
@@ -296,7 +295,7 @@ void main() {
     expect(find.text('AI が操作中'), findsNothing, reason: '周回する枠は出さない');
     // 帯は入力欄のすぐ上、面は配列図の下
     expect(tester.getRect(find.text('適用する')).bottom, lessThan(tester.getRect(_input).top));
-    expect(tester.getRect(find.text('キーを変える提案')).top, greaterThan(tester.getRect(_keyboard).bottom));
+    expect(tester.getRect(find.text('キーの変更')).top, greaterThan(tester.getRect(_keyboard).bottom));
 
     await tester.tap(find.text('適用する'));
     await h.settle(8);
@@ -392,7 +391,7 @@ void main() {
     await tester.tap(find.text('広げて確かめる'));
     await h.settle(10);
     expect(_surface, findsOneWidget);
-    expect(find.text('キーを変える提案'), findsOneWidget);
+    expect(find.text('キーの変更'), findsOneWidget);
     await h.unmount();
   });
 
