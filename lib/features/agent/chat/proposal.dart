@@ -4,6 +4,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../core/ipc/messages.dart';
 import '../../../data/keyboard_repository.dart';
 import '../agent_controller.dart';
+import 'chat_controller.dart';
 
 /// キーマップの提案か（今つながっているキーボードで、変わるキーが分かる）。
 bool _isKeymapProposal(Pending p, String? uid) => p.changes.isNotEmpty && p.keyboardUid == uid;
@@ -27,3 +28,23 @@ final chatPendingProvider = Provider<PendingItem?>((ref) {
   }
   return pending.firstOrNull;
 });
+
+/// 提案の一覧で押して、配列図で見ている変更。
+typedef ProposalFocus = ({String id, int layer, int row, int col});
+
+/// 見るだけの印なので、下書き・キーの選択・承認には触れない。
+/// 提案が替わる・片付く・チャットを閉じると作り直して消える。
+class ProposalFocusNotifier extends Notifier<ProposalFocus?> {
+  @override
+  ProposalFocus? build() {
+    ref.watch(keymapProposalProvider.select((p) => p?.id));
+    ref.watch(chatPanelOpenProvider);
+    return null;
+  }
+
+  void show(ProposalFocus focus) => state = focus;
+}
+
+final proposalFocusProvider = NotifierProvider.autoDispose<ProposalFocusNotifier, ProposalFocus?>(
+  ProposalFocusNotifier.new,
+);

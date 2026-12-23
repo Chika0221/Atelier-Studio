@@ -222,6 +222,8 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     // チャットを開いている間は、右の部分の代わりにチャットのパネルが並ぶ（提案の面も出る）
     final chatOpen = ref.watch(chatPanelOpenProvider);
     final proposal = chatOpen ? ref.watch(keymapProposalProvider) : null;
+    // 提案の一覧で押して見ている変更
+    final focused = ref.watch(proposalFocusProvider);
 
     // 右の縦長部分の開閉とタブ（メニューの［履歴パネル］と共有する）
     final panel = ref.watch(keymapPanelProvider);
@@ -292,6 +294,9 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
                     for (final c in proposal?.changes ?? const <KeyDiff>[])
                       if (c.layer == shownLayer) (row: c.row, col: c.col): c,
                   },
+                  focusedProposal: focused != null && focused.id == proposal?.id && focused.layer == shownLayer
+                      ? (row: focused.row, col: focused.col)
+                      : null,
                   agentKeys: {
                     for (final t in agent.touched)
                       if (t.$1 == shownLayer) (row: t.$2, col: t.$3),
