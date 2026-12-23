@@ -71,11 +71,6 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
     final scheme = theme.colorScheme;
 
     final entries = <Widget>[
-      if (chat.items.isEmpty && chat.problem == null)
-        Text(
-          'キーの割り当てを、ことばで頼めます。\n書き込みは、承認してから反映されます。\nEnter で送信、Shift+Enter で改行。',
-          style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-        ),
       for (final item in chat.items)
         switch (item) {
           UserItem(:final text) => _UserBubble(text),
