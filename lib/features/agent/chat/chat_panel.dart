@@ -165,6 +165,8 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
                       border: fieldBorder,
                       enabledBorder: fieldBorder,
                       focusedBorder: fieldBorder,
+                      // デスクトップの既定（compact）だと塗りだけ 8 低くなり、送信ボタンとずれる
+                      visualDensity: VisualDensity.standard,
                       constraints: const BoxConstraints(minHeight: 56),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
                     ),
