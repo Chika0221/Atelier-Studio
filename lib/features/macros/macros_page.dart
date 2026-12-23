@@ -560,7 +560,7 @@ class _MacroEditor extends ConsumerWidget {
                     child: OutlinedButton.icon(
                       onPressed: canTest ? () => onTest(d.id) : null,
                       icon: testing
-                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                          ? const LoadingIndicator(constraints: BoxConstraints.tightFor(width: 18, height: 18))
                           : const Icon(Icons.play_arrow_rounded),
                       label: const Text('テスト実行'),
                     ),

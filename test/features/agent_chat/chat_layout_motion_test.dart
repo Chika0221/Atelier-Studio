@@ -2,6 +2,7 @@
 import 'package:atelier_studio/app/studio_app.dart';
 import 'package:atelier_studio/core/ipc/messages.dart';
 import 'package:atelier_studio/data/daemon_connection.dart';
+import 'package:atelier_studio/features/agent/chat/approval_views.dart';
 import 'package:atelier_studio/features/agent/chat/chat_controller.dart';
 import 'package:atelier_studio/features/agent/chat/chat_layout.dart';
 import 'package:atelier_studio/features/agent/chat/chat_panel.dart';
@@ -182,6 +183,104 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(_panel, findsNothing);
     expect(_surface, findsNothing);
+    await _unmount(tester);
+  });
+
+  ApprovalResolvedEvent expired() =>
+      const ApprovalResolvedEvent(ApprovalResolved(id: 'ap-1', outcome: ApprovalOutcome.expired));
+
+  /// 面が左へ伸びている度合い。塗りを持つ部品から読む。
+  double spread(WidgetTester tester) =>
+      (tester.widget<CustomPaint>(find.descendant(of: _surface, matching: find.byType(CustomPaint))).painter!
+              as ProposalSurfacePainter)
+          .progress
+          .value;
+
+  testWidgets('開いたまま提案が片付くと、面は帯へ引っ込む。その間は中身を保ち、押せない', (tester) async {
+    final daemon = await _pumpOpen(tester);
+    daemon.emit(const ApprovalCreatedEvent(_proposal));
+    await _settle(tester);
+
+    daemon.emit(expired());
+    // 通知が届いて組み直し、その次のフレームからばねが動く
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(_frame);
+    }
+    var last = spread(tester);
+    expect(last, lessThan(1));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(_frame);
+      expect(spread(tester), inExclusiveRange(0, last));
+      last = spread(tester);
+      expect(find.text('適用する'), findsOneWidget);
+      expect(find.text('適用する').hitTestable(), findsNothing);
+      for (final text in ['適用する', if (spread(tester) > 0.7) 'キーの変更']) {
+        final excluded = tester.widgetList<ExcludeSemantics>(
+          find.ancestor(of: find.text(text), matching: find.byType(ExcludeSemantics)),
+        );
+        expect(excluded.any((w) => w.excluding), isTrue, reason: '$text は読み上げない');
+      }
+    }
+    for (var i = 0; i < 100; i++) {
+      await tester.pump(_frame);
+      if (_surface.evaluate().isNotEmpty) {
+        expect(spread(tester), lessThanOrEqualTo(last));
+        last = spread(tester);
+      }
+    }
+    expect(_surface, findsNothing);
+    expect(find.text('適用する'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await _unmount(tester);
+  });
+
+  testWidgets('引っ込む途中で次の提案が来たら、今の位置と速度から広げ直す', (tester) async {
+    final daemon = await _pumpOpen(tester);
+    daemon.emit(const ApprovalCreatedEvent(_proposal));
+    await _settle(tester);
+    daemon.emit(expired());
+    await tester.pump();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(_frame);
+    }
+    final mid = spread(tester);
+    daemon.emit(ApprovalCreatedEvent(Pending.fromJson({..._proposal.toJson(), 'id': 'ap-2'})));
+    await tester.pump();
+    expect(spread(tester), moreOrLessEquals(mid, epsilon: 0.05), reason: '0 に戻らない');
+    await _settle(tester);
+    expect(spread(tester), moreOrLessEquals(1, epsilon: 0.001));
+    expect(find.text('適用する').hitTestable(), findsOneWidget);
+    await _unmount(tester);
+  });
+
+  testWidgets('動きを減らす設定では、片付いた面は即時に消える', (tester) async {
+    final daemon = await _pumpOpen(tester, disableAnimations: true);
+    daemon.emit(const ApprovalCreatedEvent(_proposal));
+    await _settle(tester);
+    daemon.emit(expired());
+    await tester.pump();
+    await tester.pump();
+    expect(_surface, findsNothing);
+    expect(find.text('適用する'), findsNothing);
+    await _unmount(tester);
+  });
+
+  testWidgets('送信と停止のアイコンは、大きさが負にならずに入れ替わる', (tester) async {
+    await _pumpOpen(tester);
+    await tester.enterText(find.byType(TextField), '質問');
+    await tester.pump();
+    await tester.tap(find.byTooltip('送信'));
+    await tester.pump();
+    final scales = find.descendant(of: find.byTooltip('止める'), matching: find.byType(ScaleTransition));
+    var max = 0.0;
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(_frame);
+      for (final t in tester.widgetList<ScaleTransition>(scales)) {
+        expect(t.scale.value, greaterThanOrEqualTo(0));
+        if (t.scale.value > max) max = t.scale.value;
+      }
+    }
+    expect(max, greaterThan(1), reason: 'spatial のばねは少し行き過ぎる');
     await _unmount(tester);
   });
 

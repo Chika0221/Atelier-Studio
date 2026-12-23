@@ -1,6 +1,7 @@
 // 画面の右にチャットのパネルを並べる。キーマップ画面で提案があるときは、パネルの帯から配列図の下へ
 // 「どう変わるか」の面を広げる。閉じているときは画面をそのまま出す。
-import 'package:flutter/physics.dart';
+import 'dart:math' as math;
+
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -34,8 +35,12 @@ const _pageLeft = 8.0;
 /// 閉じるばねがここまで来たら、閉じ切ったとみなす。行き過ぎて戻る分でパネルが出直さないようにする。
 const _closedEpsilon = 0.001;
 
+/// 広げた面に出す提案。[others] はほかの承認待ちの件数。
+typedef _Surface = ({PendingItem item, KeycodeTable table, int others});
+
 /// パネルと提案の面に出すもの。閉じる途中は、閉じる直前のものを出し続ける。
-typedef _Content = ({Widget? approval, PendingItem? item, KeycodeTable? table});
+/// [retracting] は、片付いた提案の面が帯へ引っ込む途中。
+typedef _Content = ({Widget? approval, _Surface? surface, bool retracting});
 
 class ChatLayout extends ConsumerStatefulWidget {
   const ChatLayout({
@@ -69,8 +74,7 @@ class _ChatLayoutState extends ConsumerState<ChatLayout> with TickerProviderStat
     ..addListener(_onOpenTick);
 
   /// 面が広がった度合い（0〜1）。
-  late final AnimationController _expand = AnimationController.unbounded(vsync: this)
-    ..addListener(() => setState(() {}));
+  late final AnimationController _expand = AnimationController.unbounded(vsync: this)..addListener(_onExpandTick);
 
   /// 画面側のフォーカス。クリックしたら、ここ（直前にフォーカスがあった所）に戻す。
   final _appScope = FocusScopeNode(debugLabel: 'app');
@@ -80,12 +84,23 @@ class _ChatLayoutState extends ConsumerState<ChatLayout> with TickerProviderStat
   /// 広げて見せている提案。
   String? _expandedId;
 
+  /// 面に最後に出した中身。片付いても、引っ込み切るまで出し続ける。
+  _Surface? _surface;
+
   /// 最後に開いていたときの中身。閉じ切ったら捨てる。
   _Content? _content;
 
   void _onOpenTick() {
     if (!widget.open && _open.isAnimating && _open.value <= _closedEpsilon) {
       _open.value = 0; // ばねを止める（この呼び出しがもう一度ここに来る）
+      return;
+    }
+    setState(() {});
+  }
+
+  void _onExpandTick() {
+    if (_expandedId == null && _expand.isAnimating && _expand.value <= _closedEpsilon) {
+      _expand.value = 0; // 引っ込み切った。行き過ぎて戻る分で出直さないようにする
       return;
     }
     setState(() {});
@@ -107,30 +122,25 @@ class _ChatLayoutState extends ConsumerState<ChatLayout> with TickerProviderStat
     super.dispose();
   }
 
-  void _spring(AnimationController controller, double target) {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      controller.value = target;
-      return;
-    }
-    // 途中で向きが変わっても、今の速度から続ける
-    final simulation = SpringSimulation(
-      SpringMotion.defaultSpatial.spring,
-      controller.value,
-      target,
-      controller.velocity,
-    );
-    // 中断されたときは then は呼ばれない
-    controller.animateWith(simulation).then((_) => controller.value = target);
-  }
+  void _spring(AnimationController controller, double target) =>
+      springTo(context, controller, target, motion: SpringMotion.defaultSpatial);
 
-  /// 提案が現れたら広げる。片付いたらすぐ戻す。
+  /// 提案が現れたら広げ、片付いたら帯へ引っ込める。途中で変わったら、今の位置と速度から続ける。
   void _syncExpansion(String? id) {
     if (id == _expandedId) return;
     _expandedId = id;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _expand.value = 0;
-      if (_expandedId != null) _spring(_expand, 1);
+      if (mounted) _spring(_expand, _expandedId == null ? 0 : 1);
+    });
+  }
+
+  /// パネルが閉じ切ったら、面は次に開いたときに最初から広げる。
+  void _resetExpansion() {
+    _surface = null;
+    if (_expandedId == null && _expand.value == 0) return;
+    _expandedId = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _expand.value = 0;
     });
   }
 
@@ -143,18 +153,29 @@ class _ChatLayoutState extends ConsumerState<ChatLayout> with TickerProviderStat
     _syncExpansion(expanded ? item.pending.id : null);
     final others = item == null ? 0 : ref.watch(agentControllerProvider.select((s) => s.pending.length)) - 1;
 
-    final Widget? approval = item == null
-        ? null
-        : expanded
+    if (expanded) {
+      _surface = (item: item, table: KeycodeTable(data.keycodeVersion), others: others);
+    } else if (_expand.value <= 0 || MediaQuery.disableAnimationsOf(context)) {
+      _surface = null;
+    }
+    final surface = _surface;
+    final retracting = surface != null && !expanded;
+
+    final Widget? approval = surface != null
         ? KeyedSubtree(
             key: _bandKey,
-            child: ApprovalBand(
-              pending: item.pending,
-              others: others,
-              onApprove: () => widget.onApprove(item.pending),
-              onReject: () => widget.onReject(item.pending),
+            child: _inert(
+              retracting,
+              ApprovalBand(
+                pending: surface.item.pending,
+                others: surface.others,
+                onApprove: () => widget.onApprove(surface.item.pending),
+                onReject: () => widget.onReject(surface.item.pending),
+              ),
             ),
           )
+        : item == null
+        ? null
         : ApprovalCard(
             pending: item.pending,
             others: others,
@@ -164,19 +185,15 @@ class _ChatLayoutState extends ConsumerState<ChatLayout> with TickerProviderStat
             onDetails: () => showApprovalDialog(context),
             onReject: () => widget.onReject(item.pending),
           );
-    return (
-      approval: approval,
-      item: expanded ? item : null,
-      table: expanded ? KeycodeTable(data.keycodeVersion) : null,
-    );
+    return (approval: approval, surface: surface, retracting: retracting);
   }
 
-  /// 閉じる途中のパネルは、押せず、フォーカスも読み上げも受けない。木の形は変えない。
-  Widget _inertWhileClosing(Widget child) => IgnorePointer(
-    ignoring: !widget.open,
+  /// 閉じる途中や引っ込む途中のものは、押せず、フォーカスも読み上げも受けない。木の形は変えない。
+  Widget _inert(bool inert, Widget child) => IgnorePointer(
+    ignoring: inert,
     child: ExcludeFocus(
-      excluding: !widget.open,
-      child: ExcludeSemantics(excluding: !widget.open, child: child),
+      excluding: inert,
+      child: ExcludeSemantics(excluding: inert, child: child),
     ),
   );
 
@@ -189,12 +206,11 @@ class _ChatLayoutState extends ConsumerState<ChatLayout> with TickerProviderStat
       _content = _liveContent();
     } else if (!showPanel) {
       _content = null;
-      _syncExpansion(null);
+      _resetExpansion();
     }
     final approval = _content?.approval;
-    final item = _content?.item;
-    final table = _content?.table;
-    final expanded = item != null && table != null;
+    final surface = _content?.surface;
+    final retracting = _content?.retracting ?? false;
 
     return LayoutBuilder(
       builder: (context, box) {
@@ -211,7 +227,7 @@ class _ChatLayoutState extends ConsumerState<ChatLayout> with TickerProviderStat
         // 面の中身は開き切った幅で組んでおく（パネルが動いている間に組み変えない）
         final contentRect = Rect.fromLTRB(big.left, big.top, width - chatPanelWidth - chatPanelMargin - 4, big.bottom);
         // 閉じるときは、面も帯へ引っ込んでからパネルと一緒に出ていく
-        final spread = _expand.value * g.clamp(0.0, 1.0);
+        final spread = math.max(0.0, _expand.value) * g.clamp(0.0, 1.0);
         final contentOpacity = ((spread - 0.6) / 0.4).clamp(0.0, 1.0);
 
         return Stack(
@@ -249,7 +265,7 @@ class _ChatLayoutState extends ConsumerState<ChatLayout> with TickerProviderStat
                   ),
                 ),
               ),
-            if (expanded)
+            if (surface != null)
               Positioned.fill(
                 key: const ValueKey('proposal-surface'),
                 child: IgnorePointer(
@@ -265,16 +281,17 @@ class _ChatLayoutState extends ConsumerState<ChatLayout> with TickerProviderStat
                   ),
                 ),
               ),
-            if (expanded && contentOpacity > 0)
+            if (surface != null && contentOpacity > 0)
               Positioned.fromRect(
                 key: const ValueKey('proposal-changes'),
                 rect: contentRect,
-                child: _inertWhileClosing(
+                child: _inert(
+                  !widget.open || retracting,
                   Opacity(
                     opacity: contentOpacity,
                     child: Material(
                       type: MaterialType.transparency,
-                      child: ProposalChanges(item: item, table: table),
+                      child: ProposalChanges(item: surface.item, table: surface.table),
                     ),
                   ),
                 ),
@@ -283,7 +300,7 @@ class _ChatLayoutState extends ConsumerState<ChatLayout> with TickerProviderStat
               Positioned.fromRect(
                 key: const ValueKey('chat-panel'),
                 rect: panel,
-                child: _inertWhileClosing(ChatPanel(approval: approval)),
+                child: _inert(!widget.open, ChatPanel(approval: approval)),
               ),
           ],
         );

@@ -201,7 +201,7 @@ class _AgentScopeState extends State<AgentScope> with SingleTickerProviderStateM
           final tinted = Color.alphaBlend(colors.accent.withValues(alpha: 0.07), bg);
           return TweenAnimationBuilder<double>(
             tween: Tween(end: widget.active ? 1.0 : 0.0),
-            duration: motion.duration,
+            duration: motion.durationOf(context),
             curve: motion.curve,
             builder: (context, presence, _) {
               final p = presence.clamp(0.0, 1.0);

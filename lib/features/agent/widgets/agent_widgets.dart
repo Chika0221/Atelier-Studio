@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/agent_scope.dart';
+import '../../../app/motion.dart';
 import '../../../features/keymap/keymap_history.dart';
 import '../agent_controller.dart';
 
@@ -41,6 +44,90 @@ class PendingCountChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// バナーの置き場所。出るとき・消えるときに高さと透明度を動かして、下の画面が急にずれないようにする。
+/// 消える間は直前の内容のまま、押せず、フォーカスも読み上げも受けない。
+class AgentBannerSlot extends StatefulWidget {
+  const AgentBannerSlot({super.key, required this.banner, required this.onUndo, required this.onDismiss});
+
+  /// 出すもの。無ければ `null`。
+  final AgentBanner? banner;
+  final void Function(AgentBanner) onUndo;
+  final VoidCallback onDismiss;
+
+  @override
+  State<AgentBannerSlot> createState() => _AgentBannerSlotState();
+}
+
+class _AgentBannerSlotState extends State<AgentBannerSlot> with TickerProviderStateMixin {
+  late final AnimationController _height = AnimationController.unbounded(
+    vsync: this,
+    value: widget.banner == null ? 0 : 1,
+  )..addListener(_onHeightTick);
+  late final AnimationController _fade = AnimationController.unbounded(vsync: this, value: _height.value);
+
+  /// 出している内容。消え切ったら捨てる。
+  late AgentBanner? _shown = widget.banner;
+
+  /// 高さが 0 まで縮んだら終わり。行き過ぎて戻る分で出直さないようにする。
+  void _onHeightTick() {
+    if (widget.banner != null || _shown == null || _height.value > 0.001) return;
+    _shown = null;
+    _fade.value = 0;
+    _height.value = 0; // ばねを止める
+  }
+
+  @override
+  void didUpdateWidget(AgentBannerSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final visible = widget.banner != null;
+    if (visible) _shown = widget.banner;
+    if (visible == (oldWidget.banner != null)) return;
+    final target = visible ? 1.0 : 0.0;
+    springTo(context, _fade, target, motion: SpringMotion.defaultEffects);
+    springTo(context, _height, target, motion: SpringMotion.defaultSpatial);
+  }
+
+  @override
+  void dispose() {
+    _height.dispose();
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: Listenable.merge([_height, _fade]),
+    builder: (context, _) {
+      final banner = _shown;
+      if (banner == null) return const SizedBox.shrink();
+      final closing = widget.banner == null;
+      return ClipRect(
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: math.max(0, _height.value),
+          child: IgnorePointer(
+            ignoring: closing,
+            child: ExcludeFocus(
+              excluding: closing,
+              child: ExcludeSemantics(
+                excluding: closing,
+                child: Opacity(
+                  opacity: _fade.value.clamp(0.0, 1.0),
+                  child: AgentBannerBar(
+                    banner: banner,
+                    onUndo: () => widget.onUndo(banner),
+                    onDismiss: widget.onDismiss,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 /// 「AI が n 件変更」バナー。［元に戻す］と閉じる。

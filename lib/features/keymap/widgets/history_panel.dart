@@ -187,7 +187,7 @@ class _HistoryRow extends StatelessWidget {
     final effects = SpringMotion.defaultEffects;
 
     final row = AnimatedContainer(
-      duration: effects.duration,
+      duration: effects.durationOf(context),
       curve: effects.curve,
       margin: const EdgeInsets.symmetric(vertical: 2),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
