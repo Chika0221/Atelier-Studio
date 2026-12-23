@@ -106,6 +106,7 @@ class AgentScope extends StatefulWidget {
     this.padding = const EdgeInsets.all(12),
     this.radius = const BorderRadius.all(Radius.circular(38)),
     this.labelOverlap = true,
+    this.labelAtBottom = false,
     this.fill = false,
   });
 
@@ -124,6 +125,9 @@ class AgentScope extends StatefulWidget {
 
   /// ラベルを枠の上辺にまたがせる。ウィンドウ全体のように外側に余白が無いときは false（枠の内側に出す）。
   final bool labelOverlap;
+
+  /// ラベルを左下に出す（ウィンドウ全体用。左上はタイトルバーのメニューがある）。
+  final bool labelAtBottom;
 
   /// 背景を塗る（ウィンドウ全体用）。[active] なら背景をアクセントで薄く染める。
   final bool fill;
@@ -220,10 +224,11 @@ class _AgentScopeState extends State<AgentScope> with SingleTickerProviderStateM
                     ),
                     if (p > 0.001)
                       Positioned(
-                        top: 0,
+                        top: widget.labelAtBottom ? null : 0,
+                        bottom: widget.labelAtBottom ? 0 : null,
                         left: 16,
                         child: FractionalTranslation(
-                          translation: Offset(0, widget.labelOverlap ? -0.5 : 0),
+                          translation: Offset(0, widget.labelOverlap ? (widget.labelAtBottom ? 0.5 : -0.5) : 0),
                           child: Opacity(
                             opacity: p,
                             child: _AgentLabel(label: widget.label, colors: colors),

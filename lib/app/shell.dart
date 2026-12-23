@@ -192,6 +192,7 @@ class _ShellState extends ConsumerState<Shell> {
       active: agent.active && !chatOpen,
       fill: true,
       labelOverlap: false,
+      labelAtBottom: true,
       padding: const EdgeInsets.all(4),
       radius: BorderRadius.circular(12),
       child: Theme(
