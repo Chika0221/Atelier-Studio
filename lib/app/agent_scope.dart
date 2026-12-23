@@ -27,12 +27,7 @@ import 'motion.dart';
 /// | ライト `#372169` 上の `#E5DFFF`（container） | 10.31 |
 /// | ダーク `#E5DFFF` 上の `#3F3268`（container） | 8.74 |
 class AgentColors {
-  const AgentColors({
-    required this.accent,
-    required this.onAccent,
-    required this.container,
-    required this.onContainer,
-  });
+  const AgentColors({required this.accent, required this.onAccent, required this.container, required this.onContainer});
 
   /// AI が操作している区間のアクセント。
   final Color accent;
@@ -153,10 +148,7 @@ class AgentScope extends StatefulWidget {
 }
 
 class _AgentScopeState extends State<AgentScope> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: AgentScope.orbitPeriod,
-  );
+  late final AnimationController _controller = AnimationController(vsync: this, duration: AgentScope.orbitPeriod);
   bool _animate = false;
 
   void _sync() {
@@ -258,11 +250,8 @@ class _AgentLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = Theme.of(context).textTheme.labelMedium?.copyWith(
-      color: colors.onContainer,
-      fontWeight: FontWeight.w700,
-      decoration: TextDecoration.none,
-    );
+    final style = Theme.of(context).textTheme.labelMedium
+        ?.copyWith(color: colors.onContainer, fontWeight: FontWeight.w700, decoration: TextDecoration.none);
     return DecoratedBox(
       decoration: ShapeDecoration(color: colors.container, shape: const StadiumBorder()),
       child: Padding(
