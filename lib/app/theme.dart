@@ -18,6 +18,9 @@ import 'package:material_ui/material_ui.dart';
 ThemeData buildTheme(Brightness brightness) {
   final scheme = _buildColorScheme(brightness);
   const expressive = StyleVariant.material3Expressive;
+  // M3E のメニュー: 入れ物は 16、内側に 4 空けて、項目のハイライトは 12（入れ物と同心）
+  const menuShape = RoundedRectangleBorder(borderRadius: AppShapes.large);
+  const menuPadding = EdgeInsets.all(4);
 
   return ThemeData(
     useMaterial3: true,
@@ -63,6 +66,14 @@ ThemeData buildTheme(Brightness brightness) {
     snackBarTheme: const SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: AppShapes.large),
+    ),
+    popupMenuTheme: const PopupMenuThemeData(shape: menuShape, menuPadding: menuPadding),
+    // MenuBar の下のメニューと DropdownMenu の一覧の両方に効く
+    menuTheme: const MenuThemeData(
+      style: MenuStyle(shape: WidgetStatePropertyAll(menuShape), padding: WidgetStatePropertyAll(menuPadding)),
+    ),
+    menuButtonTheme: const MenuButtonThemeData(
+      style: ButtonStyle(shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: AppShapes.medium))),
     ),
     searchBarTheme: SearchBarThemeData(
       elevation: const WidgetStatePropertyAll(0),
