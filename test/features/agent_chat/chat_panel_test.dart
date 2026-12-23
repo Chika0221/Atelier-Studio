@@ -17,6 +17,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../support/menu.dart';
+
 import '../agent_test.dart' show FakeAgentDaemon;
 
 /// 承認した書き込みが、承認の番号つきで履歴に載るデーモン。
@@ -416,7 +418,9 @@ void main() {
 
     await h.open();
     expect(find.text('キーの詳細'), findsNothing);
-    expect(find.byTooltip('履歴パネルを開く'), findsNothing);
+    await openMenu(tester, 'menu-view');
+    expect(menuEnabled(tester, 'menu-history'), isFalse);
+    await closeMenu(tester, 'menu-view');
     expect(find.byType(SearchBar), findsOneWidget, reason: 'キーコードの一覧は使える');
 
     await h.close();

@@ -17,6 +17,7 @@ import 'draft_dialogs.dart';
 import 'keycode_picker.dart';
 import 'keymap_controller.dart';
 import 'keymap_draft.dart';
+import 'keymap_panel.dart';
 import 'widgets/history_panel.dart';
 import 'widgets/inner_corner.dart';
 import 'widgets/keyboard_view.dart';
@@ -72,13 +73,6 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     ref.read(keymapControllerProvider.notifier).selectLayer(proposal.changes.first.layer);
   }
 
-  /// 履歴を開いたままにするか（履歴ボタン・履歴タブで true。キーを選んでいなくても右の部分を履歴で残す）。
-  bool _historyOpen = false;
-
-  /// キー選択中に右の部分で見せているタブ。
-  _RightTab _tab = _RightTab.detail;
-  bool _hadSelection = false;
-
   /// 最後にキーを選んでいたときの状態（閉じていく間の見た目に使う）。
   KeymapViewState? _lastEditor;
 
@@ -92,30 +86,10 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     super.dispose();
   }
 
-  Future<void> _apply() async {
-    final messenger = ScaffoldMessenger.of(context);
-    final iconColor = Theme.of(context).colorScheme.inversePrimary;
-    final outcome = await ref.read(keymapControllerProvider.notifier).apply();
-    showApplyOutcome(messenger, outcome, iconColor);
-  }
+  Future<void> _apply() => applyKeymapDraft(context, ref);
 
-  /// 下書きを確認なしで破棄し、［元に戻す］付きのトーストで知らせる。
   void _discard() {
-    final st = ref.read(keymapControllerProvider);
-    final draft = st.draft;
-    if (draft == null || draft.isEmpty || st.applying) return;
-    final ctrl = ref.read(keymapControllerProvider.notifier);
-    final snapshot = ctrl.snapshotDraft();
-    ctrl.discard();
-    if (snapshot != null) {
-      showDraftUndoToast(
-        ScaffoldMessenger.of(context),
-        ProviderScope.containerOf(context),
-        '${draft.count} キーの下書きを破棄しました',
-        snapshot,
-      );
-    }
-    _focus.requestFocus();
+    if (discardKeymapDraft(context, ref)) _focus.requestFocus();
   }
 
   /// 履歴の時点を下書きとして開く。手で変えた下書きを置き換えたときだけ、［元に戻す］付きのトーストを出す。
@@ -249,27 +223,25 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     final chatOpen = ref.watch(chatPanelOpenProvider);
     final proposal = chatOpen ? ref.watch(keymapProposalProvider) : null;
 
-    // 右の縦長部分のタブ。キーを選んだ・やめた瞬間に切り替える（選ぶと詳細、やめると履歴）
+    // 右の縦長部分の開閉とタブ（メニューの［履歴パネル］と共有する）
+    final panel = ref.watch(keymapPanelProvider);
+    final panelCtrl = ref.read(keymapPanelProvider.notifier);
     final hasSel = st.selected != null;
-    if (hasSel != _hadSelection) {
-      _hadSelection = hasSel;
-      _tab = hasSel ? _RightTab.detail : _RightTab.history;
-    }
     if (hasSel) {
       _lastEditor = st;
     } else if (proposal != null) {
       // 提案の面が閉じるときに、前のキーコードの一覧が一瞬見えないようにする
       _lastEditor = null;
     }
-    final rightOpen = !chatOpen && (hasSel || _historyOpen);
-    final tab = hasSel ? _tab : _RightTab.history;
-    final historyVisible = rightOpen && tab == _RightTab.history;
+    final rightOpen = !chatOpen && (hasSel || panel.historyOpen);
+    final tab = hasSel ? panel.tab : KeymapRightTab.history;
+    final historyVisible = panel.historyVisible(hasSelection: hasSel, chatOpen: chatOpen);
     if (!historyVisible && _hover != null) {
       _hover = null;
       _hoverDiff = null;
     }
     // 閉じていく間は、直前に見せていた中身のまま縮める
-    final shownTab = rightOpen ? tab : (_lastEditor != null ? _RightTab.detail : _RightTab.history);
+    final shownTab = rightOpen ? tab : (_lastEditor != null ? KeymapRightTab.detail : KeymapRightTab.history);
 
     // ホバー中の履歴の項目を配列図に重ねる。表示中のレイヤーに無ければ、変わったキーのあるレイヤーを見せる
     final hoverDiff = _hoverDiff ?? const <KeyDiff>[];
@@ -286,15 +258,7 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     final left = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Header(
-          keyboard: kb,
-          data: data,
-          state: st,
-          onReload: ctrl.load,
-          historyOpen: historyVisible,
-          onToggleHistory: chatOpen ? null : _toggleHistory,
-          proposedKeys: proposal?.changedCount,
-        ),
+        _Header(keyboard: kb, data: data, state: st, proposedKeys: proposal?.changedCount),
         const SizedBox(height: 12),
         // 適用バーはレイヤー切り替えの右に置く（縦の余白を使わない）。狭いときは段階的に詰める
         LayerApplyRow(
@@ -379,13 +343,7 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
                   final fillet = 32 * math.min(tr, tb).clamp(0.0, 1.0);
                   return Stack(
                     children: [
-                      Positioned(
-                        left: 0,
-                        top: 0,
-                        right: r + gapR,
-                        bottom: b + gapB,
-                        child: left,
-                      ),
+                      Positioned(left: 0, top: 0, right: r + gapR, bottom: b + gapB, child: left),
                       if (tb > 0.01 && editorState != null)
                         Positioned(
                           left: 0,
@@ -454,14 +412,10 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
                               child: _RightPanel(
                                 tab: shownTab,
                                 canShowDetail: editorState != null,
-                                onTab: _selectTab,
+                                onTab: panelCtrl.selectTab,
                                 detail: editorState == null
                                     ? const SizedBox.shrink()
-                                    : _KeyDetail(
-                                        state: editorState,
-                                        table: table,
-                                        onClear: () => ctrl.select(null),
-                                      ),
+                                    : _KeyDetail(state: editorState, table: table, onClear: () => ctrl.select(null)),
                                 history: HistoryPanel(
                                   embedded: true,
                                   timeline: st.history,
@@ -471,7 +425,7 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
                                   enabled: st.editable && !st.historyBusy,
                                   onOpen: _openHistory,
                                   onHover: _onHover,
-                                  onClose: _toggleHistory,
+                                  onClose: panelCtrl.toggleHistory,
                                 ),
                               ),
                             ),
@@ -500,49 +454,14 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
       ),
     );
   }
-
-  /// 履歴ボタン: 履歴が見えているなら右の部分を閉じる（キー選択中は詳細に戻す）。見えていなければ履歴タブで開く。
-  void _toggleHistory() {
-    final hasSel = ref.read(keymapControllerProvider).selected != null;
-    setState(() {
-      final showingHistory = _historyOpen && (!hasSel || _tab == _RightTab.history);
-      if (showingHistory) {
-        _historyOpen = false;
-        _tab = _RightTab.detail;
-      } else {
-        _historyOpen = true;
-        _tab = _RightTab.history;
-      }
-    });
-  }
-
-  void _selectTab(_RightTab t) => setState(() {
-    _tab = t;
-    if (t == _RightTab.history) _historyOpen = true;
-  });
 }
 
-enum _RightTab { detail, history }
-
 class _Header extends StatelessWidget {
-  const _Header({
-    required this.keyboard,
-    required this.data,
-    required this.state,
-    required this.onReload,
-    required this.historyOpen,
-    required this.onToggleHistory,
-    this.proposedKeys,
-  });
+  const _Header({required this.keyboard, required this.data, required this.state, this.proposedKeys});
 
   final KeyboardInfo? keyboard;
   final KeymapData data;
   final KeymapViewState state;
-  final VoidCallback onReload;
-  final bool historyOpen;
-
-  /// `null` なら履歴ボタンを出さない（チャットを開いている間）。
-  final VoidCallback? onToggleHistory;
 
   /// AI が提案している変更のキー数。提案が無ければ `null`。
   final int? proposedKeys;
@@ -559,7 +478,7 @@ class _Header extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(kb?.name ?? 'キーボード', style: text.headlineSmall),
+              Text(kb?.name ?? 'キーボード', maxLines: 1, overflow: TextOverflow.ellipsis, style: text.headlineSmall),
               const SizedBox(height: 4),
               Text(
                 [
@@ -595,20 +514,6 @@ class _Header extends StatelessWidget {
             padding: EdgeInsets.only(right: 8),
             child: LoadingIndicator(constraints: BoxConstraints.tightFor(width: 40, height: 40)),
           ),
-        IconButton.filledTonal(
-          tooltip: 'キーボードから読み直す',
-          onPressed: state.loading || state.applying ? null : onReload,
-          icon: const Icon(Icons.refresh_rounded),
-        ),
-        if (onToggleHistory != null) ...[
-          const SizedBox(width: 4),
-          IconButton.filledTonal(
-            tooltip: historyOpen ? '履歴パネルを閉じる' : '履歴パネルを開く',
-            isSelected: historyOpen,
-            onPressed: onToggleHistory,
-            icon: const Icon(Icons.history_rounded),
-          ),
-        ],
       ],
     );
   }
@@ -624,9 +529,9 @@ class _RightPanel extends StatelessWidget {
     required this.history,
   });
 
-  final _RightTab tab;
+  final KeymapRightTab tab;
   final bool canShowDetail;
-  final ValueChanged<_RightTab> onTab;
+  final ValueChanged<KeymapRightTab> onTab;
   final Widget detail;
   final Widget history;
 
@@ -637,22 +542,22 @@ class _RightPanel extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: SegmentedButton<_RightTab>(
+          child: SegmentedButton<KeymapRightTab>(
             showSelectedIcon: false,
             segments: [
               ButtonSegment(
-                value: _RightTab.detail,
+                value: KeymapRightTab.detail,
                 enabled: canShowDetail,
                 icon: const Icon(Icons.keyboard_rounded),
                 label: const Text('キーの詳細'),
               ),
-              const ButtonSegment(value: _RightTab.history, icon: Icon(Icons.history_rounded), label: Text('履歴')),
+              const ButtonSegment(value: KeymapRightTab.history, icon: Icon(Icons.history_rounded), label: Text('履歴')),
             ],
             selected: {tab},
             onSelectionChanged: (s) => onTab(s.first),
           ),
         ),
-        Expanded(child: tab == _RightTab.detail ? detail : history),
+        Expanded(child: tab == KeymapRightTab.detail ? detail : history),
       ],
     );
   }

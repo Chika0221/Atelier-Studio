@@ -4,12 +4,11 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/ipc/messages.dart';
-import '../../data/bundle_files.dart';
 import '../../data/daemon_connection.dart';
 import '../home/connection_status.dart';
 import 'action_create_dialog.dart';
 import 'approval_dialogs.dart';
-import 'bundle_dialogs.dart';
+import 'macro_actions.dart';
 import 'macro_draft.dart';
 import 'macros_controller.dart';
 import 'widgets/action_form.dart';
@@ -44,11 +43,6 @@ class MacrosPage extends ConsumerWidget {
 
 enum _Tab { macros, actions }
 
-/// 一覧の上のメニュー（インポート・エクスポート）。
-enum _BundleMenu { import, exportMacro, exportAction }
-
-void _noop() {}
-
 /// 下部のボタン行を文字つきで並べられる最小の幅。これより狭いときは複製・削除をアイコンにする。
 const double _wideButtonRowWidth = 540;
 
@@ -65,23 +59,7 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
   MacrosController get _ctrl => ref.read(macrosControllerProvider.notifier);
 
   void _show(MacroOutcome? o) {
-    if (o == null || !mounted) return;
-    final scheme = Theme.of(context).colorScheme;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Icon(o.ok ? Icons.check_circle_rounded : Icons.error_rounded, color: scheme.inversePrimary),
-            const SizedBox(width: 12),
-            Expanded(child: Text(o.message)),
-          ],
-        ),
-        // 作ったアクションなど、結果から開くフォルダがあるときは、トーストからそのまま開ける
-        action: o.folder == null
-            ? null
-            : SnackBarAction(label: 'フォルダを開く', onPressed: () => unawaited(_openFolder(o.folder))),
-      ),
-    );
+    if (mounted) showMacroOutcome(context, o);
   }
 
   Future<void> _openFolder(String? dir) async => _show(await _ctrl.openFolder(dir));
@@ -176,38 +154,6 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
 
   Future<void> _test(String id) async => _show(await _ctrl.test(id));
 
-  /// `.atpack` を選ぶ → デーモンが検証 → 確認画面（ID の重なりの選択）→ 取り込む。
-  Future<void> _import() async {
-    final PackPreview? preview;
-    try {
-      preview = await _ctrl.pickPack();
-    } on BundleFileException catch (e) {
-      _show(MacroOutcome(ok: false, message: e.message));
-      return;
-    }
-    if (preview == null || !mounted) return;
-    final resolutions = await confirmImport(context, preview);
-    if (resolutions == null || !mounted) return;
-    _show(await _ctrl.importPack(preview, resolutions));
-  }
-
-  /// 保存済みのマクロ・アクションを `.atpack` に書き出す。
-  Future<void> _export(String kind, String id, {bool hasUnsavedChanges = false}) async =>
-      _show(await _ctrl.exportBundle(kind, id, hasUnsavedChanges: hasUnsavedChanges));
-
-  void _onBundleMenu(_BundleMenu m, MacrosState st) {
-    switch (m) {
-      case _BundleMenu.import:
-        unawaited(_import());
-      case _BundleMenu.exportMacro:
-        final o = st.original;
-        if (o != null) unawaited(_export(BundleKind.macro, o.id, hasUnsavedChanges: st.dirty));
-      case _BundleMenu.exportAction:
-        final id = st.selectedActionId;
-        if (id != null) unawaited(_export(BundleKind.action, id));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     // この画面のテスト以外で実行されたマクロ（キーボードから等）の結果も知らせる
@@ -234,65 +180,7 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(child: Text('マクロ', style: text.headlineSmall)),
-                    // インポート・エクスポートはメニューにまとめて、狭いウィンドウでもボタン行が溢れないようにする
-                    PopupMenuButton<_BundleMenu>(
-                      key: const ValueKey('bundle-menu'),
-                      tooltip: 'インポート・エクスポート',
-                      enabled: !st.busy,
-                      onSelected: (m) => _onBundleMenu(m, st),
-                      itemBuilder: (_) => [
-                        const PopupMenuItem(
-                          key: ValueKey('bundle-import'),
-                          value: _BundleMenu.import,
-                          child: ListTile(
-                            leading: Icon(Icons.file_download_rounded),
-                            title: Text('インポート…'),
-                            subtitle: Text('.atpack からマクロ・アクションを取り込む'),
-                            dense: true,
-                          ),
-                        ),
-                        PopupMenuItem(
-                          key: const ValueKey('bundle-export-macro'),
-                          value: _BundleMenu.exportMacro,
-                          enabled: st.original != null,
-                          child: ListTile(
-                            leading: const Icon(Icons.file_upload_rounded),
-                            title: const Text('開いているマクロを書き出す…'),
-                            subtitle: Text(
-                              st.original == null ? '保存済みのマクロを開くと書き出せます' : '呼び出すアクション・マクロも同梱。$exportNotice',
-                            ),
-                            dense: true,
-                            enabled: st.original != null,
-                          ),
-                        ),
-                        PopupMenuItem(
-                          key: const ValueKey('bundle-export-action'),
-                          value: _BundleMenu.exportAction,
-                          enabled: st.selectedAction != null && st.selectedAction!.status != ApprovalStatus.invalid,
-                          child: ListTile(
-                            leading: const Icon(Icons.file_upload_rounded),
-                            title: const Text('選んでいるアクションを書き出す…'),
-                            subtitle: Text(st.selectedAction == null ? 'アクションタブで選ぶと書き出せます' : exportNotice),
-                            dense: true,
-                            enabled: st.selectedAction != null && st.selectedAction!.status != ApprovalStatus.invalid,
-                          ),
-                        ),
-                      ],
-                      child: const IgnorePointer(
-                        child: IconButton.filledTonal(onPressed: _noop, icon: Icon(Icons.import_export_rounded)),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton.filledTonal(
-                      tooltip: '読み直す',
-                      onPressed: st.loading ? null : _ctrl.refresh,
-                      icon: const Icon(Icons.refresh_rounded),
-                    ),
-                  ],
-                ),
+                Text('マクロ', style: text.headlineSmall),
                 const SizedBox(height: 12),
                 SegmentedButton<_Tab>(
                   segments: const [
@@ -677,8 +565,7 @@ class _MacroEditor extends ConsumerWidget {
                       label: const Text('テスト実行'),
                     ),
                   ),
-                  if (!d.isNew)
-                    TextButton(onPressed: enabled && dirty ? ctrl.revert : null, child: const Text('元に戻す')),
+                  if (!d.isNew) TextButton(onPressed: enabled && dirty ? ctrl.revert : null, child: const Text('元に戻す')),
                   FilledButton.icon(
                     onPressed: enabled && (dirty || state.originalStatus != ApprovalStatus.approved) && problems.isEmpty
                         ? onSave

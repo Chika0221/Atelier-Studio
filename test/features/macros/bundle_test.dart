@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../support/menu.dart';
 import 'macros_page_test.dart' show FakeMacroDaemon, Stored;
 
 /// ファイル選択ダイアログの代わり。選ぶファイルと、保存された内容を持つ。
@@ -161,9 +162,7 @@ Future<void> _open(WidgetTester tester, FakeBundleDaemon fake, FakeBundleFiles f
 }
 
 Future<void> _menu(WidgetTester tester, String itemKey) async {
-  await tester.tap(find.byKey(const ValueKey('bundle-menu')));
-  await _settle(tester);
-  await tester.tap(find.byKey(ValueKey(itemKey)));
+  await chooseMenu(tester, 'menu-file', itemKey);
   await _settle(tester);
 }
 
@@ -269,8 +268,8 @@ void main() {
     final fake = FakeBundleDaemon()..macros['copy'] = Stored(_copy, 'rev-a');
     final files = FakeBundleFiles();
     await _open(tester, fake, files);
-    await tester.tap(find.byKey(const ValueKey('bundle-menu')));
-    await _settle(tester);
+    await openMenu(tester, 'menu-file');
+    expect(menuEnabled(tester, 'bundle-export-macro'), isFalse);
     await tester.tap(find.byKey(const ValueKey('bundle-export-macro')));
     await _settle(tester);
     expect(_methods(fake), isNot(contains(IpcMethods.bundleExport)));
@@ -406,7 +405,7 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('最小ウィンドウ（880x640）でもヘッダーのメニューは溢れず、確認画面も収まる', (tester) async {
+  testWidgets('最小ウィンドウ（880x640）でもファイルメニューは溢れず、確認画面も収まる', (tester) async {
     final fake = FakeBundleDaemon()
       ..macros['copy'] = Stored(_copy, 'rev-a')
       ..actions['obs-scene'] = _obs;
@@ -415,8 +414,7 @@ void main() {
     await tester.tap(find.text('コピー'));
     await _settle(tester);
 
-    await tester.tap(find.byKey(const ValueKey('bundle-menu')));
-    await _settle(tester);
+    await openMenu(tester, 'menu-file');
     expect(find.text('インポート…'), findsOneWidget);
     expect(find.text('開いているマクロを書き出す…'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('bundle-import')));

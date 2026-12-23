@@ -20,8 +20,10 @@ import '../features/macros/macros_page.dart';
 import '../features/settings/diagnostics/diagnostics_page.dart';
 import '../shared/widgets/window_title_bar.dart';
 import 'agent_scope.dart';
+import 'app_menu_bar.dart';
 import 'motion.dart';
 import 'studio_app.dart';
+import 'window_title.dart';
 
 /// サイドバー（NavigationRail）＋コンテンツ領域の外枠。
 class Shell extends ConsumerStatefulWidget {
@@ -151,7 +153,7 @@ class _ShellState extends ConsumerState<Shell> {
     final chatOpen = ref.watch(chatPanelOpenProvider);
 
     final (statusColor, statusText) = switch ((conn.phase, kb?.isConnected)) {
-      (DaemonPhase.connected, true) => (scheme.primary, kb!.keyboard!.name),
+      (DaemonPhase.connected, true) => (scheme.primary, '接続済み'),
       (DaemonPhase.connected, _) => (scheme.tertiary, 'キーボード未接続'),
       (DaemonPhase.connecting, _) => (scheme.outline, '接続中…'),
       _ => (scheme.error, 'デーモン未接続'),
@@ -180,9 +182,16 @@ class _ShellState extends ConsumerState<Shell> {
             selectedIcon: const Icon(Icons.chat_bubble_rounded),
           ),
           const SizedBox(width: 8),
-          _StatusPill(color: statusColor, text: statusText),
+          Flexible(
+            child: _StatusPill(color: statusColor, text: statusText),
+          ),
         ],
       ),
+    );
+
+    final menu = Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: AppMenuBar(pageIndex: _index, onSelectPage: _select, onExit: _close),
     );
 
     // 承認待ちがあるか AI が書いた直後は、ウィンドウ全体を AGENT の状態（アクセントの補色・周回する枠・ラベル）にする。
@@ -210,12 +219,9 @@ class _ShellState extends ConsumerState<Shell> {
           body: Column(
             children: [
               if (widget.showTitleBar)
-                WindowTitleBar(onClose: _close, trailing: trailing)
+                WindowTitleBar(onClose: _close, leading: menu, title: const WindowTitle(), trailing: trailing)
               else
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Padding(padding: const EdgeInsets.only(top: 4), child: trailing),
-                ),
+                TitleRow(leading: menu, title: const WindowTitle(), trailing: trailing),
               if (agent.banner case final banner? when !chatOpen)
                 AgentBannerBar(
                   banner: banner,
@@ -305,7 +311,14 @@ class _StatusPill extends StatelessWidget {
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
           const SizedBox(width: 8),
-          Text(text, style: Theme.of(context).textTheme.labelMedium),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ),
         ],
       ),
     );
