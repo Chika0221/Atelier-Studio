@@ -673,7 +673,8 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
-    expect(find.text('AI アシスタント'), findsOneWidget);
+    expect(find.byTooltip('新しい会話'), findsOneWidget);
+    expect(find.byTooltip('チャットを閉じる'), findsOneWidget);
     expect(tester.getSize(find.byType(TextField)).height, greaterThanOrEqualTo(56));
     expect(tester.getSize(find.byTooltip('送信')), const Size(56, 56));
     await tester.pumpWidget(const SizedBox());

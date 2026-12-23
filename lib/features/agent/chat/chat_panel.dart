@@ -69,7 +69,6 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
     final chat = ref.watch(chatControllerProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final ai = AgentColors.of(scheme.brightness);
 
     final entries = <Widget>[
       if (chat.items.isEmpty && chat.problem == null)
@@ -106,24 +105,7 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
     );
     final header = Row(
       children: [
-        Container(
-          width: 40,
-          height: 40,
-          decoration: ShapeDecoration(
-            color: ai.container,
-            shape: MaterialShapeBorder(shape: MaterialShapes.cookie9Sided),
-          ),
-          child: Icon(Icons.auto_awesome_rounded, size: 20, color: ai.onContainer),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          // 狭くても省略せず、縮めて全部出す
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text('AI アシスタント', style: theme.textTheme.titleLarge?.copyWith(fontSize: 20)),
-          ),
-        ),
+        Spacer(),
         const SizedBox(width: 8),
         IconButton(
           tooltip: '新しい会話',
