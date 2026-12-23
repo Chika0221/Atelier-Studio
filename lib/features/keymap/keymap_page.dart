@@ -309,8 +309,6 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     );
 
     final spatial = SpringMotion.defaultSpatial;
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    final duration = reduce ? Duration.zero : spatial.duration;
     final editorState = _lastEditor;
 
     return Focus(
@@ -324,15 +322,13 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
             final rightFull = box.maxWidth < 1000 ? 280.0 : 320.0;
             final bottomFull = keymapBottomHeight(box.maxHeight);
             // 右の縦長部分と下の部分が開く度合い（0〜1。ばねで伸び縮みする）
-            return TweenAnimationBuilder<double>(
-              tween: Tween(end: rightOpen ? 1.0 : 0.0),
-              duration: duration,
-              curve: spatial.curve,
-              builder: (context, tr0, _) => TweenAnimationBuilder<double>(
-                tween: Tween(end: hasSel || proposal != null ? 1.0 : 0.0),
-                duration: duration,
-                curve: spatial.curve,
-                builder: (context, tb0, _) {
+            return SpringValue(
+              target: rightOpen ? 1.0 : 0.0,
+              motion: spatial,
+              builder: (context, tr0) => SpringValue(
+                target: hasSel || proposal != null ? 1.0 : 0.0,
+                motion: spatial,
+                builder: (context, tb0) {
                   final tr = tr0.clamp(0.0, 1.2), tb = tb0.clamp(0.0, 1.2);
                   final r = rightFull * tr, b = bottomFull * tb;
                   final gapR = 12 * tr.clamp(0.0, 1.0), gapB = 12 * tb.clamp(0.0, 1.0);
@@ -644,7 +640,7 @@ class _MorphingKeyPreview extends StatelessWidget {
     final to = MaterialShapeBorder(shape: MaterialShapes.cookie9Sided);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: spatial.duration,
+      duration: spatial.durationOf(context),
       curve: spatial.curve,
       builder: (context, t, child) => Container(
         width: 88,
