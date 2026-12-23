@@ -393,14 +393,8 @@ class ProposalChanges extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final accent = AgentColors.of(theme.brightness).accent;
-    final muted = theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
     final p = item.pending;
     final layers = ({for (final c in p.changes) c.layer}.toList()..sort());
-    final blocking = p.findings.where((f) => f.blocking).length;
-    final warnings = p.findings.length - blocking;
-    final guard = p.findings.isEmpty
-        ? '問題なし・適用前のキーマップは履歴に残ります'
-        : [if (blocking > 0) 'ブロック $blocking 件', if (warnings > 0) '警告 $warnings 件'].join('・');
 
     return Semantics(
       container: true,
@@ -423,19 +417,13 @@ class ProposalChanges extends StatelessWidget {
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 2,
+                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
                       Text(
-                        'キーを変える提案',
+                        'キーの変更',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleMedium?.copyWith(fontSize: 18),
-                      ),
-                      Text(
-                        'レイヤー ${layers.join(', ')}・ガードレール $guard',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: muted,
                       ),
                     ],
                   ),

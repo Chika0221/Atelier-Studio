@@ -101,7 +101,6 @@ class _KeycodePickerState extends State<KeycodePicker> {
             children: [
               SearchBar(
                 controller: _search,
-                hintText: '検索（esc, MO…）',
                 constraints: BoxConstraints.tightFor(height: searchHeight),
                 textStyle: WidgetStatePropertyAll(text.bodyMedium?.copyWith(color: scheme.onSurface)),
                 hintStyle: WidgetStatePropertyAll(text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
