@@ -459,12 +459,9 @@ class _ApplyBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final draft = state.draft!;
-    final editable = state.editable;
     final n = draft.count;
     // 下書きの Undo / Redo が尽きたら、適用済みの履歴へ続く。ツールチップに戻す先を出す
     final undoEntry = state.historyUndoEntry, redoEntry = state.historyRedoEntry;
-    final canUndo = editable && !state.historyBusy && (draft.canUndo || undoEntry != null);
-    final canRedo = editable && !state.historyBusy && (draft.canRedo || redoEntry != null);
     final undoTip = !draft.canUndo && undoEntry != null
         ? '戻す: ${describeHistory(undoEntry, table, reverse: true)}'
         : '戻す（Ctrl+Z）';
@@ -476,8 +473,8 @@ class _ApplyBar extends StatelessWidget {
     final fg = n > 0 ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
     final busy = state.applying || state.historyBusy;
     final label = message.label(density);
-    final onDiscardPressed = !state.applying && n > 0 ? onDiscard : null;
-    final onApplyPressed = editable && n > 0 ? onApply : null;
+    final onDiscardPressed = state.canDiscard ? onDiscard : null;
+    final onApplyPressed = state.canApply ? onApply : null;
 
     // 幅を見積もれるように、ボタンの寸法は固定する
     const iconStyle = ButtonStyle(
@@ -536,13 +533,13 @@ class _ApplyBar extends StatelessWidget {
           IconButton(
             style: iconStyle,
             tooltip: undoTip,
-            onPressed: canUndo ? onUndo : null,
+            onPressed: state.canUndo ? onUndo : null,
             icon: const Icon(Icons.undo_rounded),
           ),
           IconButton(
             style: iconStyle,
             tooltip: redoTip,
-            onPressed: canRedo ? onRedo : null,
+            onPressed: state.canRedo ? onRedo : null,
             icon: const Icon(Icons.redo_rounded),
           ),
           if (density.index >= _BarDensity.iconDiscard.index)
