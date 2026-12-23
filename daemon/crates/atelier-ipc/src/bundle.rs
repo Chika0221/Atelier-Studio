@@ -70,6 +70,9 @@ pub struct PackMacroInfo {
     pub action_count: u32,
     /// `custom` で呼んでいるユーザー定義アクションの ID。
     pub uses: Vec<String>,
+    /// `call_macro` で直接呼ぶマクロの ID。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<String>,
     /// 同じ ID のマクロが既にあるか。
     pub exists: bool,
 }

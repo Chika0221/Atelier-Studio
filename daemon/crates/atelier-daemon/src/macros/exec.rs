@@ -7,6 +7,8 @@
 //! 実行の直前に必ず照合する（ガードレールはデーモン側の1枚）:
 //! 1. `.atmacro` の内容が承認記録と同じか（直接書き換えられたものは動かさない）
 //! 2. 呼ぶユーザー定義アクションのディレクトリが承認記録と同じか（マクロの開始前と、そのアクションの直前の2回）
+//! 3. `call_macro` の呼び先（その先も）の `.atmacro` が承認記録と同じか（開始前と、呼ぶ直前の2回）。
+//!    呼び元の承認は呼び先の承認を含まない
 //!
 //! **テキスト・クリップボード・コマンドの出力は、ログ・イベント・応答に出さない**（上位 G9）。
 
@@ -16,8 +18,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use atelier_core::macros::{
-    Action, ActionDef, CUSTOM_ACTION_TIMEOUT_MS, Macro, USAGE_C, USAGE_LCTRL, USAGE_V, check_custom_params,
-    key_usage, param_env,
+    Action, ActionDef, CUSTOM_ACTION_TIMEOUT_MS, CallError, MAX_CALL_DEPTH, Macro, Segment, USAGE_C,
+    USAGE_LCTRL, USAGE_V, check_custom_params, key_usage, param_env, parse_template, resolve_calls,
 };
 use atelier_ipc::message::{
     ActionChanged, ApprovalStatus, ErrorBody, ErrorCode, Event, MacroExecuted, MacroTestResult,
@@ -164,14 +166,65 @@ pub fn execute(
     id: &str,
 ) -> Result<(), ExecError> {
     let mac = verified_macro(store, id)?;
-    // 呼ぶアクションを先に全部確かめる（途中まで動いてから止まるのを減らす）
-    for action_id in mac.custom_action_ids() {
-        verify_action(store, broadcaster, &action_id)?;
+    // 呼び先のマクロとアクションを先に全部確かめる（途中まで動いてから止まるのを減らす）
+    let callees = resolve_calls(&mac, |callee| verified_macro(store, callee)).map_err(call_error)?;
+    for m in std::iter::once(&mac).chain(&callees) {
+        for action_id in m.custom_action_ids() {
+            verify_action(store, broadcaster, &action_id)?;
+        }
     }
+    run_macro(store, platform, broadcaster, &mac, &mut vec![mac.id.clone()])
+}
+
+fn call_error(e: CallError<ExecError>) -> ExecError {
+    let message = e.graph_message();
+    match e {
+        CallError::Lookup(e) => e,
+        _ => ExecError::new(ErrorCode::InvalidDefinition, message.unwrap_or_default()),
+    }
+}
+
+/// 照合済みのマクロのアクションを順に実行する。`path` は呼び出し中のマクロの ID（自分が末尾）。
+fn run_macro(
+    store: &Store,
+    platform: &mut dyn PlatformAdapter,
+    broadcaster: &Broadcaster,
+    mac: &Macro,
+    path: &mut Vec<String>,
+) -> Result<(), ExecError> {
     for (i, action) in mac.actions.iter().enumerate() {
-        run_action(store, platform, broadcaster, action).map_err(|e| e.at(i, action))?;
+        match action {
+            Action::CallMacro { target } => call_macro(store, platform, broadcaster, target, path),
+            _ => run_action(store, platform, broadcaster, action),
+        }
+        .map_err(|e| e.at(i, action))?;
     }
     Ok(())
+}
+
+/// 呼び先を実行する。実行の直前にもう一度照合し、循環と深さも確かめる
+/// （開始前に調べた後でファイルが変わった場合に備える）。
+fn call_macro(
+    store: &Store,
+    platform: &mut dyn PlatformAdapter,
+    broadcaster: &Broadcaster,
+    target: &str,
+    path: &mut Vec<String>,
+) -> Result<(), ExecError> {
+    let graph_error = |m: String| ExecError::new(ErrorCode::InvalidDefinition, m);
+    if path.iter().any(|p| p == target) {
+        return Err(graph_error(format!("マクロの呼び出しが循環しています: {target}")));
+    }
+    if path.len() >= MAX_CALL_DEPTH {
+        return Err(graph_error(format!(
+            "マクロの呼び出しが深すぎます（{MAX_CALL_DEPTH} マクロまで）"
+        )));
+    }
+    let mac = verified_macro(store, target)?;
+    path.push(target.to_owned());
+    let result = run_macro(store, platform, broadcaster, &mac, path);
+    path.pop();
+    result
 }
 
 fn internal(e: std::io::Error) -> ExecError {
@@ -275,11 +328,25 @@ fn run_action(
             let usages: Vec<u8> = keys.iter().filter_map(|k| key_usage(k)).collect();
             platform.send_chord(&usages)?;
         }
-        Action::PasteText { text } => {
+        Action::PasteText { text, expand: false } => {
             let content = Clipboard::text(text);
             with_clipboard_restored(platform, |p| paste(p, &content))?;
         }
+        Action::PasteText { text, expand: true } => {
+            let segments =
+                parse_template(text).map_err(|e| ExecError::new(ErrorCode::InvalidDefinition, e))?;
+            // `{clipboard}` は貼り付けで書き換える前の内容（取っておいたもの）を使う
+            let original = platform.read_clipboard()?;
+            let text = expand_template(platform, &segments, original.as_ref())?;
+            let result = paste(platform, &Clipboard::text(&text));
+            let restored = platform.write_clipboard(original.as_ref());
+            result.and(restored.map_err(ExecError::from))?;
+        }
         Action::OpenApp { app } => platform.open_app(app)?,
+        Action::OpenUrl { url } => platform.open_url(url)?,
+        Action::Media { command } => platform.media_key(*command)?,
+        // `run_macro` が先に処理する
+        Action::CallMacro { .. } => unreachable!("call_macro は run_macro で実行する"),
         Action::RunCommand { command, timeout_ms } => {
             let out = platform.run(&CommandSpec {
                 kind: CommandKind::Shell(command.clone()),
@@ -322,6 +389,43 @@ fn run_action(
         }
     }
     Ok(())
+}
+
+/// 差し込みを置き換える。結果・クリップボードの中身はエラーに入れない。
+fn expand_template(
+    platform: &mut dyn PlatformAdapter,
+    segments: &[Segment],
+    clipboard: Option<&Clipboard>,
+) -> Result<String, ExecError> {
+    let mut now = None;
+    let mut out = String::new();
+    for segment in segments {
+        if matches!(segment, Segment::Date | Segment::Time | Segment::DateTime) && now.is_none() {
+            // 1回の貼り付けの中では同じ時刻にする
+            now = Some(platform.local_time()?);
+        }
+        match (segment, &now) {
+            (Segment::Text(t), _) => out.push_str(t),
+            (Segment::Date, Some(n)) => out.push_str(&n.date),
+            (Segment::Time, Some(n)) => out.push_str(&n.time),
+            (Segment::DateTime, Some(n)) => {
+                out.push_str(&n.date);
+                out.push(' ');
+                out.push_str(&n.time);
+            }
+            (Segment::Clipboard, _) => {
+                let text = clipboard
+                    .filter(|c| c.is_text() && !c.data.is_empty())
+                    .and_then(|c| std::str::from_utf8(&c.data).ok())
+                    .ok_or_else(|| {
+                        ExecError::new(ErrorCode::ExecutionFailed, "クリップボードにテキストがありません")
+                    })?;
+                out.push_str(text);
+            }
+            (Segment::Date | Segment::Time | Segment::DateTime, None) => unreachable!("上で読んでいる"),
+        }
+    }
+    Ok(out)
 }
 
 /// 元のクリップボードを取っておき、`body` の後に（成功・失敗とも）戻す。

@@ -84,3 +84,6 @@
 {"id":500,"result":{"id":"hello","status":"unapproved","dir":"/home/user/.config/atelier/actions/hello"}}
 {"id":500,"error":{"code":"conflict","message":"アクション hello は既にあります。何も書いていません"}}
 {"id":500,"error":{"code":"invalid_params","message":"id が使えません: Hello（英小文字・数字で始まる英小文字・数字・_ ・- の 64 文字以内）"}}
+{"id":112,"result":{"plan_id":"5d41402abc4b2a76b9719d911017c592","op":"create","id":"morning","expires_in_ms":600000,"after":"{\n  \"format\": 1\n}\n","actions":[],"macros":[{"id":"polite","name":"選択した文を敬語に","status":"unapproved","content":"{\n  \"format\": 1\n}\n"}]}}
+{"id":112,"error":{"code":"invalid_params","message":"actions[3].macro: マクロの呼び出しが循環しています: morning → polite → morning"}}
+{"id":113,"result":{"plan_id":"5d41402abc4b2a76b9719d911017c592","op":"delete","id":"polite","base_revision":"9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f1e","expires_in_ms":600000,"before":"{\n  \"format\": 1\n}\n","actions":[],"used_by":["morning"]}}

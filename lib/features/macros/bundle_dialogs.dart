@@ -76,7 +76,8 @@ class _ImportDialogState extends State<_ImportDialog> {
                     title: m.name,
                     subtitle:
                         '${m.id}・${m.actionCount} 個のアクション'
-                        '${m.uses.isEmpty ? '' : '・呼び出すアクション: ${m.uses.join('、')}'}',
+                        '${m.uses.isEmpty ? '' : '・呼び出すアクション: ${m.uses.join('、')}'}'
+                        '${m.calls.isEmpty ? '' : '・呼び出すマクロ: ${m.calls.join('、')}'}',
                     exists: m.exists,
                     choice: _choice(BundleKind.macro, m.id),
                     choiceKey: ValueKey('resolution-macro-${m.id}'),

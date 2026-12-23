@@ -405,17 +405,37 @@ CLI からの `keymap.set_key` は内部的に1件の `keymap.apply` として�
 | `type` | フィールド | 動き |
 | --- | --- | --- |
 | `send_keys` | `keys`: string[]（1〜8 個） | 同時押し。`keys` の順に押し、逆順に離す。キー名は QMK 風（下表） |
-| `paste_text` | `text`: string | クリップボードに入れて `Ctrl+V`。**実行後に元のクリップボードの内容を戻す** |
+| `paste_text` | `text`: string, `expand`?: bool | クリップボードに入れて `Ctrl+V`。**実行後に元のクリップボードの内容を戻す**。`expand` が `true` のときだけ `text` の `{…}` を実行時に置き換える（下の「差し込み」） |
 | `open_app` | `app`: string | アプリを起動する（終了は待たない）。Linux はデスクトップエントリ（`<app>.desktop`）を `gio launch` で、無ければ PATH の実行ファイルを引数なしで起動 |
+| `open_url` | `url`: string | URL を既定のアプリ（ブラウザ・メーラー）で開く（終了は待たない）。Linux は `xdg-open` に引数として渡す（シェルを通さない）。下の「URL」 |
+| `media` | `command`: string | メディア・音量キーを1回送る。`command` は `play_pause` / `next` / `previous` / `volume_up` / `volume_down` / `mute` |
 | `run_command` | `command`: string, `timeout_ms`?: int | Linux は `sh -c`、Windows は PowerShell（未実装）。**後続のアクションは終了を待つ**。既定 30 秒でタイムアウトし、プロセスグループごと kill して失敗。終了コード ≠ 0 も失敗 |
 | `transform_paste` | `command`: string, `timeout_ms`?: int | `Ctrl+C` で選択をコピー → `command` の stdin に渡す → stdout（末尾の改行1つは落とす）を貼り付け → クリップボードを戻す。既定 60 秒でタイムアウト |
 | `delay` | `ms`: int（0〜600000） | 待つ |
 | `notify` | `text`: string, `title`?: string | デスクトップ通知（Linux は `notify-send`） |
 | `custom` | `action`: string, `params`?: object | ユーザー定義アクションを呼ぶ。`params` は ActionFile の `params` の定義に合うこと（未知の引数・必須の欠け・型違いは plan で `invalid_params`） |
+| `call_macro` | `macro`: string（マクロ ID） | 別のマクロのアクション列をここで実行し、終わってから次に進む。下の「マクロの呼び出し」 |
 
 - `timeout_ms` は 1〜3600000。
 - **キー名**: `KC_` は付けても付けなくてもよく、大文字小文字は問わない。英数字 `A`〜`Z` `0`〜`9`、`ENT`/`ENTER`、`ESC`/`ESCAPE`、`BSPC`、`TAB`、`SPC`/`SPACE`、`MINS` `EQL` `LBRC` `RBRC` `BSLS` `SCLN` `QUOT` `GRV` `COMM` `DOT` `SLSH`、`CAPS`、`F1`〜`F24`、`PSCR` `SCRL` `PAUS` `INS` `HOME` `PGUP` `DEL` `END` `PGDN`、`RGHT`/`RIGHT` `LEFT` `DOWN` `UP`、`APP`、テンキー `P0`〜`P9` など、修飾 `LCTL` `LSFT` `LALT` `LGUI` `RCTL` `RSFT` `RALT` `RGUI`（`LCTRL`・`LEFT_CTRL` なども可）。メディアキーなど HID キーボードページ外のものは使えない。正確な一覧は `daemon/crates/atelier-core/src/macros.rs` の `KEY_NAMES`
 - 貼り付け・コピーは `Ctrl+V` / `Ctrl+C` を送る（端末アプリなど `Ctrl+Shift+V` が必要なアプリでは貼り付けられない）。
+- **URL**（2026-12-23 追加）: スキームは `http` / `https` / `mailto` だけ（大文字小文字は問わない）。`http` / `https` は `//` とホストが必要。空白・制御文字は不可（空白は `%20`）。4096 バイトまで。それ以外（`file:`・`javascript:` など）は plan で `invalid_params`。`open_url` の `url` には差し込みをしない。
+- **差し込み**（2026-12-23 追加。`paste_text` の `expand: true`）: `expand` の既定は `false` で、省略したマクロの動きと `.atmacro` の内容（ハッシュ）は以前と同じ。
+
+  | 書き方 | 置き換わるもの |
+  | --- | --- |
+  | `{date}` | 実行時のローカルの日付 `YYYY-MM-DD` |
+  | `{time}` | 実行時のローカルの時刻 `HH:MM` |
+  | `{datetime}` | `YYYY-MM-DD HH:MM` |
+  | `{clipboard}` | 実行時のクリップボードのテキスト（テキストが無ければ `execution_failed`） |
+  | `{{` / `}}` | `{` / `}` そのもの |
+
+  未知の `{名前}` と、対になっていない `{` / `}` は plan で `invalid_params`。置き換えた中身はもう一度は展開しない。Linux の時刻は `date` コマンドで読む。
+- **メディア・音量**（2026-12-23 追加）: Linux はキー送信と同じ仮想キーボード（`/dev/uinput`）で `KEY_PLAYPAUSE` / `KEY_NEXTSONG` / `KEY_PREVIOUSSONG` / `KEY_VOLUMEUP` / `KEY_VOLUMEDOWN` / `KEY_MUTE` を送る（OS のショートカットや音量表示がそのまま効く）。実際の動きは OS 側の割り当てによる。`mute` は出力のミュートの切り替え。
+- **マクロの呼び出し**（2026-12-23 追加。`call_macro`）
+  - plan で、呼び先（その先も）が存在して読めること、**循環が無い**こと（自分自身・A→B→A）、呼び出しの深さが **8 マクロ**（呼び元を含む）以内であることを確かめる。だめなら `invalid_params`。
+  - **呼び元の承認は呼び先の承認を含まない。** 実行の開始前に、呼び先すべて（とそれらが呼ぶユーザー定義アクション）を承認記録と照合し、1つでも承認済みでなければ**何も実行せず** `approval_required` / `hash_mismatch`。各呼び出しの直前にも照合する。実行時も循環と深さを確かめる（`invalid_definition`）。
+  - 失敗の `message` は「n 番目のアクション（call_macro）: …」の形で入れ子になる。`macro.executed` は呼び元の1件だけ。
 
 **ActionFile**（`actions/<id>/action.atact` の中身）
 
@@ -485,7 +505,7 @@ params: なし
 | `id` | string? | `delete` のとき |
 | `base_revision` | string? | `update` / `delete` のとき必須。GUI が読み込んだときの revision |
 
-検証: スキーマ（上の MacroFile・Action）、`custom` の `action` が存在し `params` が定義に合うこと、`create` は同じ ID のファイルが無いこと（あれば `conflict`）、`update` / `delete` はファイルがあること（無ければ `not_found`）と `base_revision` が今と同じこと（違えば `conflict`）。
+検証: スキーマ（上の MacroFile・Action）、`custom` の `action` が存在し `params` が定義に合うこと、`call_macro` の呼び先（上の「マクロの呼び出し」）、`create` は同じ ID のファイルが無いこと（あれば `conflict`）、`update` / `delete` はファイルがあること（無ければ `not_found`）と `base_revision` が今と同じこと（違えば `conflict`）。
 
 | result | 型 | 内容 |
 | --- | --- | --- |
@@ -496,7 +516,11 @@ params: なし
 | `expires_in_ms` | int | 失効までの時間（600000） |
 | `before` | string? | 今のファイルの全文（`create` は無し） |
 | `after` | string? | 書く全文（`delete` は無し）。**承認ダイアログを出すときは［詳細を見る］で、これをそのまま見せる** |
-| `actions` | ActionDetail[] | `after` が `custom` で呼ぶユーザー定義アクション（§4.14 と同じ形。スクリプト全文を含む） |
+| `actions` | ActionDetail[] | `after` が `custom` で呼ぶユーザー定義アクション（§4.14 と同じ形。スクリプト全文を含む）。`call_macro` の呼び先（その先も）が呼ぶものも入る |
+| `macros`? | CalledMacro[] | `after` が `call_macro` で呼ぶマクロ（間接も含む。重複なし）。無ければ省略。**承認ダイアログは名前と状態を常に見せる** |
+| `used_by`? | string[] | `delete` のとき、このマクロを直接呼んでいるマクロ ID。無ければ省略 |
+
+**CalledMacro**: `id` / `name` / `status`（MacroStatus）/ `content`?（`.atmacro` の全文）
 
 エラー: `invalid_params` / `not_found` / `conflict`
 
@@ -900,12 +924,12 @@ CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19
 
 - **承認記録（`approvals.json` の中身）は入れない**。取り込んだものは必ず未承認になる。
 - **中身の注意**: マクロのコマンド・定型文・スクリプトなどが**そのまま入る**。共有する前に、パスワード・トークンなどが入っていないか確かめること（GUI は書き出すときに短く知らせる）。
-- **検証**（`bundle.inspect` / `bundle.import` が同じ検査をし、不正なら `invalid_params` で**どこが悪いか**を返して何も書かない）: `format` / マクロは `.atmacro` と同じスキーマと ID の規則（§4 共通事項）/ アクションは ID の規則・`action.atact` が入っていて ActionFile のスキーマに合う / `path` は相対パスのみ（空・`.`・`..`・絶対パス・`\`・`:` は不可、1 区切り 200 バイトまで）・重複不可・ファイルとディレクトリが同じ名前になる並びは不可 / ファイル数 256 個まで・中身の合計 16 MiB まで（アクション1個あたり。`action.get` の読み取り上限と同じ）/ マクロ・アクションは各 100 個まで / **`.atpack` 全体は JSON にして 32 MiB まで** / マクロが `custom` で呼ぶアクションは**同じ `.atpack` に入っていること**（引数も定義に合うこと）。
+- **検証**（`bundle.inspect` / `bundle.import` が同じ検査をし、不正なら `invalid_params` で**どこが悪いか**を返して何も書かない）: `format` / マクロは `.atmacro` と同じスキーマと ID の規則（§4 共通事項）/ アクションは ID の規則・`action.atact` が入っていて ActionFile のスキーマに合う / `path` は相対パスのみ（空・`.`・`..`・絶対パス・`\`・`:` は不可、1 区切り 200 バイトまで）・重複不可・ファイルとディレクトリが同じ名前になる並びは不可 / ファイル数 256 個まで・中身の合計 16 MiB まで（アクション1個あたり。`action.get` の読み取り上限と同じ）/ マクロ・アクションは各 100 個まで / **`.atpack` 全体は JSON にして 32 MiB まで** / マクロが `custom` で呼ぶアクションは**同じ `.atpack` に入っていること**（引数も定義に合うこと）/ `call_macro` の呼び先も**同じ `.atpack` に入っていて**、循環が無く、深さが 8 マクロ以内であること。
 - **IPC の 1 行の上限**: 認証前は 1 MiB のまま、認証後（`hello` 済み）は 40 MiB（`.atpack` を 1 行で運べるように。2026-12-22）。
 
 ### 4.28. `bundle.export`
 
-保存済みのマクロ・ユーザー定義アクションから `.atpack` の中身を作る（**書かない**。GUI が受け取った JSON をファイルに書く）。マクロを書き出すと、その `custom` が呼ぶアクションも一緒に入る。
+保存済みのマクロ・ユーザー定義アクションから `.atpack` の中身を作る（**書かない**。GUI が受け取った JSON をファイルに書く）。マクロを書き出すと、`call_macro` の呼び先（その先も）と、それらの `custom` が呼ぶアクションも一緒に入る。
 
 | params | 型 | 内容 |
 | --- | --- | --- |
@@ -914,7 +938,7 @@ CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19
 
 | result | 型 | 内容 |
 | --- | --- | --- |
-| `pack` | Pack | 上の `.atpack` の中身（`kind: "macro"` は `macros` に1個＋呼び先の `actions`、`kind: "action"` は `actions` に1個） |
+| `pack` | Pack | 上の `.atpack` の中身（`kind: "macro"` は `macros` の先頭に指定のマクロ・続けて呼び先のマクロ＋呼び先の `actions`、`kind: "action"` は `actions` に1個） |
 
 承認状態は問わない（未承認・`modified` でも、今のファイルをそのまま入れる）。GUI は保存前の編集中の内容ではなく、保存済みのファイルが書き出されることを伝える。
 
@@ -933,7 +957,7 @@ CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19
 | `macros` | PackMacroInfo[] | `.atpack` の順 |
 | `actions` | PackActionInfo[] | `.atpack` の順 |
 
-**PackMacroInfo**: `id` / `name` / `action_count`（int）/ `uses`（string[]。`custom` で呼ぶアクション ID）/ `exists`（bool。同じ ID のマクロが既にある）
+**PackMacroInfo**: `id` / `name` / `action_count`（int）/ `uses`（string[]。`custom` で呼ぶアクション ID）/ `calls`?（string[]。`call_macro` で直接呼ぶマクロ ID。無ければ省略）/ `exists`（bool。同じ ID のマクロが既にある）
 
 **PackActionInfo**: `id` / `name` / `description`? / `files`（`{path, size}` の配列。`.atpack` の順）/ `exists`（bool。同じ ID のアクションが既にある）
 
@@ -951,11 +975,12 @@ CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19
 | `resolution` | 動き |
 | --- | --- |
 | `skip` | 取り込まない（既存のまま。既定） |
-| `rename` | 別の ID で追加する。`<id>-2`、`<id>-3` … のうち、既存にも `.atpack` の中にも無い最初のもの（64 文字を超えるときは元の ID を縮める）。**アクションを別 ID で追加したら、取り込むマクロの `custom.action` を新しい ID に書き換える**。マクロの `id` も新しい ID になる |
+| `rename` | 別の ID で追加する。`<id>-2`、`<id>-3` … のうち、既存にも `.atpack` の中にも無い最初のもの（64 文字を超えるときは元の ID を縮める）。**アクションを別 ID で追加したら、取り込むマクロの `custom.action` を新しい ID に書き換える**。マクロの `id` も新しい ID になり、**取り込むマクロの `call_macro.macro` も新しい ID に書き換える** |
 | `overwrite` | 既存を上書きする。アクションはディレクトリごと入れ替わり（`.atpack` に無い古いファイルは残らない）、**承認記録（`approvals.json` の該当エントリ）は消える**＝上書きしたものも未承認になる |
 
 - **承認記録は常に消す**: 書いた ID に承認記録が残っていても（ファイルだけ消された等）消す。取り込んだものが承認済みになることは無い。
 - **スキップしたアクションを呼ぶマクロ**を取り込むときは、既にあるそのアクションの引数の定義にマクロの `params` が合うことも確かめる（合わなければ `invalid_params`。何も書かない）。
+- **スキップしたマクロを呼ぶマクロ**を取り込むときは、既にあるマクロを呼ぶことになる。取り込んだ後の状態で循環・深さ超過・読めない呼び先が出るなら `invalid_params`（何も書かない）。
 - **書き方**: 先に全部を検証し（不正なら何も書かない）、アクションは一時ディレクトリに全ファイルを書いてから差し替える。途中で書けなくなったら、書いたものを元に戻して `internal` を返す。成功したら §5.5 `macro.changed`（`created` / `updated`）・§5.7 `action.changed`（`status: "unapproved"`）を項目ごとに全接続へ送る。
 - **CLI からは使えない**（`permission_denied`）。監査ログ（§4.27）に `bundle.import` として残る。
 
@@ -1133,6 +1158,7 @@ Vialモードに入った / 抜けたとき。
 - [x] ユーザー定義アクション（2026-12-19）: 一覧 / 取得（引数定義を含む）/ 承認（登録・再承認）/ 削除（常に承認）。イベント `action.changed`（§4.13〜§4.16・§5.7）
 - [x] マクロ・ユーザー定義アクションのインポート・エクスポート（2026-12-22）: `.atpack` の書き出し / 検証つきの確認 / 競合を選べる取り込み（常に未承認）。§4.28〜§4.30
 - [x] ユーザー定義アクションのひな形づくり（2026-12-22）: `action.create`（§4.31）、`action.get` の `dir`
+- [x] マクロのアクション追加（2026-12-23）: `open_url`・`media`・`call_macro`、`paste_text` の差し込み（`expand`）
 - [ ] マクロ: キーボードからの起動（カスタムキーコード → マクロ ID の対応・Raw HID の通知形式。ファーム側が未定）、モジュール操作子への割り当て、Windows の実装（今は `unsupported`）
 - [ ] OLED: 設定の取得 / 保存
 - [ ] 自動起動の取得 / 設定

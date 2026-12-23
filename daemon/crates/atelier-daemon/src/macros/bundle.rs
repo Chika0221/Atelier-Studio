@@ -3,7 +3,8 @@
 //! `.atpack`（JSON 1 ファイル）の読み書きは GUI がする。ここは中身の JSON を作る・検証する・
 //! `<config>` に書くだけで、**ファイルパスは受け取らない**（任意のパスを読み書きさせないため）。
 //!
-//! - 書き出し: 保存済みのファイルから作る。マクロは `custom` で呼ぶアクションも一緒に入れる。承認記録は入れない
+//! - 書き出し: 保存済みのファイルから作る。マクロは `call_macro` の呼び先と、`custom` で呼ぶアクションも一緒に入れる。
+//!   承認記録は入れない
 //! - 取り込み: まず検証（不正なら何も書かない）→ 一時ディレクトリに全部用意 → 差し替え。
 //!   途中で失敗したら戻す。取り込んだものは**すべて未承認**（承認記録は消す）
 
@@ -12,8 +13,8 @@ use std::io::Write;
 use std::path::Path;
 
 use atelier_core::macros::{
-    ActionDef, Macro, check_custom_params, is_safe_relative_path, is_valid_id, parse_action_file,
-    parse_macro, parse_macro_file,
+    ActionDef, CallError, Macro, check_custom_params, is_safe_relative_path, is_valid_id, parse_action_file,
+    parse_macro, parse_macro_file, resolve_calls,
 };
 use atelier_ipc::message::{
     ActionChanged, ApprovalStatus, BundleExportParams, BundleExportResult, BundleImportParams,
@@ -199,7 +200,26 @@ fn parse_pack(v: &Value) -> Result<ParsedPack, ErrorBody> {
         }
         macros.push(PackedMacro { mac, dto });
     }
+    // 呼び先のマクロも .atpack だけで完結し、循環が無いこと
+    for (i, m) in macros.iter().enumerate() {
+        resolve_calls(&m.mac, |id| {
+            macros
+                .iter()
+                .find(|x| x.mac.id == id)
+                .map(|x| x.mac.clone())
+                .ok_or_else(|| format!("呼んでいるマクロ {id} が .atpack に入っていません"))
+        })
+        .map_err(|e| bad(format!("macros[{i}]: {}", call_message(e))))?;
+    }
     Ok(ParsedPack { macros, actions })
+}
+
+fn call_message(e: CallError<String>) -> String {
+    let message = e.graph_message();
+    match e {
+        CallError::Lookup(m) => m,
+        _ => message.unwrap_or_default(),
+    }
 }
 
 fn parse_pack_action(v: &Value, at: &str) -> Result<PackedAction, ErrorBody> {
@@ -361,17 +381,45 @@ impl MacroService {
         let mut action_ids: BTreeSet<String> = BTreeSet::new();
         match p.kind {
             BundleKind::Macro => {
-                let m = load_macro(&self.store, &approvals, &p.id)
-                    .map_err(io_err)?
+                let load = |id: &str| -> Result<Option<(Macro, MacroDto)>, ErrorBody> {
+                    let Some(m) = load_macro(&self.store, &approvals, id).map_err(io_err)? else {
+                        return Ok(None);
+                    };
+                    m.parsed.map(Some).map_err(|e| {
+                        err(
+                            ErrorCode::InvalidDefinition,
+                            format!("{id}.atmacro を読めません: {e}"),
+                        )
+                    })
+                };
+                let (mac, dto) = load(&p.id)?
                     .ok_or_else(|| err(ErrorCode::NotFound, format!("マクロ {} がありません", p.id)))?;
-                let (mac, dto) = m.parsed.map_err(|e| {
-                    err(
-                        ErrorCode::InvalidDefinition,
-                        format!("{}.atmacro を読めません: {e}", p.id),
-                    )
-                })?;
                 action_ids.extend(mac.custom_action_ids());
                 macros.push(dto);
+                let callees = resolve_calls(&mac, |id| {
+                    let (callee, dto) = load(id)?.ok_or_else(|| {
+                        err(
+                            ErrorCode::InvalidDefinition,
+                            format!("呼び先のマクロ {id} がありません"),
+                        )
+                    })?;
+                    macros.push(dto);
+                    Ok(callee)
+                })
+                .map_err(|e: CallError<ErrorBody>| {
+                    let message = e.graph_message();
+                    match e {
+                        CallError::Lookup(e) => e,
+                        _ => err(ErrorCode::InvalidDefinition, message.unwrap_or_default()),
+                    }
+                })?;
+                action_ids.extend(callees.iter().flat_map(Macro::custom_action_ids));
+                if macros.len() > MAX_ITEMS || action_ids.len() > MAX_ITEMS {
+                    return Err(err(
+                        ErrorCode::InvalidDefinition,
+                        format!("書き出すマクロ・アクションは {MAX_ITEMS} 個までです"),
+                    ));
+                }
             }
             BundleKind::Action => {
                 action_ids.insert(p.id.clone());
@@ -440,6 +488,7 @@ impl MacroService {
                     name: m.mac.name.clone(),
                     action_count: m.mac.actions.len() as u32,
                     uses: m.mac.custom_action_ids(),
+                    calls: m.mac.called_macro_ids(),
                     exists: self.store.macro_exists(&m.mac.id),
                 })
                 .collect(),
@@ -551,10 +600,19 @@ impl MacroService {
             macro_plan.push((d, existed, final_id));
         }
 
+        let renamed_macros: HashMap<&str, &str> = parsed
+            .macros
+            .iter()
+            .zip(&macro_plan)
+            .filter(|(_, (d, _, _))| matches!(d, Decision::Rename(_)))
+            .map(|(m, (_, _, n))| (m.mac.id.as_str(), n.as_str()))
+            .collect();
+
         // 書くマクロの全文を作って、もう一度検証する（参照の書き換え後の形）。
         // スキップしたアクションを呼ぶマクロは、既存のアクションの引数の定義に合うことも確かめる。
         let approvals = store.load_approvals();
         let mut rendered: Vec<Option<String>> = Vec::new();
+        let mut written: Vec<Macro> = Vec::new();
         for (m, (d, _, final_id)) in parsed.macros.iter().zip(&macro_plan) {
             if *d == Decision::Skip {
                 rendered.push(None);
@@ -563,6 +621,11 @@ impl MacroService {
             let mut dto = m.dto.clone();
             dto.id = final_id.clone();
             for (ai, act) in dto.actions.iter_mut().enumerate() {
+                if let MacroActionDto::CallMacro { target } = act
+                    && let Some(new) = renamed_macros.get(target.as_str())
+                {
+                    *target = (*new).to_owned();
+                }
                 if let MacroActionDto::Custom { action, params } = act {
                     if let Some(new) = renamed_actions.get(action.as_str()) {
                         *action = (*new).to_owned();
@@ -594,8 +657,29 @@ impl MacroService {
             let text = render_macro_file(&dto);
             let v: Value =
                 serde_json::from_str(&text).map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
-            parse_macro_file(&v).map_err(|e| bad(format!("macros {}: {e}", m.mac.id)))?;
+            let mac = parse_macro_file(&v).map_err(|e| bad(format!("macros {}: {e}", m.mac.id)))?;
+            written.push(mac);
             rendered.push(Some(text));
+        }
+
+        // 取り込んだ後の状態（書くもの＋残る既存のマクロ）で、呼び出しに循環などが無いこと
+        for mac in &written {
+            resolve_calls(mac, |id| {
+                if let Some(w) = written.iter().find(|w| w.id == id) {
+                    return Ok(w.clone());
+                }
+                load_macro(&store, &approvals, id)
+                    .ok()
+                    .flatten()
+                    .and_then(|x| x.parsed.ok())
+                    .map(|(x, _)| x)
+                    .ok_or_else(|| {
+                        format!(
+                            "既にあるマクロ {id} を読めないか、呼び先がありません。別の ID で追加するか上書きしてください"
+                        )
+                    })
+            })
+            .map_err(|e| bad(format!("macros {}: {}", mac.id, call_message(e))))?;
         }
 
         // --- ここから書く。まず一時ディレクトリに用意する ---
