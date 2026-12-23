@@ -64,6 +64,13 @@ class KeymapViewState {
   /// 下書きを編集できるか。
   bool get editable => draft != null && !applying && !vialMode;
 
+  // 画面のボタンとメニューが同じ有効条件を使う。
+  bool get canApply => editable && draft!.count > 0;
+  bool get canDiscard => !applying && (draft?.count ?? 0) > 0;
+  bool get canUndo => editable && !historyBusy && (draft!.canUndo || historyUndoEntry != null);
+  bool get canRedo => editable && !historyBusy && (draft!.canRedo || historyRedoEntry != null);
+  bool get canReload => !loading && !applying;
+
   /// 履歴を辿る起点（開いている時点、無ければ現在地）。
   int? get historyFrom => draft?.historyCursor ?? history?.cursor;
 

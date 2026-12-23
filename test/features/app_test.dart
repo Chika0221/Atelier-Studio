@@ -14,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../support/menu.dart';
+
 class FakeDaemon implements DaemonApi {
   FakeDaemon(this.keyboard, {this.keymap});
 
@@ -262,10 +264,7 @@ KeymapData _layered(int layers) {
     cols: base.cols,
     keycodeVersion: base.keycodeVersion,
     layout: base.layout,
-    keymap: [
-      base.keymap[0],
-      for (var i = 1; i < layers; i++) base.keymap[1],
-    ],
+    keymap: [base.keymap[0], for (var i = 1; i < layers; i++) base.keymap[1]],
   );
 }
 
@@ -720,7 +719,7 @@ void main() {
     expect(fake.cursor, 2);
 
     expect(find.text('L0 R0C1 KC_B → KC_C'), findsNothing);
-    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await chooseMenu(tester, 'menu-view', 'menu-history');
     await settle(tester);
     expect(find.text('L0 R0C0 KC_A → KC_ESCAPE'), findsOneWidget);
     expect(find.text('L0 R0C1 KC_B → KC_C'), findsOneWidget);
@@ -793,14 +792,14 @@ void main() {
 
   testWidgets('L 字: 履歴ボタンで右だけ開いて履歴タブ。もう一度で閉じる', (tester) async {
     await connectedApp(tester, history: true);
-    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await chooseMenu(tester, 'menu-view', 'menu-history');
     await settle(tester, 8);
     expect(find.byKey(const ValueKey('keymap-right')), findsOneWidget);
     expect(find.byKey(const ValueKey('keymap-bottom')), findsNothing);
     expect(find.byType(SearchBar), findsNothing);
     expect(find.text('まだ適用した変更はありません。［適用］するとここに残り、Ctrl+Z で戻せます'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('履歴パネルを閉じる'));
+    await chooseMenu(tester, 'menu-view', 'menu-history');
     await settle(tester, 8);
     expect(find.byKey(const ValueKey('keymap-right')), findsNothing);
     await _unmount(tester);
@@ -808,7 +807,7 @@ void main() {
 
   testWidgets('L 字: 履歴を開いたままキーを選ぶと詳細タブ、選択をやめると履歴が残る。閉じていたら閉じる', (tester) async {
     await connectedApp(tester, history: true);
-    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await chooseMenu(tester, 'menu-view', 'menu-history');
     await settle(tester, 8);
     await tester.tap(find.byTooltip('(0, 0)  KC_A'));
     await settle(tester, 8);
@@ -823,7 +822,7 @@ void main() {
     expect(find.textContaining('まだ適用した変更はありません'), findsOneWidget);
 
     // 履歴を閉じてから選んで、やめると閉じる
-    await tester.tap(find.byTooltip('履歴パネルを閉じる'));
+    await chooseMenu(tester, 'menu-view', 'menu-history');
     await settle(tester, 8);
     await tester.tap(find.byTooltip('(0, 0)  KC_A'));
     await settle(tester, 8);
@@ -855,7 +854,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('選択をやめる'));
     await settle(tester, 8);
-    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await chooseMenu(tester, 'menu-view', 'menu-history');
     await settle(tester, 8);
 
     final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
@@ -889,9 +888,9 @@ void main() {
       await tester.tap(find.text('選択をやめる'));
       await settle(tester, 8);
       // 履歴タブへ切り替えていたので、右の部分は履歴のまま残る。閉じてから、履歴ボタンで開き直す
-      await tester.tap(find.byTooltip('履歴パネルを閉じる'));
+      await chooseMenu(tester, 'menu-view', 'menu-history');
       await settle(tester, 8);
-      await tester.tap(find.byTooltip('履歴パネルを開く'));
+      await chooseMenu(tester, 'menu-view', 'menu-history');
       await settle(tester, 8);
       expect(tester.takeException(), isNull);
       await _unmount(tester);
@@ -1004,7 +1003,9 @@ void main() {
 
     testWidgets('$kind: 動きを減らす設定ではレイヤーが即時に切り替わる', (tester) async {
       await tabsApp(tester);
-      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+        disableAnimations: true,
+      );
       addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
       await tester.pump();
       final before = [tabLook(tester, 0), tabLook(tester, 1)];
@@ -1072,7 +1073,7 @@ void main() {
   testWidgets('L 字: 内側の丸みはキー選択中だけある', (tester) async {
     await connectedApp(tester, history: true);
     expect(innerCorner, findsNothing);
-    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await chooseMenu(tester, 'menu-view', 'menu-history');
     await settle(tester, 8);
     expect(innerCorner, findsNothing, reason: '右だけ開いているときは描かない');
     await tester.tap(find.byTooltip('(0, 0)  KC_A'));
@@ -1099,7 +1100,7 @@ void main() {
     await settle(tester);
     // 手で変えた下書き
     await pick(tester, '(0, 0)  KC_ESCAPE', 'KC_D', 'KC_D\n0x0007');
-    await tester.tap(find.byTooltip('履歴パネルを開く'));
+    await chooseMenu(tester, 'menu-view', 'menu-history');
     await settle(tester);
     return fake;
   }

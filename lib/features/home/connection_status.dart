@@ -89,6 +89,13 @@ class StatusMessage extends StatelessWidget {
   }
 }
 
+/// キーボードを操作できる状態か（[ConnectionGate] が中身を出すのと同じ条件）。
+final keyboardReadyProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(daemonConnectionProvider).phase == DaemonPhase.connected &&
+      ref.watch(keyboardStatusProvider)?.state == KeyboardState.connected,
+);
+
 /// デーモン・キーボードの状態を見て、繋がっていなければ案内を、繋がっていれば [child] を出す。
 class ConnectionGate extends ConsumerWidget {
   const ConnectionGate({super.key, required this.child});

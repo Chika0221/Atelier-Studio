@@ -159,3 +159,29 @@ Future<bool> askConflictChoice(
   );
   return keep ?? true;
 }
+
+/// ［適用］して結果をトーストで知らせる（画面のボタン・Ctrl+S・メニュー）。
+Future<void> applyKeymapDraft(BuildContext context, WidgetRef ref) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final iconColor = Theme.of(context).colorScheme.inversePrimary;
+  final outcome = await ref.read(keymapControllerProvider.notifier).apply();
+  showApplyOutcome(messenger, outcome, iconColor);
+}
+
+/// 下書きを確認なしで破棄し、［元に戻す］付きのトーストで知らせる。破棄するものが無ければ `false`。
+bool discardKeymapDraft(BuildContext context, WidgetRef ref) {
+  final st = ref.read(keymapControllerProvider);
+  if (!st.canDiscard) return false;
+  final ctrl = ref.read(keymapControllerProvider.notifier);
+  final snapshot = ctrl.snapshotDraft();
+  ctrl.discard();
+  if (snapshot != null) {
+    showDraftUndoToast(
+      ScaffoldMessenger.of(context),
+      ProviderScope.containerOf(context),
+      '${st.draft!.count} キーの下書きを破棄しました',
+      snapshot,
+    );
+  }
+  return true;
+}
