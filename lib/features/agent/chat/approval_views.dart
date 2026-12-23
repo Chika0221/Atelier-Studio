@@ -258,7 +258,7 @@ class _GroupButtonState extends State<_GroupButton> {
       onPointerCancel: (_) => _press(false),
       child: TweenAnimationBuilder<double>(
         tween: Tween(end: pressed ? 1.0 : 0.0),
-        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : spring.duration,
+        duration: spring.durationOf(context),
         curve: spring.curve,
         builder: (context, t, child) {
           // 押すと外側の角は締まり、内側の角は丸くなる

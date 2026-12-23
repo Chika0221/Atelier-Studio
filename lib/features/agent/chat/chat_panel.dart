@@ -200,13 +200,17 @@ class _SendButton extends StatelessWidget {
   final bool running;
   final VoidCallback? onPressed;
 
+  /// 大きさなので spatial のばね。消える側は行き過ぎが負になるので 0 で止める。
+  static Widget _iconTransition(Widget child, Animation<double> animation) =>
+      ScaleTransition(scale: animation.drive(_NonNegative()), child: child);
+
   @override
   Widget build(BuildContext context) {
     final ai = AgentColors.of(Theme.of(context).brightness);
     final enabled = onPressed != null;
     final fg = enabled ? ai.onAccent : ai.onContainer.withValues(alpha: 0.5);
     final spring = SpringMotion.fastSpatial;
-    final duration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : spring.duration;
+    final duration = spring.durationOf(context);
     final label = running ? '止める' : '送信';
     return Tooltip(
       message: label,
@@ -235,7 +239,9 @@ class _SendButton extends StatelessWidget {
             },
             child: AnimatedSwitcher(
               duration: duration,
-              transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
+              switchInCurve: spring.curve,
+              switchOutCurve: spring.curve.flipped,
+              transitionBuilder: _iconTransition,
               child: Icon(running ? Icons.stop_rounded : Icons.arrow_upward_rounded, key: ValueKey(running), color: fg),
             ),
           ),
@@ -243,6 +249,11 @@ class _SendButton extends StatelessWidget {
       ),
     );
   }
+}
+
+class _NonNegative extends Animatable<double> {
+  @override
+  double transform(double t) => t < 0 ? 0 : t;
 }
 
 /// 返事を待っている間の一行。考えている中身が届いていれば、押して開ける。

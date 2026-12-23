@@ -351,38 +351,50 @@ class _LayerSelectorState extends State<_LayerSelector> {
   Widget _tab(BuildContext context, int i) {
     final scheme = Theme.of(context).colorScheme;
     final spatial = SpringMotion.fastSpatial;
+    final effects = SpringMotion.fastEffects;
     final isSelected = i == widget.selected;
     final name = 'レイヤー $i';
     final width = widget.metrics.widths[i] + (isSelected ? widget.metrics.selectedExtra : 0);
+    // 選ばれたものは丸く、それ以外は内側の角を小さく（connected group の形）
+    final radius = isSelected
+        ? AppShapes.extraLarge
+        : BorderRadius.horizontal(
+            left: Radius.circular(i == 0 ? 24 : 8),
+            right: Radius.circular(i == widget.layers - 1 ? 24 : 8),
+          );
     Widget tab = Material(
       key: ValueKey('keymap-layer-$i'),
       color: Colors.transparent,
       child: InkWell(
         onTap: () => widget.onSelected(i),
         borderRadius: AppShapes.extraLarge,
+        // 幅と角丸は spatial、面と文字の色は effects
         child: AnimatedContainer(
-          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : spatial.duration,
+          duration: spatial.durationOf(context),
           curve: spatial.curve,
           width: width,
           height: _barHeight,
-          decoration: BoxDecoration(
-            color: isSelected ? scheme.primary : scheme.surfaceContainerHighest,
-            // 選ばれたものは丸く、それ以外は内側の角を小さく（connected group の形）
-            borderRadius: isSelected
-                ? AppShapes.extraLarge
-                : BorderRadius.horizontal(
-                    left: Radius.circular(i == 0 ? 24 : 8),
-                    right: Radius.circular(i == widget.layers - 1 ? 24 : 8),
-                  ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            widget.compact ? '$i' : name,
-            maxLines: 1,
-            softWrap: false,
-            style: TextStyle(
+          child: TweenAnimationBuilder<BorderRadius?>(
+            tween: BorderRadiusTween(end: radius),
+            duration: spatial.durationOf(context),
+            curve: spatial.curve,
+            builder: (context, shape, label) => SpringColor(
+              color: isSelected ? scheme.primary : scheme.surfaceContainerHighest,
+              motion: effects,
+              builder: (context, color) => DecoratedBox(
+                decoration: BoxDecoration(color: color, borderRadius: shape),
+                child: Center(child: label),
+              ),
+            ),
+            child: SpringColor(
               color: isSelected ? scheme.onPrimary : scheme.onSurfaceVariant,
-              fontWeight: FontWeight.w700,
+              motion: effects,
+              builder: (context, color) => Text(
+                widget.compact ? '$i' : name,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(color: color, fontWeight: FontWeight.w700),
+              ),
             ),
           ),
         ),
@@ -494,7 +506,7 @@ class _ApplyBar extends StatelessWidget {
     );
 
     Widget status = busy
-        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5))
+        ? const LoadingIndicator(constraints: BoxConstraints.tightFor(width: 20, height: 20))
         : Icon(message.icon, size: 20, color: fg);
     status = Row(
       mainAxisSize: MainAxisSize.min,
@@ -517,7 +529,7 @@ class _ApplyBar extends StatelessWidget {
     if (density != _BarDensity.full) status = Tooltip(message: message.full, child: status);
 
     return AnimatedContainer(
-      duration: effects.duration,
+      duration: effects.durationOf(context),
       curve: effects.curve,
       height: _barHeight,
       padding: EdgeInsets.only(left: density == _BarDensity.full ? 16 : 10, right: 4),

@@ -131,7 +131,8 @@ class _KeycodePickerState extends State<KeycodePicker> {
               Expanded(
                 child: AnimatedOpacity(
                   opacity: q.isEmpty ? 1 : 0.4,
-                  duration: SpringMotion.defaultEffects.duration,
+                  duration: SpringMotion.defaultEffects.durationOf(context),
+                  curve: SpringMotion.defaultEffects.curve,
                   child: SingleChildScrollView(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -205,51 +205,81 @@ class _KeyCapState extends State<KeyCap> {
             ? 0.32
             : 0.14);
     final spatial = SpringMotion.fastSpatial;
-    final effects = SpringMotion.defaultEffects;
+    final effects = SpringMotion.fastEffects;
+    final border = widget.proposed
+        ? BorderSide(color: accent, width: 2)
+        : widget.agent
+        ? BorderSide(color: accent, width: 2.5)
+        : widget.previewing
+        ? BorderSide(color: scheme.tertiary, width: 2.5)
+        : widget.pending
+        ? BorderSide(color: sel ? scheme.onPrimaryContainer : scheme.primary, width: 2.5)
+        : unknown && !sel
+        ? BorderSide(color: scheme.tertiary, width: 1.5)
+        : null;
 
+    final face = Padding(
+      padding: EdgeInsets.all(widget.unit * 0.06),
+      child: Center(
+        child: empty
+            ? SpringColor(
+                color: fg.withValues(alpha: 0.35),
+                motion: effects,
+                builder: (context, color) => Icon(Icons.block_rounded, size: widget.unit * 0.26, color: color),
+              )
+            : FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(widget.label.text, textAlign: TextAlign.center, maxLines: 2),
+              ),
+      ),
+    );
+
+    // 角丸と枠の太さは spatial、面と枠の色は effects
     Widget cap = AnimatedScale(
       scale: _pressed ? 0.92 : 1,
-      duration: spatial.duration,
+      duration: spatial.durationOf(context),
       curve: spatial.curve,
-      child: AnimatedContainer(
-        duration: spatial.duration,
-        curve: spatial.curve,
-        margin: EdgeInsets.all(widget.unit * 0.05),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(radius),
-          border: widget.proposed
-              ? Border.all(color: accent, width: 2)
-              : widget.agent
-              ? Border.all(color: accent, width: 2.5)
-              : widget.previewing
-              ? Border.all(color: scheme.tertiary, width: 2.5)
-              : widget.pending
-              ? Border.all(color: sel ? scheme.onPrimaryContainer : scheme.primary, width: 2.5)
-              : unknown && !sel
-              ? Border.all(color: scheme.tertiary, width: 1.5)
-              : null,
-        ),
-        child: AnimatedDefaultTextStyle(
-          duration: effects.duration,
-          curve: effects.curve,
-          style: TextStyle(
-            fontFamily: 'Kosugi Maru',
-            color: fg,
-            fontSize: math.max(9, widget.unit * 0.2),
-            height: 1.15,
-            fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-          ),
-          child: Padding(
-            padding: EdgeInsets.all(widget.unit * 0.06),
-            child: Center(
-              child: empty
-                  ? Icon(Icons.block_rounded, size: widget.unit * 0.26, color: fg.withValues(alpha: 0.35))
-                  : FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(widget.label.text, textAlign: TextAlign.center, maxLines: 2),
-                    ),
+      child: Padding(
+        padding: EdgeInsets.all(widget.unit * 0.05),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: radius),
+          duration: spatial.durationOf(context),
+          curve: spatial.curve,
+          builder: (context, corner, child) => TweenAnimationBuilder<double>(
+            tween: Tween(end: border?.width ?? 0),
+            duration: spatial.durationOf(context),
+            curve: spatial.curve,
+            builder: (context, width, _) => SpringColor(
+              color: bg,
+              motion: effects,
+              builder: (context, color) => SpringColor(
+                // 枠が無いときは、面の色へ溶かして消す
+                color: border?.color ?? bg.withValues(alpha: 0),
+                motion: effects,
+                builder: (context, line) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(math.max(0, corner)),
+                    // 太さ 0 の枠は極細の線になるので、描かない
+                    border: width > 0.05 ? Border.all(color: line, width: width) : null,
+                  ),
+                  // 枠の分だけ内側に寄せる
+                  child: Padding(padding: EdgeInsets.all(math.max(0, width)), child: child),
+                ),
+              ),
             ),
+          ),
+          child: AnimatedDefaultTextStyle(
+            duration: effects.durationOf(context),
+            curve: effects.curve,
+            style: TextStyle(
+              fontFamily: 'Kosugi Maru',
+              color: fg,
+              fontSize: math.max(9, widget.unit * 0.2),
+              height: 1.15,
+              fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+            ),
+            child: face,
           ),
         ),
       ),
