@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/agent_scope.dart';
@@ -9,7 +10,9 @@ import '../../../app/motion.dart';
 import '../../../app/theme.dart';
 import '../../../core/ipc/messages.dart';
 import '../../../core/keyboard/keycodes.dart';
+import '../../keymap/keymap_controller.dart';
 import '../agent_controller.dart';
+import 'proposal.dart';
 
 /// 面と帯の外側の角の半径（[AppShapes.extraLargeIncreased] と同じ）。
 const proposalRadius = 32.0;
@@ -460,6 +463,7 @@ class ProposalChanges extends StatelessWidget {
                             for (var col = 0; col < columns; col++)
                               Expanded(
                                 child: _ChangeGroup(
+                                  proposalId: p.id,
                                   changes: [for (var i = col; i < p.changes.length; i += columns) p.changes[i]],
                                   table: table,
                                   showLayer: layers.length > 1,
@@ -482,8 +486,9 @@ class ProposalChanges extends StatelessWidget {
 
 /// 1 列ぶんの変更。行をまとめて 1 かたまりに見せる（端の角は大きく、行の間の角は小さく）。
 class _ChangeGroup extends StatelessWidget {
-  const _ChangeGroup({required this.changes, required this.table, required this.showLayer});
+  const _ChangeGroup({required this.proposalId, required this.changes, required this.table, required this.showLayer});
 
+  final String proposalId;
   final List<KeyDiff> changes;
   final KeycodeTable table;
   final bool showLayer;
@@ -497,6 +502,7 @@ class _ChangeGroup extends StatelessWidget {
         for (final (i, c) in changes.indexed)
           _ChangeRow(
             key: ValueKey('change-${c.layer}-${c.row}-${c.col}'),
+            proposalId: proposalId,
             change: c,
             table: table,
             showLayer: showLayer,
@@ -510,22 +516,25 @@ class _ChangeGroup extends StatelessWidget {
   }
 }
 
-class _ChangeRow extends StatelessWidget {
+/// 1 件の変更。押すと配列図がそのレイヤーに移り、対象のキーを塗る。
+class _ChangeRow extends ConsumerWidget {
   const _ChangeRow({
     super.key,
+    required this.proposalId,
     required this.change,
     required this.table,
     required this.showLayer,
     required this.borderRadius,
   });
 
+  final String proposalId;
   final KeyDiff change;
   final KeycodeTable table;
   final bool showLayer;
   final BorderRadius borderRadius;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final accent = AgentColors.of(theme.brightness).accent;
@@ -554,25 +563,61 @@ class _ChangeRow extends StatelessWidget {
       );
     }
 
-    return Container(
-      constraints: const BoxConstraints(minHeight: 60),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: borderRadius),
-      child: Row(
-        spacing: 12,
-        children: [
-          chip(change.before, 60),
-          Icon(Icons.arrow_forward_rounded, size: 20, color: scheme.onSurfaceVariant, semanticLabel: 'から'),
-          chip(change.after, 96, proposed: true),
-          Expanded(
-            child: Text(
-              '${showLayer ? 'レイヤー ${change.layer}・' : ''}${table.qmkName(change.after)}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(fontSize: 13, height: 1.5),
+    final focus = (id: proposalId, layer: change.layer, row: change.row, col: change.col);
+    // 別のレイヤーを見ている間は、配列図と同じく印を出さない
+    final selected =
+        ref.watch(proposalFocusProvider) == focus &&
+        ref.watch(keymapControllerProvider.select((s) => s.layer)) == change.layer;
+
+    void show() {
+      ref.read(keymapControllerProvider.notifier).selectLayer(change.layer);
+      ref.read(proposalFocusProvider.notifier).show(focus);
+    }
+
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: SpringColor(
+          color: accent.withValues(alpha: selected ? 1 : 0),
+          motion: SpringMotion.fastEffects,
+          builder: (context, line) => Container(
+            constraints: const BoxConstraints(minHeight: 60),
+            decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: borderRadius),
+            // 枠は前面に描いて、行の寸法を変えない
+            foregroundDecoration: BoxDecoration(
+              border: Border.all(color: line, width: 2),
+              borderRadius: borderRadius,
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: borderRadius,
+                mouseCursor: SystemMouseCursors.click,
+                onTap: show,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      chip(change.before, 60),
+                      Icon(Icons.arrow_forward_rounded, size: 20, color: scheme.onSurfaceVariant, semanticLabel: 'から'),
+                      chip(change.after, 96, proposed: true),
+                      Expanded(
+                        child: Text(
+                          '${showLayer ? 'レイヤー ${change.layer}・' : ''}${table.qmkName(change.after)}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(fontSize: 13, height: 1.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }

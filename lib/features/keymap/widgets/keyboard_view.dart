@@ -26,6 +26,7 @@ class KeyboardView extends StatelessWidget {
     this.preview,
     this.agentKeys = const {},
     this.proposal = const {},
+    this.focusedProposal,
   });
 
   final KeymapDraft draft;
@@ -42,6 +43,9 @@ class KeyboardView extends StatelessWidget {
 
   /// AI が提案していて、まだ書き込んでいない変更（[layer] のキーだけ）。提案の値を AGENT の色の枠と字で出す。
   final Map<KeyPos, KeyDiff> proposal;
+
+  /// 提案の一覧で押して見ているキー（[proposal] のうち 1 つ。AGENT の色で塗る）。
+  final KeyPos? focusedProposal;
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +74,7 @@ class KeyboardView extends StatelessWidget {
                       label: table.describe(proposal[(row: k.row, col: k.col)]!.after),
                       selected: false,
                       proposed: true,
+                      focused: focusedProposal == (row: k.row, col: k.col),
                       enabled: enabled,
                       unit: unit,
                       tooltip:
@@ -141,12 +146,16 @@ class KeyCap extends StatefulWidget {
     this.previewing = false,
     this.agent = false,
     this.proposed = false,
+    this.focused = false,
   });
 
   final KeycodeLabel label;
 
   /// AI が提案しているキー（面は変えず、丸い形と AGENT の色の枠・字）。
   final bool proposed;
+
+  /// 提案の一覧で押して見ているキー（面を AGENT の色で塗る。[proposed] と一緒に使う）。
+  final bool focused;
 
   /// AI が書いたキー（AGENT の色の枠と「AI」の印。色だけに頼らない）。
   final bool agent;
@@ -177,7 +186,11 @@ class _KeyCapState extends State<KeyCap> {
     final unknown = !widget.label.known;
     final empty = widget.label.text.isEmpty;
 
-    final bg = sel
+    final ai = AgentColors.of(scheme.brightness);
+    final accent = ai.accent;
+    final bg = widget.focused
+        ? accent
+        : sel
         ? scheme.primary
         : widget.previewing
         ? scheme.tertiaryContainer
@@ -186,8 +199,9 @@ class _KeyCapState extends State<KeyCap> {
         : _hover
         ? scheme.secondaryContainer
         : scheme.surfaceContainerHigh;
-    final accent = AgentColors.of(scheme.brightness).accent;
-    final fg = widget.proposed
+    final fg = widget.focused
+        ? ai.onAccent
+        : widget.proposed
         ? accent
         : sel
         ? scheme.onPrimary
