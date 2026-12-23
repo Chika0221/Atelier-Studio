@@ -96,7 +96,7 @@ class AppMenuBar extends ConsumerWidget {
       child: Text(label),
     );
 
-    const divider = Divider(height: 9);
+    const divider = Divider(height: 9, indent: 12, endIndent: 12);
 
     return MenuBar(
       style: const MenuStyle(

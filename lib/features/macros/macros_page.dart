@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/ipc/messages.dart';
 import '../../data/daemon_connection.dart';
+import '../../shared/widgets/app_popup_menu_item.dart';
 import '../home/connection_status.dart';
 import 'action_create_dialog.dart';
 import 'approval_dialogs.dart';
@@ -476,7 +477,7 @@ class _MacroEditor extends ConsumerWidget {
                   },
                   itemBuilder: (_) => [
                     for (final t in MacroAction.types)
-                      PopupMenuItem(
+                      AppPopupMenuItem(
                         value: t,
                         child: ListTile(
                           leading: Icon(actionIcon(t)),
