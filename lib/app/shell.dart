@@ -149,7 +149,6 @@ class _ShellState extends ConsumerState<Shell> {
     });
     final conn = ref.watch(daemonConnectionProvider);
     final kb = ref.watch(keyboardStatusProvider);
-    final spatial = SpringMotion.defaultSpatial;
     final chatOpen = ref.watch(chatPanelOpenProvider);
 
     final (statusColor, statusText) = switch ((conn.phase, kb?.isConnected)) {
@@ -222,12 +221,11 @@ class _ShellState extends ConsumerState<Shell> {
                 WindowTitleBar(onClose: _close, leading: menu, title: const WindowTitle(), trailing: trailing)
               else
                 TitleRow(leading: menu, title: const WindowTitle(), trailing: trailing),
-              if (agent.banner case final banner? when !chatOpen)
-                AgentBannerBar(
-                  banner: banner,
-                  onUndo: () => _undoAgent(banner.entryId),
-                  onDismiss: ref.read(agentControllerProvider.notifier).dismissBanner,
-                ),
+              AgentBannerSlot(
+                banner: chatOpen ? null : agent.banner,
+                onUndo: (banner) => _undoAgent(banner.entryId),
+                onDismiss: ref.read(agentControllerProvider.notifier).dismissBanner,
+              ),
               Expanded(
                 child: Row(
                   children: [
@@ -265,15 +263,7 @@ class _ShellState extends ConsumerState<Shell> {
                         onShowKeymap: () => _select(_keymapIndex),
                         onApprove: _approve,
                         onReject: (p) => ref.read(agentControllerProvider.notifier).reject(p.id),
-                        child: AnimatedSwitcher(
-                          duration: spatial.duration,
-                          switchInCurve: spatial.curve,
-                          transitionBuilder: (child, anim) => FadeTransition(
-                            opacity: anim,
-                            child: ScaleTransition(scale: Tween(begin: 0.98, end: 1.0).animate(anim), child: child),
-                          ),
-                          child: KeyedSubtree(key: ValueKey(_index), child: _pages[_index]),
-                        ),
+                        child: _PageSwitcher(index: _index, child: _pages[_index]),
                       ),
                     ),
                   ],
@@ -287,6 +277,113 @@ class _ShellState extends ConsumerState<Shell> {
   }
 }
 
+/// 画面の切り替え。透明度は effects、拡大は spatial のばねで、出る画面と消える画面の両方を動かす。
+/// 消える途中の画面に戻ったときは、今の値と速度から戻す。
+class _PageSwitcher extends StatefulWidget {
+  const _PageSwitcher({required this.index, required this.child});
+
+  final int index;
+  final Widget child;
+
+  @override
+  State<_PageSwitcher> createState() => _PageSwitcherState();
+}
+
+class _PageEntry {
+  _PageEntry(TickerProvider vsync, this.index, this.child, {required double value})
+    : fade = AnimationController.unbounded(vsync: vsync, value: value),
+      scale = AnimationController.unbounded(vsync: vsync, value: value);
+
+  final int index;
+  Widget child;
+  final AnimationController fade;
+  final AnimationController scale;
+
+  /// 離れたときにフォーカスがあった所。消える途中で戻ったら、ここへ返す（autofocus は作り直したときしか働かない）。
+  FocusNode? focus;
+
+  /// ばねの行き過ぎを不透明度の範囲に収める。
+  late final Animation<double> opacity = fade.drive(_UnitRange());
+  late final Animation<double> size = scale.drive(Tween(begin: 0.98, end: 1.0));
+
+  void dispose() {
+    fade.dispose();
+    scale.dispose();
+  }
+}
+
+class _UnitRange extends Animatable<double> {
+  @override
+  double transform(double t) => t.clamp(0.0, 1.0);
+}
+
+class _PageSwitcherState extends State<_PageSwitcher> with TickerProviderStateMixin {
+  /// 描く順。最後が今の画面で、手前は消える途中の画面。
+  late final List<_PageEntry> _entries = [_PageEntry(this, widget.index, widget.child, value: 1)];
+
+  @override
+  void didUpdateWidget(_PageSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.index == oldWidget.index) {
+      _entries.last.child = widget.child;
+      return;
+    }
+    final leaving = _entries.last;
+    final focused = FocusManager.instance.primaryFocus;
+    leaving.focus = focused?.context?.findAncestorStateOfType<_PageSwitcherState>() == this ? focused : null;
+    final at = _entries.indexWhere((e) => e.index == widget.index);
+    final entering = at < 0 ? _PageEntry(this, widget.index, widget.child, value: 0) : _entries.removeAt(at);
+    _entries.add(entering..child = widget.child);
+    if (entering.focus case final node?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _entries.last == entering && node.context != null) node.requestFocus();
+      });
+    }
+    _move(entering, 1);
+    _move(leaving, 0, onGone: () => _remove(leaving));
+  }
+
+  void _move(_PageEntry entry, double target, {VoidCallback? onGone}) {
+    springTo(context, entry.scale, target, motion: SpringMotion.defaultSpatial);
+    springTo(context, entry.fade, target, motion: SpringMotion.defaultEffects, onDone: onGone);
+  }
+
+  void _remove(_PageEntry entry) {
+    setState(() => _entries.remove(entry));
+    entry.dispose();
+  }
+
+  @override
+  void dispose() {
+    for (final e in _entries) {
+      e.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    alignment: Alignment.center,
+    children: [
+      for (final e in _entries)
+        IgnorePointer(
+          key: ValueKey(e.index),
+          ignoring: e != _entries.last,
+          child: ExcludeFocus(
+            excluding: e != _entries.last,
+            child: ExcludeSemantics(
+              excluding: e != _entries.last,
+              child: FadeTransition(
+                opacity: e.opacity,
+                child: ScaleTransition(scale: e.size, child: e.child),
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
+}
+
 class _StatusPill extends StatelessWidget {
   const _StatusPill({required this.color, required this.text});
   final Color color;
@@ -297,7 +394,7 @@ class _StatusPill extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final effects = SpringMotion.defaultEffects;
     return AnimatedContainer(
-      duration: effects.duration,
+      duration: effects.durationOf(context),
       curve: effects.curve,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: ShapeDecoration(color: scheme.surfaceContainerHighest, shape: const StadiumBorder()),
@@ -305,7 +402,8 @@ class _StatusPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           AnimatedContainer(
-            duration: effects.duration,
+            duration: effects.durationOf(context),
+            curve: effects.curve,
             width: 8,
             height: 8,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
