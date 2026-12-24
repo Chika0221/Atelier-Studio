@@ -33,6 +33,7 @@ pub fn hid_check(keyboard: &KeyboardStatus) -> Check {
         KeyboardState::PermissionDenied => Check::error("permission_denied", msg),
         KeyboardState::Unsupported => Check::error("unsupported", msg),
         KeyboardState::Error => Check::error("device_error", msg),
+        KeyboardState::ClosedByVialMode => Check::error("closed_by_vial_mode", msg),
     }
 }
 

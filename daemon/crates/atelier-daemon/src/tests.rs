@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::app::App;
 
 mod agent_tests;
+mod vial_mode_tests;
 
 /// 2 行 × 3 列。(1,1) は配列図に無い（マトリクスにはある）。レイアウトオプション1つ（オン/オフ）。
 const VIAL_JSON: &str = r#"{

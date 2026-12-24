@@ -63,7 +63,7 @@ fn responses_round_trip_and_match_request_types() {
                 match method.as_str() {
                     METHOD_HELLO => typed_round_trip::<HelloResult>(result),
                     METHOD_DIAGNOSTICS_GET => typed_round_trip::<Diagnostics>(result),
-                    METHOD_VIAL_MODE_GET => typed_round_trip::<VialMode>(result),
+                    METHOD_VIAL_MODE_GET | METHOD_VIAL_MODE_SET => typed_round_trip::<VialMode>(result),
                     METHOD_KEYBOARD_GET => typed_round_trip::<KeyboardStatus>(result),
                     METHOD_KEYMAP_GET => typed_round_trip::<KeymapResult>(result),
                     METHOD_KEYMAP_SET_KEY => typed_round_trip::<SetKeyResult>(result),
