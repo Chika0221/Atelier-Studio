@@ -45,11 +45,12 @@ Atelier Board は、4つのベイにモジュールを挿し替えて操作を�
 | 診断 | HID / udev / 音声（Linux は `pactl info`）の確認と GUI の診断画面。Windows の Core Audio の確認は未実装（`not_applicable` を返す） |
 | GUI | `lib/app/` のシェル（サイドバーは「キーマップ」「マクロ」「診断」「監査ログ」の4画面）、`material_ui` による M3E の部品、`detent_ui` のトークンに合わせた配色、Kosugi Maru。状態管理は Riverpod（`hooks_riverpod`） |
 | マクロ | `<設定>/macros/<id>.atmacro`・`<設定>/actions/<id>/action.atact`（JSON）、承認記録 `approvals.json`（ハッシュ照合）、`macro.*` / `action.*` の plan → apply（承認ダイアログは条件付き） と `macro.test`、アクション `send_keys` / `paste_text`（`expand` で `{date}` 等の差し込み） / `open_app` / `open_url` / `media` / `run_command` / `transform_paste` / `delay` / `notify` / `call_macro`（呼び先も承認が必要） / `custom`、ユーザー定義アクションのひな形づくり `action.create`（GUI の［新規］。未承認で作り、編集はアプリの外）、イベント `macro.changed` / `macro.executed` / `action.changed`、GUI の④マクロ画面。OS 差分は `atelier-daemon` の `platform/`（Linux 実装・Windows は `unsupported`）。キーボードからの起動・モジュール操作子への割り当ては未実装 |
-| AI 連携 | CLI `atelier`（`daemon/crates/atelier-cli`。`status` / `keymap export・diff・apply` / `undo` / `redo` / `history` / `watch` / `log` / `guide`、YAML、`--json`、終了コード）、ガードレール G2〜G5（revision の照合・全 `KC_NO`・`QK_BOOT` 等・25 キー以上）と承認（G7）・監査ログ（G8、`<設定>/audit.jsonl`）、承認キュー（`approval.*`、デスクトップ通知 `notify-send`、期限 既定 120 秒）。GUI は承認ダイアログ・タイトルバーの承認待ち件数・「AI が n 件変更」バナー［元に戻す］・AGENT 表示（`lib/app/agent_scope.dart`）・設定の監査ログ画面。アプリ内のチャットパネル（タイトルバーから開く。`claude -p` を stream-json で動かし、許可するのは `atelier` だけ。`lib/features/agent/chat/`）。CLI のマクロ・アクション操作、`--trial`、トレイは未実装（組み込み端末は作らずチャットパネルにした） |
+| AI 連携 | CLI `atelier`（`daemon/crates/atelier-cli`。`status` / `keymap export・diff・apply` / `undo` / `redo` / `history` / `watch` / `log` / `guide`、YAML、`--json`、終了コード）、ガードレール G2〜G5（revision の照合・全 `KC_NO`・`QK_BOOT` 等・25 キー以上）と承認（G7）・監査ログ（G8、`<設定>/audit.jsonl`）、承認キュー（`approval.*`、デスクトップ通知 `notify-send`、期限 既定 120 秒）。GUI は承認ダイアログ・タイトルバーの承認待ち件数・「AI が n 件変更」バナー［元に戻す］・AGENT 表示（`lib/app/agent_scope.dart`）・設定の監査ログ画面。アプリ内のチャットパネル（タイトルバーから開く。`claude -p` を stream-json で動かし、許可するのは `atelier` だけ。`lib/features/agent/chat/`）。CLI のマクロ・アクション操作、`--trial` は未実装（組み込み端末は作らずチャットパネルにした） |
 | ウィンドウ | 初期 1120 × 760・最小 880 × 640、中央配置、`bitsdojo_window` によるカスタムタイトルバー |
 | テスト | Rust: `atelier-core` / `atelier-ipc` / `atelier-daemon` の単体テスト、`atelier-hid`（プロトコル）/ `atelier-ipc`（fixtures・サーバ）の結合テスト、偽デバイスでのデーモン結合テスト。Flutter: `test/` 配下の IPC・キーコード・配列・アプリのテスト |
 | 配布準備 | udev ルール（Vial のシリアル番号で照合）、systemd user unit、deb 定義、同梱ビルドスクリプト |
-| 未実装 | Vialモードの自動検知（切り替えは GUI からの手動のみ）、GUI からのデーモン起動（`daemon_launcher.dart`）、トレイ、プロファイル・モジュール割り当て・音量・OLED、マクロのキーボードからの起動、自動起動、設定の永続化 |
+| トレイ | デーモンが別スレッドで出す（`atelier-daemon/src/tray/`。Linux は `ksni`、Windows は `tray-icon`。**Windows は動作未確認**）。メニューは状態の表示・ウィンドウを開く・Vialモード・直前の変更を戻す（GUI の即時の Undo と同じ経路。監査の `command` は `tray.undo`）・承認待ちの件数（開くだけで、トレイからは承認しない）。左クリックでもウィンドウを開く。レイヤー表示と挿抜の通知は未実装 |
+| 未実装 | Vialモードの自動検知（切り替えは GUI とトレイからの手動のみ）、GUI からのデーモン起動（`daemon_launcher.dart`）、プロファイル・モジュール割り当て・音量・OLED、マクロのキーボードからの起動、自動起動、設定の永続化 |
 
 `assets/keyboard/vial.json` と `assets/keyboard/keycodes.json` は置いていません。配列定義はデーモンがキーボードから読み、キーコード表は `lib/core/keyboard/keycodes.dart` に直接書いています。実機での動作は Vial ファームの市販キーボードでの手順（[Linux での準備と実機確認](linux-setup.md)）を用意した段階で、Windows での動作と Atelier Board 本体での動作は未確認です。
 
@@ -124,7 +125,7 @@ flowchart LR
 
 ### 5.4. Vialモード
 
-Vial 公式アプリをフォールバックとして使うため、手動で切り替えます。今は GUI のメニューと帯の［解除］から切り替えます（トレイは未実装）。`0xD2` はファーム側の形式が未確定なので、今は送らず HID を閉じるだけです。
+Vial 公式アプリをフォールバックとして使うため、手動で切り替えます。今は GUI のメニューと帯の［解除］、トレイのメニューから切り替えます。`0xD2` はファーム側の形式が未確定なので、今は送らず HID を閉じるだけです。
 
 | 状態 | 動作 |
 | --- | --- |

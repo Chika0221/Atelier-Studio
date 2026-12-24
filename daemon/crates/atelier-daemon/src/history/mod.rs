@@ -352,6 +352,13 @@ impl HistoryService {
         self.keyboards.get(uid).map_or(0, |h| h.cursor)
     }
 
+    /// 戻せる変更があるか（トレイの表示用。実機との照合はしない）。
+    pub fn can_undo(&self, uid: &str) -> bool {
+        self.keyboards
+            .get(uid)
+            .is_some_and(|h| h.prev_position().is_some())
+    }
+
     /// 外部変更の取り込み。変えたら `true`（呼び出し側が §5.8 を送る）。
     pub fn import(&mut self, uid: &str, actual: &KeymapState) -> bool {
         let r = self.keyboard_mut(uid).reconcile(actual, now);
