@@ -1817,6 +1817,7 @@ class Pending {
     required this.changedCount,
     required this.changes,
     required this.findings,
+    this.macro,
   });
   final String id;
   final String at;
@@ -1832,6 +1833,9 @@ class Pending {
   final int changedCount;
   final List<KeyDiff> changes;
   final List<Finding> findings;
+
+  /// マクロの承認待ちのときだけ（§4.35）。
+  final MacroReview? macro;
 
   /// 変わるキーの位置→新しい値（配列図に重ねる用）。
   Map<(int, int, int), int> get proposed => {for (final c in changes) (c.layer, c.row, c.col): c.after};
@@ -1849,6 +1853,7 @@ class Pending {
     changedCount: j['changed_count'] as int,
     changes: [for (final c in j['changes'] as List) KeyDiff.fromJson(_map(c))],
     findings: [for (final f in j['findings'] as List) Finding.fromJson(_map(f))],
+    macro: j['macro'] is Map ? MacroReview.fromJson(_map(j['macro'])) : null,
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -1863,6 +1868,71 @@ class Pending {
     'changed_count': changedCount,
     'changes': [for (final c in changes) c.toJson()],
     'findings': [for (final f in findings) f.toJson()],
+    if (macro != null) 'macro': macro!.toJson(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 承認を待つマクロの要求（§4.35〜§4.37。GUI が使うのは MacroReview と approval.approve_macro）
+// ---------------------------------------------------------------------------
+
+/// MacroReview の `kind`。
+abstract final class MacroReviewKind {
+  static const save = 'save';
+  static const delete = 'delete';
+  static const test = 'test';
+}
+
+/// §4.35 MacroReview（承認画面に出す内容の全部）。
+class MacroReview {
+  const MacroReview({
+    required this.kind,
+    required this.id,
+    required this.name,
+    this.before,
+    this.after,
+    this.actions = const [],
+    this.macros = const [],
+    this.usedBy = const [],
+    required this.digest,
+  });
+  final String kind;
+  final String id;
+  final String name;
+
+  /// 今のファイルの全文（新規は無し。`test` はこれが実行する内容）。
+  final String? before;
+
+  /// 書く全文（`save` だけ）。
+  final String? after;
+  final List<ActionDetail> actions;
+  final List<CalledMacro> macros;
+  final List<String> usedBy;
+
+  /// 表示した内容のハッシュ。承認するときに返す。
+  final String digest;
+
+  factory MacroReview.fromJson(Map<String, Object?> j) => MacroReview(
+    kind: j['kind'] as String,
+    id: j['id'] as String,
+    name: j['name'] as String,
+    before: j['before'] as String?,
+    after: j['after'] as String?,
+    actions: [for (final a in j['actions'] as List) ActionDetail.fromJson(_map(a))],
+    macros: [for (final m in j['macros'] as List) CalledMacro.fromJson(_map(m))],
+    usedBy: (j['used_by'] as List).cast<String>(),
+    digest: j['digest'] as String,
+  );
+  Map<String, Object?> toJson() => {
+    'kind': kind,
+    'id': id,
+    'name': name,
+    if (before != null) 'before': before,
+    if (after != null) 'after': after,
+    'actions': [for (final a in actions) a.toJson()],
+    'macros': [for (final m in macros) m.toJson()],
+    'used_by': usedBy,
+    'digest': digest,
   };
 }
 
@@ -2194,6 +2264,11 @@ abstract final class IpcMethods {
   static const audioList = 'audio.list';
   static const audioSetVolume = 'audio.set_volume';
   static const audioSetMute = 'audio.set_mute';
+
+  // 承認を待つマクロの要求（§4.35〜§4.37）
+  static const macroRequestApply = 'macro.request_apply';
+  static const macroRequestTest = 'macro.request_test';
+  static const approvalApproveMacro = 'approval.approve_macro';
 }
 
 // ---------------------------------------------------------------------------

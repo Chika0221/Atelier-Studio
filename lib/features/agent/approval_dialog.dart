@@ -11,6 +11,7 @@ import '../keymap/keymap_draft.dart';
 import '../keymap/keymap_history.dart';
 import '../keymap/widgets/keyboard_view.dart';
 import 'agent_controller.dart';
+import 'macro_review_view.dart';
 
 /// AI（CLI・エージェント）の書き込みの承認ダイアログを開く（上位仕様 7.7）。タイトルバーの承認待ち件数から。
 ///
@@ -92,6 +93,7 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
     final size = MediaQuery.sizeOf(context);
     final index = all.indexOf(item);
     final remaining = item.remainingSecs(_now);
+    final macro = p.macro;
     final base = ref.watch(keymapControllerProvider.select((s) => s.draft?.base));
     final table = KeycodeTable(base?.keycodeVersion ?? 6);
     final blocked = p.findings.any((f) => f.blocking);
@@ -103,14 +105,23 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
         if (c.layer == layer) c,
     ];
     final keys = {for (final c in inLayer) (row: c.row, col: c.col)};
+    final who = p.source == HistorySource.agent ? 'AI' : 'CLI';
+    final (question, approveLabel) = switch (macro?.kind) {
+      null => ('AI の変更を承認しますか？', '承認して書き込む'),
+      MacroReviewKind.save => ('$who のマクロの保存を承認しますか？', '承認して保存'),
+      MacroReviewKind.delete => ('$who のマクロの削除を承認しますか？', '承認して削除'),
+      _ => ('$who のマクロの実行を承認しますか？', '承認して実行'),
+    };
 
     return AlertDialog(
       icon: const Icon(Icons.smart_toy_rounded),
-      title: Text(all.length > 1 ? 'AI の変更を承認しますか？（${index + 1} / ${all.length}）' : 'AI の変更を承認しますか？'),
+      title: Text(all.length > 1 ? '$question（${index + 1} / ${all.length}）' : question),
       content: SizedBox(
         width: (size.width * 0.7).clamp(320, 760),
         height: (size.height * 0.62).clamp(260, 620),
         child: SingleChildScrollView(
+          // 次の承認待ちに移ったら、先頭から読めるようにする
+          key: ValueKey(p.id),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -123,7 +134,10 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
                     avatar: const Icon(Icons.terminal_rounded, size: 18),
                     label: Text('呼び出し元: ${historySourceLabel(p.source)}'),
                   ),
-                  Text('${p.changedCount} キー・${p.summary}', style: text.bodyMedium),
+                  Text(
+                    macro == null ? '${p.changedCount} キー・${p.summary}' : visibleText(p.summary),
+                    style: text.bodyMedium,
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -144,7 +158,7 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
                 for (final f in p.findings) _FindingRow(finding: f),
               ],
               const SizedBox(height: 12),
-              Text('変更点', style: text.titleSmall),
+              if (macro != null) MacroReviewView(review: macro) else Text('変更点', style: text.titleSmall),
               if (layers.length > 1)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -201,7 +215,7 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
         TextButton(onPressed: _busy ? null : () => _resolve(item, approve: false), child: const Text('却下')),
         FilledButton(
           onPressed: _busy || blocked || remaining == 0 ? null : () => _resolve(item, approve: true),
-          child: const Text('承認して書き込む'),
+          child: Text(approveLabel),
         ),
       ],
     );

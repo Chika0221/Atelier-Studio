@@ -17,6 +17,10 @@ class AgentRepository {
   Future<ApprovalResolved> approve(String id) async =>
       ApprovalResolved.fromJson(await _call(IpcMethods.approvalApprove, {'id': id}));
 
+  /// マクロの承認。`digest` は画面に表示した内容のもの（§4.37）。
+  Future<ApprovalResolved> approveMacro(String id, String digest) async =>
+      ApprovalResolved.fromJson(await _call(IpcMethods.approvalApproveMacro, {'id': id, 'digest': digest}));
+
   Future<ApprovalResolved> reject(String id) async =>
       ApprovalResolved.fromJson(await _call(IpcMethods.approvalReject, {'id': id}));
 
