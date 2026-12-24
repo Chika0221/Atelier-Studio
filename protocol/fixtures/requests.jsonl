@@ -40,3 +40,6 @@
 {"id":500,"method":"action.create","params":{"id":"hello","name":"あいさつ","description":"通知を出す"}}
 {"id":112,"method":"macro.plan","params":{"op":"create","macro":{"id":"morning","name":"朝の準備","actions":[{"type":"open_url","url":"https://example.com/today"},{"type":"paste_text","text":"{date} {time} {{memo}} {clipboard}","expand":true},{"type":"media","command":"play_pause"},{"type":"call_macro","macro":"polite"}]}}}
 {"id":113,"method":"macro.plan","params":{"op":"delete","id":"polite","base_revision":"9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f1e"}}
+{"id":600,"method":"audio.list","params":{}}
+{"id":601,"method":"audio.set_volume","params":{"id":"firefox","volume":40}}
+{"id":602,"method":"audio.set_mute","params":{"id":"firefox","muted":true}}

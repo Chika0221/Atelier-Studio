@@ -208,7 +208,7 @@ void main() {
     await _expectEnabled(tester, 'menu-edit', {'menu-undo': false, 'menu-redo': false});
     await _expectEnabled(tester, 'menu-view', {'menu-history': false});
 
-    for (final page in ['menu-page-2', 'menu-page-3']) {
+    for (final page in ['menu-page-2', 'menu-page-3', 'menu-page-4']) {
       await chooseMenu(tester, 'menu-view', page);
       await _expectEnabled(tester, 'menu-file', {
         'menu-apply': false,
@@ -227,7 +227,7 @@ void main() {
     await _pump(tester);
     final panel = find.byKey(const ValueKey('keymap-right'));
     await openMenu(tester, 'menu-view');
-    expect([for (var i = 0; i < 4; i++) _checked(tester, 'menu-page-$i')], [true, false, false, false]);
+    expect([for (var i = 0; i < 5; i++) _checked(tester, 'menu-page-$i')], [true, false, false, false, false]);
     expect(_checked(tester, 'menu-history'), isFalse);
     await closeMenu(tester, 'menu-view');
 
@@ -242,7 +242,7 @@ void main() {
     await chooseMenu(tester, 'menu-view', 'menu-history');
     await chooseMenu(tester, 'menu-view', 'menu-page-2');
     await openMenu(tester, 'menu-view');
-    expect([for (var i = 0; i < 4; i++) _checked(tester, 'menu-page-$i')], [false, false, true, false]);
+    expect([for (var i = 0; i < 5; i++) _checked(tester, 'menu-page-$i')], [false, false, true, false, false]);
     await closeMenu(tester, 'menu-view');
     await chooseMenu(tester, 'menu-view', 'menu-page-0');
     expect(panel, findsNothing);
@@ -304,7 +304,7 @@ void main() {
     // ウィンドウの中央
     expect(tester.getCenter(_title).dx, closeTo(640, 1));
 
-    for (final page in ['menu-page-1', 'menu-page-2', 'menu-page-3']) {
+    for (final page in ['menu-page-1', 'menu-page-2', 'menu-page-3', 'menu-page-4']) {
       await chooseMenu(tester, 'menu-view', page);
       expect(_inTitle('Test Board'), findsOneWidget);
       expect(_inTitle('未適用 2'), findsOneWidget);

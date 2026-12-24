@@ -17,3 +17,5 @@
 {"event":"approval.resolved","data":{"id":"p2","outcome":"failed","message":"呼び出し元の CLI が切れました"}}
 {"event":"history.changed","data":{"keyboard_uid":"1122334455667788","cursor":4,"source":"agent","entry_id":4,"changed_count":1}}
 {"event":"action.changed","data":{"id":"hello","status":"unapproved","message":"ひな形を作りました。編集して承認が必要です"}}
+{"event":"audio.changed","data":{"apps":[{"id":"firefox","name":"Firefox","volume":40,"muted":false,"streams":2}]}}
+{"event":"audio.changed","data":{"apps":[],"error":{"code":"execution_failed","message":"pactl が失敗しました（音声サーバーに繋がりません）"}}}

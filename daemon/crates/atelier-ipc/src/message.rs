@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 pub use crate::agent::*;
+pub use crate::audio::*;
 pub use crate::bundle::*;
 pub use crate::history::*;
 pub use crate::macros::*;
@@ -413,6 +414,10 @@ pub const METHOD_BUNDLE_EXPORT: &str = "bundle.export";
 pub const METHOD_BUNDLE_INSPECT: &str = "bundle.inspect";
 pub const METHOD_BUNDLE_IMPORT: &str = "bundle.import";
 pub const METHOD_ACTION_CREATE: &str = "action.create";
+// アプリ別音量（§4.32〜§4.34）
+pub const METHOD_AUDIO_LIST: &str = "audio.list";
+pub const METHOD_AUDIO_SET_VOLUME: &str = "audio.set_volume";
+pub const METHOD_AUDIO_SET_MUTE: &str = "audio.set_mute";
 
 /// 要求（§4）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,6 +454,10 @@ pub enum Request {
     BundleInspect(BundlePackParams),
     BundleImport(BundleImportParams),
     ActionCreate(ActionCreateParams),
+    // アプリ別音量
+    AudioList,
+    AudioSetVolume(AudioSetVolumeParams),
+    AudioSetMute(AudioSetMuteParams),
 }
 
 impl Request {
@@ -486,6 +495,9 @@ impl Request {
             Self::BundleInspect(_) => METHOD_BUNDLE_INSPECT,
             Self::BundleImport(_) => METHOD_BUNDLE_IMPORT,
             Self::ActionCreate(_) => METHOD_ACTION_CREATE,
+            Self::AudioList => METHOD_AUDIO_LIST,
+            Self::AudioSetVolume(_) => METHOD_AUDIO_SET_VOLUME,
+            Self::AudioSetMute(_) => METHOD_AUDIO_SET_MUTE,
         }
     }
 
@@ -509,6 +521,8 @@ impl Request {
             Self::BundleInspect(p) => serde_json::to_value(p).expect("serialize"),
             Self::BundleImport(p) => serde_json::to_value(p).expect("serialize"),
             Self::ActionCreate(p) => serde_json::to_value(p).expect("serialize"),
+            Self::AudioSetVolume(p) => serde_json::to_value(p).expect("serialize"),
+            Self::AudioSetMute(p) => serde_json::to_value(p).expect("serialize"),
             _ => Value::Object(Map::new()),
         }
     }
@@ -552,6 +566,9 @@ impl Request {
             METHOD_BUNDLE_INSPECT => Self::BundleInspect(parse(params)?),
             METHOD_BUNDLE_IMPORT => Self::BundleImport(parse(params)?),
             METHOD_ACTION_CREATE => Self::ActionCreate(parse(params)?),
+            METHOD_AUDIO_LIST => Self::AudioList,
+            METHOD_AUDIO_SET_VOLUME => Self::AudioSetVolume(parse(params)?),
+            METHOD_AUDIO_SET_MUTE => Self::AudioSetMute(parse(params)?),
             other => {
                 return Err(ErrorBody::new(
                     ErrorCode::UnknownMethod,
@@ -692,6 +709,8 @@ pub enum Event {
     ApprovalCreated(PendingDto),
     #[serde(rename = "approval.resolved")]
     ApprovalResolved(ApprovalResolved),
+    #[serde(rename = "audio.changed")]
+    AudioChanged(AudioState),
 }
 
 impl Event {

@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::app::App;
 
 mod agent_tests;
+mod audio_tests;
 mod tray_tests;
 mod vial_mode_tests;
 

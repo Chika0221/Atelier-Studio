@@ -6,16 +6,21 @@
 //! - Linux: [`linux::LinuxPlatform`]（`/dev/uinput`・`wl-copy` / `wl-paste`・`notify-send`・`sh`）
 //! - それ以外（Windows など）: [`UnsupportedPlatform`]（すべて `Unsupported` を返す仮実装）
 //! - テスト: [`fake::FakePlatform`]（呼ばれた順に記録するだけ。デスクトップには何も入力しない）
+//!
+//! アプリ別音量は別の trait [`audio::AudioBackend`]（マクロと違うスレッドで使うため）。
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use atelier_core::macros::MediaCommand;
 
+pub mod audio;
 #[cfg(test)]
 pub mod fake;
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "linux")]
+pub mod linux_audio;
 #[cfg(unix)]
 pub mod process;
 

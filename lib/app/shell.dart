@@ -13,6 +13,7 @@ import '../features/agent/audit_page.dart';
 import '../features/agent/chat/chat_controller.dart';
 import '../features/agent/chat/chat_layout.dart';
 import '../features/agent/widgets/agent_widgets.dart';
+import '../features/audio/audio_page.dart';
 import '../features/home/vial_mode.dart';
 import '../features/keymap/draft_dialogs.dart';
 import '../features/keymap/keymap_controller.dart';
@@ -40,7 +41,7 @@ class Shell extends ConsumerStatefulWidget {
 class _ShellState extends ConsumerState<Shell> {
   int _index = 0;
 
-  static const _pages = <Widget>[KeymapPage(), MacrosPage(), DiagnosticsPage(), AuditPage()];
+  static const _pages = <Widget>[KeymapPage(), MacrosPage(), AudioPage(), DiagnosticsPage(), AuditPage()];
 
   /// キーマップ画面の位置（［元に戻す］で開く先）。
   static const _keymapIndex = 0;
@@ -247,6 +248,11 @@ class _ShellState extends ConsumerState<Shell> {
                           icon: Icon(Icons.bolt_outlined),
                           selectedIcon: Icon(Icons.bolt_rounded),
                           label: Text('マクロ'),
+                        ),
+                        NavigationRailDestination(
+                          icon: Icon(Icons.volume_up_outlined),
+                          selectedIcon: Icon(Icons.volume_up_rounded),
+                          label: Text('音量'),
                         ),
                         NavigationRailDestination(
                           icon: Icon(Icons.monitor_heart_outlined),

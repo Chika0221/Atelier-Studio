@@ -6,6 +6,8 @@
 //! 3. トレイのスレッドを起動する（[`tray`]）
 //! 4. このスレッドで状態機械（[`app::App`]）を回す。HID を開くのはこのスレッドだけ
 //!
+//! アプリ別音量の `pactl` は、状態機械を止めないように専用のスレッドで動かす（[`audio`]）。
+//!
 //! `ATELIER_FAKE_KEYBOARD=1` を付けると、実機の代わりに仮想キーボードを使う（[`virtual_keyboard`]）。
 //!
 //! ログは `RUST_LOG=debug` などで細かくできる（既定は info）。
@@ -15,6 +17,7 @@
 
 mod app;
 mod approval;
+mod audio;
 mod audit;
 mod diagnostics;
 mod guardrail;
@@ -100,10 +103,14 @@ fn run() -> Result<(), String> {
     let macros = macros::MacroService::new(dir.clone(), platform::default_adapter(), broadcaster.clone());
     // 適用済みの履歴（ipc.md §4.17〜）。ファイルは設定ディレクトリの history.json
     let history = history::HistoryService::load(dir.clone());
+    // アプリ別音量（ipc.md §4.32〜）。専用のスレッドを起動する
+    let audio = audio::AudioService::start(platform::audio::default_backend(), broadcaster.clone())
+        .map_err(|e| format!("音声用のスレッドを起動できません: {e}"))?;
     // 監査ログ（ipc.md §4.27）。ファイルは設定ディレクトリの audit.jsonl
     let mut app = app::App::new(backend, broadcaster)
         .with_macros(macros)
         .with_history(history)
+        .with_audio(audio)
         .with_audit(audit::AuditLog::new(dir.clone()))
         .with_notifier(notify::default_notifier())
         .with_launcher(Box::new(gui_launcher::ProcessLauncher::beside_current_exe()));
