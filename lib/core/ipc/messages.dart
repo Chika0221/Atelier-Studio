@@ -2031,6 +2031,7 @@ sealed class IpcEvent {
       HistoryChangedEvent.eventName => HistoryChangedEvent(HistoryChanged.fromJson(data)),
       ApprovalCreatedEvent.eventName => ApprovalCreatedEvent(Pending.fromJson(data)),
       ApprovalResolvedEvent.eventName => ApprovalResolvedEvent(ApprovalResolved.fromJson(data)),
+      AudioChangedEvent.eventName => AudioChangedEvent(AudioState.fromJson(data)),
       _ => UnknownEvent(name, data),
     };
   }
@@ -2189,4 +2190,75 @@ abstract final class IpcMethods {
   static const bundleInspect = 'bundle.inspect';
   static const bundleImport = 'bundle.import';
   static const actionCreate = 'action.create';
+  // アプリ別音量（§4.32〜§4.34）
+  static const audioList = 'audio.list';
+  static const audioSetVolume = 'audio.set_volume';
+  static const audioSetMute = 'audio.set_mute';
+}
+
+// ---------------------------------------------------------------------------
+// アプリ別音量（§4.32〜§4.34・§5.11）
+// ---------------------------------------------------------------------------
+
+/// 再生中のアプリ1つ。同じアプリの複数の再生はまとめてある。
+class AudioApp {
+  const AudioApp({
+    required this.id,
+    required this.name,
+    required this.volume,
+    required this.muted,
+    required this.streams,
+  });
+
+  /// OS に依存しない論理名。
+  final String id;
+  final String name;
+
+  /// 音量の %（100 を超えることがある）。
+  final int volume;
+  final bool muted;
+
+  /// まとめた再生の数。
+  final int streams;
+
+  AudioApp copyWith({int? volume, bool? muted}) =>
+      AudioApp(id: id, name: name, volume: volume ?? this.volume, muted: muted ?? this.muted, streams: streams);
+
+  factory AudioApp.fromJson(Map<String, Object?> j) => AudioApp(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    volume: j['volume'] as int,
+    muted: j['muted'] as bool,
+    streams: j['streams'] as int,
+  );
+  Map<String, Object?> toJson() => {'id': id, 'name': name, 'volume': volume, 'muted': muted, 'streams': streams};
+}
+
+/// `audio.list` の result と `audio.changed` の data。
+class AudioState {
+  const AudioState({required this.apps, this.error});
+  final List<AudioApp> apps;
+
+  /// 一覧を読めなかった理由（イベントだけ）。
+  final IpcError? error;
+
+  factory AudioState.fromJson(Map<String, Object?> j) => AudioState(
+    apps: [for (final a in j['apps'] as List) AudioApp.fromJson(_map(a))],
+    error: j['error'] is Map ? IpcError.fromJson(_map(j['error'])) : null,
+  );
+  Map<String, Object?> toJson() => {
+    'apps': [for (final a in apps) a.toJson()],
+    if (error != null) 'error': error!.toJson(),
+  };
+}
+
+/// §5.11
+class AudioChangedEvent extends IpcEvent {
+  const AudioChangedEvent(this.state);
+  static const eventName = 'audio.changed';
+  final AudioState state;
+  @override
+  String get name => eventName;
+  @override
+  Map<String, Object?> get data => state.toJson();
 }

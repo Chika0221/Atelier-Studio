@@ -107,6 +107,8 @@ void main() {
         IpcMethods.bundleInspect => BundleInspectResult.fromJson(result).toJson(),
         IpcMethods.bundleImport => BundleImportResult.fromJson(result).toJson(),
         IpcMethods.actionCreate => ActionCreateResult.fromJson(result).toJson(),
+        IpcMethods.audioList => AudioState.fromJson(result).toJson(),
+        IpcMethods.audioSetVolume || IpcMethods.audioSetMute => AudioApp.fromJson(result).toJson(),
         final m => fail('id ${resp.id} の要求（$m）が requests.jsonl にありません'),
       };
       expect(_deepEq(_reencode(typed), result), isTrue, reason: '$line');

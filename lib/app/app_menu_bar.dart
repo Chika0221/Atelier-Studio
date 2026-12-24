@@ -24,12 +24,12 @@ import '../features/macros/macros_controller.dart';
 class AppMenuBar extends ConsumerWidget {
   const AppMenuBar({super.key, required this.pageIndex, required this.onSelectPage, required this.onExit});
 
-  /// NavigationRail と同じ順（キーマップ・マクロ・診断・監査ログ）。
+  /// NavigationRail と同じ順（キーマップ・マクロ・音量・診断・監査ログ）。
   final int pageIndex;
   final ValueChanged<int> onSelectPage;
   final VoidCallback onExit;
 
-  static const _pageNames = ['キーマップ', 'マクロ', '診断', '監査ログ'];
+  static const _pageNames = ['キーマップ', 'マクロ', '音量', '診断', '監査ログ'];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
