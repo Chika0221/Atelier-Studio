@@ -6,10 +6,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/ipc/messages.dart';
 import '../data/daemon_connection.dart';
+import '../data/keyboard_repository.dart';
 import '../features/agent/agent_controller.dart';
 import '../features/agent/approval_dialog.dart';
 import '../features/agent/chat/chat_controller.dart';
-import '../features/home/connection_status.dart';
+import '../features/home/vial_mode.dart';
 import '../features/keymap/draft_dialogs.dart';
 import '../features/keymap/keymap_controller.dart';
 import '../features/keymap/keymap_panel.dart';
@@ -39,7 +40,7 @@ class AppMenuBar extends ConsumerWidget {
     final pending = ref.watch(agentControllerProvider.select((s) => s.pending.length));
 
     // キーマップ画面の操作（キーボードが使えないときは、画面と同じく出来ない）
-    final keyboardReady = onKeymap && ref.watch(keyboardReadyProvider);
+    final keyboardReady = onKeymap && ref.watch(keymapShownProvider);
     final keymap = keyboardReady ? ref.watch(keymapControllerProvider) : null;
     final keymapCtrl = keyboardReady ? ref.read(keymapControllerProvider.notifier) : null;
     final panel = keyboardReady ? ref.watch(keymapPanelProvider) : null;
@@ -48,6 +49,11 @@ class AppMenuBar extends ConsumerWidget {
     final historyEnabled = loaded != null && !chatOpen;
     final historyShown =
         historyEnabled && panel!.historyVisible(hasSelection: loaded.selected != null, chatOpen: chatOpen);
+
+    final daemonReady =
+        ref.watch(daemonConnectionProvider.select((s) => s.phase == DaemonPhase.connected)) &&
+        ref.watch(keyboardStatusProvider) != null;
+    final vialMode = ref.watch(keyboardStatusProvider.select((s) => s?.state == KeyboardState.closedByVialMode));
 
     // マクロ画面の操作（デーモンに繋がっている間だけ）
     final macrosReady = onMacros && ref.watch(daemonConnectionProvider.select((s) => s.phase == DaemonPhase.connected));
@@ -121,6 +127,12 @@ class AppMenuBar extends ConsumerWidget {
           ),
           divider,
           item('menu-reload', onKeymap ? 'キーボードから読み直す' : '読み直す', reload),
+          item(
+            'menu-vial-mode',
+            vialMode ? 'Vialモードを解除' : 'Vialモードに切り替える',
+            daemonReady ? () => unawaited(setVialMode(context, ref, !vialMode)) : null,
+            tooltip: 'Vial アプリを使う間、デーモンがキーボードを手放します',
+          ),
           divider,
           item(
             'bundle-import',

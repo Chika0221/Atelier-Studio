@@ -98,9 +98,12 @@ final keyboardReadyProvider = Provider<bool>(
 
 /// デーモン・キーボードの状態を見て、繋がっていなければ案内を、繋がっていれば [child] を出す。
 class ConnectionGate extends ConsumerWidget {
-  const ConnectionGate({super.key, required this.child});
+  const ConnectionGate({super.key, required this.child, this.showInVialMode = false});
 
   final Widget child;
+
+  /// Vialモード中も [child] を出すか（最後に読んだ内容を読み取り専用で見せられるとき）。
+  final bool showInVialMode;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -145,6 +148,12 @@ class ConnectionGate extends ConsumerWidget {
     }
     return switch (kb.state) {
       KeyboardState.connected => child,
+      KeyboardState.closedByVialMode when showInVialMode => child,
+      KeyboardState.closedByVialMode => const StatusMessage(
+        icon: Icons.swap_horiz_rounded,
+        title: 'Vialモード中です',
+        message: 'Vial アプリに譲るため、キーボードを手放しています。解除すると読み直します。',
+      ),
       KeyboardState.notFound => StatusMessage(
         icon: Icons.keyboard_alt_outlined,
         shape: MaterialShapes.pill,

@@ -34,11 +34,12 @@ double keymapBottomHeight(double available) => (available * 0.36).clamp(230.0, 3
 /// （履歴の時点を下書きとして開くだけで、書き込みは［適用］まで起きない）。
 ///
 /// 右側に履歴パネル（畳んで置く）。
-class KeymapPage extends StatelessWidget {
+class KeymapPage extends ConsumerWidget {
   const KeymapPage({super.key});
 
   @override
-  Widget build(BuildContext context) => const ConnectionGate(child: _KeymapBody());
+  Widget build(BuildContext context, WidgetRef ref) =>
+      ConnectionGate(showInVialMode: ref.watch(keymapShownProvider), child: const _KeymapBody());
 }
 
 class _KeymapBody extends ConsumerStatefulWidget {
@@ -72,6 +73,9 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     if (st.selected != null || proposal.changes.any((c) => c.layer == st.layer)) return;
     ref.read(keymapControllerProvider.notifier).selectLayer(proposal.changes.first.layer);
   }
+
+  /// 最後に繋がっていたキーボード（Vialモード中の見出しに使う）。
+  KeyboardInfo? _lastKeyboard;
 
   /// 最後にキーを選んでいたときの状態（閉じていく間の見た目に使う）。
   KeymapViewState? _lastEditor;
@@ -197,7 +201,8 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     });
     final st = ref.watch(keymapControllerProvider);
     final ctrl = ref.read(keymapControllerProvider.notifier);
-    final kb = ref.watch(keyboardStatusProvider)?.keyboard;
+    final kb = ref.watch(keyboardStatusProvider)?.keyboard ?? _lastKeyboard;
+    _lastKeyboard = kb;
     final draft = st.draft;
     final data = draft?.base;
 

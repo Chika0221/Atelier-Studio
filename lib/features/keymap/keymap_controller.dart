@@ -6,6 +6,7 @@ import '../../core/ipc/messages.dart';
 import '../../data/daemon_connection.dart';
 import '../../data/keyboard_repository.dart';
 import '../../data/keymap_repository.dart';
+import '../home/connection_status.dart';
 import 'keymap_draft.dart';
 import 'keymap_history.dart';
 
@@ -69,7 +70,7 @@ class KeymapViewState {
   bool get canDiscard => !applying && (draft?.count ?? 0) > 0;
   bool get canUndo => editable && !historyBusy && (draft!.canUndo || historyUndoEntry != null);
   bool get canRedo => editable && !historyBusy && (draft!.canRedo || historyRedoEntry != null);
-  bool get canReload => !loading && !applying;
+  bool get canReload => !loading && !applying && !vialMode;
 
   /// 履歴を辿る起点（開いている時点、無ければ現在地）。
   int? get historyFrom => draft?.historyCursor ?? history?.cursor;
@@ -576,3 +577,12 @@ class KeymapController extends Notifier<KeymapViewState> {
 }
 
 final keymapControllerProvider = NotifierProvider<KeymapController, KeymapViewState>(KeymapController.new);
+
+/// キーマップ画面の中身を出せるか。Vialモード中は、最後に読んだ内容があれば出す（読み取り専用）。
+final keymapShownProvider = Provider<bool>((ref) {
+  if (ref.watch(keyboardReadyProvider)) return true;
+  final vial =
+      ref.watch(daemonConnectionProvider).phase == DaemonPhase.connected &&
+      ref.watch(keyboardStatusProvider)?.state == KeyboardState.closedByVialMode;
+  return vial && ref.watch(keymapControllerProvider.select((s) => s.draft != null));
+});

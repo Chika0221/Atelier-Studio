@@ -21,6 +21,7 @@ class FakeDaemon implements DaemonApi {
 
   KeyboardStatus keyboard;
   KeymapData? keymap;
+  KeyboardStatus? _beforeVial;
   final calls = <(String, Map<String, Object?>)>[];
 
   /// この位置への書き込みだけ読み直しが合わない（途中失敗の再現）。
@@ -146,6 +147,16 @@ class FakeDaemon implements DaemonApi {
     switch (method) {
       case IpcMethods.keyboardGet:
         return keyboard.toJson();
+      case IpcMethods.vialModeSet:
+        final active = params['active'] as bool;
+        if (active) emit(const VialModeChanged(VialMode(active: true)));
+        if (active) _beforeVial = keyboard;
+        keyboard = active
+            ? const KeyboardStatus(state: KeyboardState.closedByVialMode, wireStatus: 'closed_by_vial_mode')
+            : _beforeVial!;
+        emit(KeyboardChanged(keyboard));
+        if (!active) emit(const VialModeChanged(VialMode(active: false)));
+        return VialMode(active: active).toJson();
       case IpcMethods.diagnosticsGet:
         return const Diagnostics(
           hid: Check(status: 'ok'),

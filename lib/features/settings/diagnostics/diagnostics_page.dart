@@ -73,7 +73,10 @@ class _CheckTile extends StatelessWidget {
     icon: icon,
     title: title,
     ok: check.status != 'error',
+    // Vialモードで手放しているのは異常ではないので、エラーの色にしない
+    paused: check.code == 'closed_by_vial_mode',
     detail: switch (check.status) {
+      _ when check.code == 'closed_by_vial_mode' => check.message ?? 'Vialモードのため手放しています',
       'ok' => '問題ありません',
       'not_applicable' => 'この OS では対象外です',
       _ => [check.code, check.message].whereType<String>().join(': '),
@@ -82,11 +85,14 @@ class _CheckTile extends StatelessWidget {
 }
 
 class _Tile extends StatelessWidget {
-  const _Tile({required this.icon, required this.title, required this.ok, required this.detail});
+  const _Tile({required this.icon, required this.title, required this.ok, required this.detail, this.paused = false});
   final IconData icon;
   final String title;
   final bool ok;
   final String detail;
+
+  /// 正常でも異常でもなく、意図して止めている。
+  final bool paused;
 
   @override
   Widget build(BuildContext context) {
@@ -100,16 +106,35 @@ class _Tile extends StatelessWidget {
             width: 48,
             height: 48,
             decoration: BoxDecoration(
-              color: ok ? scheme.primaryContainer : scheme.errorContainer,
+              color: paused
+                  ? scheme.secondaryContainer
+                  : ok
+                  ? scheme.primaryContainer
+                  : scheme.errorContainer,
               borderRadius: AppShapes.large,
             ),
-            child: Icon(icon, color: ok ? scheme.onPrimaryContainer : scheme.onErrorContainer),
+            child: Icon(
+              icon,
+              color: paused
+                  ? scheme.onSecondaryContainer
+                  : ok
+                  ? scheme.onPrimaryContainer
+                  : scheme.onErrorContainer,
+            ),
           ),
           title: Text(title),
           subtitle: SelectableText(detail),
           trailing: Icon(
-            ok ? Icons.check_circle_rounded : Icons.error_rounded,
-            color: ok ? scheme.primary : scheme.error,
+            paused
+                ? Icons.pause_circle_rounded
+                : ok
+                ? Icons.check_circle_rounded
+                : Icons.error_rounded,
+            color: paused
+                ? scheme.secondary
+                : ok
+                ? scheme.primary
+                : scheme.error,
           ),
         ),
       ),
