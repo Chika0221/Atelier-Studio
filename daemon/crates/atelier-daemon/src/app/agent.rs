@@ -118,6 +118,13 @@ impl App {
         }
 
         match request {
+            // アプリ別音量は音声用のスレッドで処理する（app/audio.rs）
+            req @ (Request::AudioList | Request::AudioSetVolume(_) | Request::AudioSetMute(_)) => self
+                .dispatch_audio(
+                    req,
+                    caller,
+                    Box::new(move |outcome| conn.respond(Response { id, outcome })),
+                ),
             // macro.test は実行に時間がかかるので、ここで待たずに実行スレッドへ渡す（ipc.md §4.12）
             Request::MacroTest(p) => self.start_macro_test(
                 p.id,

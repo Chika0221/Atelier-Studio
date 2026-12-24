@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use atelier_core::macros::{MediaCommand, USAGE_C, USAGE_LCTRL, USAGE_V};
+use atelier_ipc::message::ErrorBody;
 
+use super::audio::{AudioBackend, AudioStream, OnChange, WatchGuard};
 use super::{Clipboard, CommandKind, CommandOutput, CommandSpec, LocalTime, PlatformAdapter, PlatformError};
 
 /// 記録した操作。
@@ -145,5 +147,57 @@ impl PlatformAdapter for FakePlatform {
 
     fn sleep(&mut self, d: Duration) {
         self.state().calls.push(Call::Sleep(d));
+    }
+}
+
+/// テスト用の AudioBackend。音は鳴らさず、中の一覧を書き換えるだけ。
+#[derive(Default)]
+pub struct FakeAudioState {
+    pub streams: Vec<AudioStream>,
+    /// 呼ばれた書き込み（`(番号, 内容)`）。
+    pub writes: Vec<(u32, String)>,
+    /// 一覧の失敗。
+    pub error: Option<ErrorBody>,
+    /// 一覧にかける時間。
+    pub delay: Duration,
+    /// 監視の通知口（テストから「外で変わった」を起こす）。
+    pub on_change: Option<OnChange>,
+}
+
+#[derive(Clone, Default)]
+pub struct FakeAudio(pub Arc<Mutex<FakeAudioState>>);
+
+impl FakeAudio {
+    fn edit(&mut self, index: u32, what: String, f: impl FnOnce(&mut AudioStream)) -> Result<(), ErrorBody> {
+        let mut st = self.0.lock().unwrap();
+        st.writes.push((index, what));
+        if let Some(s) = st.streams.iter_mut().find(|s| s.index == index) {
+            f(s);
+        }
+        Ok(())
+    }
+}
+
+impl AudioBackend for FakeAudio {
+    fn streams(&mut self) -> Result<Vec<AudioStream>, ErrorBody> {
+        let delay = self.0.lock().unwrap().delay;
+        std::thread::sleep(delay);
+        let st = self.0.lock().unwrap();
+        match &st.error {
+            Some(e) => Err(e.clone()),
+            None => Ok(st.streams.clone()),
+        }
+    }
+    fn set_volume(&mut self, index: u32, percent: u32) -> Result<(), ErrorBody> {
+        self.edit(index, format!("volume {percent}"), |s| {
+            s.volumes.iter_mut().for_each(|v| *v = percent)
+        })
+    }
+    fn set_mute(&mut self, index: u32, muted: bool) -> Result<(), ErrorBody> {
+        self.edit(index, format!("mute {muted}"), |s| s.muted = muted)
+    }
+    fn watch(&mut self, on_change: OnChange) -> Option<WatchGuard> {
+        self.0.lock().unwrap().on_change = Some(on_change);
+        None
     }
 }

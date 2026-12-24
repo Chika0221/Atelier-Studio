@@ -4,6 +4,7 @@
 //! 両方のテストが読んで、往復変換できることを確かめる。
 
 pub mod agent;
+pub mod audio;
 pub mod auth;
 pub mod bundle;
 pub mod history;

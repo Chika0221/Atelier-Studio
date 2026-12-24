@@ -10,6 +10,7 @@
 //! トレイは別スレッドで動き（[`crate::tray`]）、操作は IPC の要求と同じチャネル（[`AppMessage`]）で届く。
 
 mod agent;
+mod audio;
 mod tray;
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -24,6 +25,7 @@ use atelier_ipc::server::{Broadcaster, Incoming};
 use serde_json::Value;
 
 use crate::approval::ApprovalQueue;
+use crate::audio::AudioService;
 use crate::audit::AuditLog;
 use crate::diagnostics;
 use crate::gui_launcher::{GuiLauncher, NoLauncher};
@@ -72,6 +74,8 @@ pub struct App {
     approvals: ApprovalQueue,
     /// 承認待ちのデスクトップ通知。
     notifier: Box<dyn Notifier>,
+    /// アプリ別音量（ipc.md §4.32〜§4.34）。無ければ `audio.*` は `internal` を返す。
+    audio: Option<AudioService>,
     /// トレイに状態を渡す口。無ければトレイなしで動く。
     tray: Option<TraySink>,
     /// トレイに最後に渡した状態（変わったときだけ渡すため）。
@@ -98,6 +102,7 @@ impl App {
             audit: None,
             approvals: ApprovalQueue::default(),
             notifier: Box::new(NoNotify),
+            audio: None,
             tray: None,
             tray_published: None,
             launcher: Box::new(NoLauncher),
@@ -113,6 +118,12 @@ impl App {
     /// 承認待ちの通知先を差し替える（既定は何もしない。main が `notify-send` を渡す）。
     pub fn with_notifier(mut self, notifier: Box<dyn Notifier>) -> Self {
         self.notifier = notifier;
+        self
+    }
+
+    /// アプリ別音量の処理を持たせる（main で音声用のスレッドを起動して渡す）。
+    pub fn with_audio(mut self, audio: AudioService) -> Self {
+        self.audio = Some(audio);
         self
     }
 
@@ -408,6 +419,10 @@ impl App {
                 ErrorCode::Internal,
                 "hello は IPC サーバーが処理します",
             )),
+            // 音声用のスレッドで処理して後から応答するので、`dispatch` で受ける
+            Request::AudioList | Request::AudioSetVolume(_) | Request::AudioSetMute(_) => Err(
+                ErrorBody::new(ErrorCode::Internal, "audio.* は dispatch で受けます"),
+            ),
             Request::DiagnosticsGet => to_value(&diagnostics::collect(&self.status)),
             Request::VialModeGet => to_value(&VialMode {
                 active: self.vial_mode,

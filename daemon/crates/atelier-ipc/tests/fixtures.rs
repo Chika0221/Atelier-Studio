@@ -94,6 +94,8 @@ fn responses_round_trip_and_match_request_types() {
                     METHOD_BUNDLE_INSPECT => typed_round_trip::<BundleInspectResult>(result),
                     METHOD_BUNDLE_IMPORT => typed_round_trip::<BundleImportResult>(result),
                     METHOD_ACTION_CREATE => typed_round_trip::<ActionCreateResult>(result),
+                    METHOD_AUDIO_LIST => typed_round_trip::<AudioState>(result),
+                    METHOD_AUDIO_SET_VOLUME | METHOD_AUDIO_SET_MUTE => typed_round_trip::<AudioApp>(result),
                     other => panic!("未知の method: {other}"),
                 }
             }
