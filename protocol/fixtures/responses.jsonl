@@ -96,3 +96,7 @@
 {"id":601,"error":{"code":"permission_denied","message":"音量の変更は設定 GUI からだけ行えます"}}
 {"id":602,"result":{"id":"firefox","name":"Firefox","volume":80,"muted":true,"streams":2}}
 {"id":602,"error":{"code":"not_found","message":"再生中のアプリ firefox がありません"}}
+{"id":700,"result":{"op":"create","id":"hello","revision":"9f2c4e0b7d1a3f5e6c8b0a2d4f6e8c0a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f1e"}}
+{"id":701,"result":{"id":"hello","duration_ms":12}}
+{"id":702,"result":{"id":"p4","outcome":"approved"}}
+{"id":701,"error":{"code":"conflict","message":"承認待ちの間に内容が変わりました"}}

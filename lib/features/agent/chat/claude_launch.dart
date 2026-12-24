@@ -37,7 +37,8 @@ const agentClaudeMd = '''
 このフォルダは、Atelier Studio のキーボードを操作するための場所です。
 
 - 最初に `atelier guide` を実行して読み、その内容に従ってください。
-- キーマップの変更は `atelier` CLI で行います。変更は、アプリの承認ダイアログで人が承認してから書き込まれます。
+- キーマップとマクロの変更は `atelier` CLI で行います。変更は、アプリの承認ダイアログで人が承認してから書き込まれます。
+- マクロの実行（`atelier macro test`）も、承認してから実行されます。
 - キーボードの操作に関係のない作業はしないでください。
 ''';
 
@@ -54,9 +55,9 @@ const agentSettingsJson = '''
 
 /// システムプロンプトに足す文。
 const chatSystemPrompt =
-    'あなたは Atelier Studio（キーボード設定アプリ）の中のチャットで、キーマップの変更を手伝います。'
+    'あなたは Atelier Studio（キーボード設定アプリ）の中のチャットで、キーマップとマクロの変更を手伝います。'
     '使えるのは `atelier` コマンドだけで、ファイルを読み書きするツールはありません。'
-    "YAML を渡すときは `atelier keymap diff /dev/stdin <<'EOF'` のようにヒアドキュメントを使ってください。"
+    "YAML を渡すときは `atelier keymap diff /dev/stdin <<'EOF'` のようにヒアドキュメントを使ってください（マクロは `atelier macro diff`）。"
     '返事は短い日本語で。';
 
 /// 確認なしで通ってしまう読み取り専用コマンド。`atelier` だけにするために断る。

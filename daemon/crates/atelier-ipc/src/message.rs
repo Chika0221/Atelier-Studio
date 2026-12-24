@@ -12,6 +12,7 @@ pub use crate::agent::*;
 pub use crate::audio::*;
 pub use crate::bundle::*;
 pub use crate::history::*;
+pub use crate::macro_approval::*;
 pub use crate::macros::*;
 
 // ---------------------------------------------------------------------------
@@ -418,6 +419,10 @@ pub const METHOD_ACTION_CREATE: &str = "action.create";
 pub const METHOD_AUDIO_LIST: &str = "audio.list";
 pub const METHOD_AUDIO_SET_VOLUME: &str = "audio.set_volume";
 pub const METHOD_AUDIO_SET_MUTE: &str = "audio.set_mute";
+// 承認を待つマクロの要求（§4.35〜§4.37）
+pub const METHOD_MACRO_REQUEST_APPLY: &str = "macro.request_apply";
+pub const METHOD_MACRO_REQUEST_TEST: &str = "macro.request_test";
+pub const METHOD_APPROVAL_APPROVE_MACRO: &str = "approval.approve_macro";
 
 /// 要求（§4）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -458,6 +463,10 @@ pub enum Request {
     AudioList,
     AudioSetVolume(AudioSetVolumeParams),
     AudioSetMute(AudioSetMuteParams),
+    // 承認を待つマクロの要求（§4.35〜§4.37）
+    MacroRequestApply(MacroRequestApplyParams),
+    MacroRequestTest(MacroRequestTestParams),
+    ApprovalApproveMacro(ApproveMacroParams),
 }
 
 impl Request {
@@ -498,6 +507,9 @@ impl Request {
             Self::AudioList => METHOD_AUDIO_LIST,
             Self::AudioSetVolume(_) => METHOD_AUDIO_SET_VOLUME,
             Self::AudioSetMute(_) => METHOD_AUDIO_SET_MUTE,
+            Self::MacroRequestApply(_) => METHOD_MACRO_REQUEST_APPLY,
+            Self::MacroRequestTest(_) => METHOD_MACRO_REQUEST_TEST,
+            Self::ApprovalApproveMacro(_) => METHOD_APPROVAL_APPROVE_MACRO,
         }
     }
 
@@ -523,6 +535,9 @@ impl Request {
             Self::ActionCreate(p) => serde_json::to_value(p).expect("serialize"),
             Self::AudioSetVolume(p) => serde_json::to_value(p).expect("serialize"),
             Self::AudioSetMute(p) => serde_json::to_value(p).expect("serialize"),
+            Self::MacroRequestApply(p) => serde_json::to_value(p).expect("serialize"),
+            Self::MacroRequestTest(p) => serde_json::to_value(p).expect("serialize"),
+            Self::ApprovalApproveMacro(p) => serde_json::to_value(p).expect("serialize"),
             _ => Value::Object(Map::new()),
         }
     }
@@ -569,6 +584,9 @@ impl Request {
             METHOD_AUDIO_LIST => Self::AudioList,
             METHOD_AUDIO_SET_VOLUME => Self::AudioSetVolume(parse(params)?),
             METHOD_AUDIO_SET_MUTE => Self::AudioSetMute(parse(params)?),
+            METHOD_MACRO_REQUEST_APPLY => Self::MacroRequestApply(parse(params)?),
+            METHOD_MACRO_REQUEST_TEST => Self::MacroRequestTest(parse(params)?),
+            METHOD_APPROVAL_APPROVE_MACRO => Self::ApprovalApproveMacro(parse(params)?),
             other => {
                 return Err(ErrorBody::new(
                     ErrorCode::UnknownMethod,

@@ -1,6 +1,7 @@
 // AI（CLI・エージェント）連携の GUI: 承認待ち件数 → 承認ダイアログ → 承認 / 却下、「AI が n 件変更」バナーと［元に戻す］、
 // AI が先に変えたキーの競合、監査ログ画面。偽のデーモン（DaemonApi）で確かめる。
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:atelier_studio/app/studio_app.dart';
 import 'package:atelier_studio/core/ipc/messages.dart';
@@ -115,6 +116,9 @@ class FakeAgentDaemon implements DaemonApi {
       case IpcMethods.approvalApprove:
         pending.removeWhere((p) => p.id == params['id']);
         return ApprovalResolved(id: params['id'] as String, outcome: ApprovalOutcome.approved).toJson();
+      case IpcMethods.approvalApproveMacro:
+        pending.removeWhere((p) => p.id == params['id']);
+        return ApprovalResolved(id: params['id'] as String, outcome: ApprovalOutcome.approved).toJson();
       case IpcMethods.approvalReject:
         pending.removeWhere((p) => p.id == params['id']);
         return ApprovalResolved(id: params['id'] as String, outcome: ApprovalOutcome.rejected).toJson();
@@ -162,6 +166,40 @@ Pending _pending({String id = 'ap-1', List<Finding> findings = const []}) => Pen
   findings: findings,
 );
 
+/// マクロの承認待ち。`command` には、書字方向を切り替える文字と改行を混ぜる。
+Pending _macroPending(String kind) {
+  String file(String command) => const JsonEncoder.withIndent('  ').convert({
+    'format': 1,
+    'id': 'hello',
+    'name': 'あいさつ',
+    'actions': [
+      {'type': 'run_command', 'command': command},
+    ],
+  });
+  return Pending(
+    id: 'ap-m',
+    at: '2026-12-24T12:00:00Z',
+    expiresAt: '2026-12-24T12:02:00Z',
+    expiresInSecs: 120,
+    source: HistorySource.agent,
+    method: 'macro.request_apply',
+    command: 'macro apply hello',
+    summary: 'AI がマクロ「あいさつ」（hello）を保存しようとしています',
+    keyboardUid: '',
+    changedCount: 0,
+    changes: const [],
+    findings: const [],
+    macro: MacroReview(
+      kind: kind,
+      id: 'hello',
+      name: 'あいさつ',
+      before: kind == MacroReviewKind.save ? file('echo old') : file('echo one\necho \u202Etwo'),
+      after: kind == MacroReviewKind.save ? file('echo one\necho \u202Etwo') : null,
+      digest: 'digest-1',
+    ),
+  );
+}
+
 Future<void> _pumpApp(WidgetTester tester, DaemonApi api) async {
   tester.view.physicalSize = const Size(1280, 900);
   tester.view.devicePixelRatio = 1;
@@ -187,6 +225,36 @@ Future<void> _unmount(WidgetTester tester) async {
 }
 
 void main() {
+  for (final (kind, title, button) in [
+    (MacroReviewKind.save, 'AI のマクロの保存を承認しますか？', '承認して保存'),
+    (MacroReviewKind.delete, 'AI のマクロの削除を承認しますか？', '承認して削除'),
+    (MacroReviewKind.test, 'AI のマクロの実行を承認しますか？', '承認して実行'),
+  ]) {
+    testWidgets('マクロの承認（$kind）はコマンド全文を出し、表示した内容の digest で承認する', (tester) async {
+      final fake = FakeAgentDaemon();
+      await _pumpApp(tester, fake);
+      fake.pending.add(_macroPending(kind));
+      fake.emit(ApprovalCreatedEvent(fake.pending.first));
+      await _settle(tester);
+      await tester.tap(find.text('承認待ち 1'));
+      await _settle(tester);
+
+      expect(find.text(title), findsOneWidget);
+      expect(find.textContaining('マクロ: あいさつ（ID: hello）'), findsOneWidget);
+      // 改行はそのまま、見えない文字は見える形にする
+      expect(find.text('echo one\necho ⟨U+202E⟩two'), findsOneWidget);
+      expect(find.text('差分'), kind == MacroReviewKind.save ? findsOneWidget : findsNothing);
+      expect(find.text('ファイルの全文'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, button));
+      await _settle(tester);
+      final (method, params) = fake.calls.lastWhere((c) => c.$1.startsWith('approval.approve'));
+      expect(method, IpcMethods.approvalApproveMacro);
+      expect(params, {'id': 'ap-m', 'digest': 'digest-1'});
+      await _unmount(tester);
+    });
+  }
+
   testWidgets('承認待ちの件数がタイトル行に出て、押すと承認ダイアログ（差分・警告・期限）が開き、承認で approval.approve', (tester) async {
     final fake = FakeAgentDaemon();
     await _pumpApp(tester, fake);

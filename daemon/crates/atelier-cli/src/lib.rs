@@ -4,6 +4,7 @@
 //! - [`client`] — `daemon.json` を読んで接続し、hello で申告する
 //! - [`yaml`] — キーマップの YAML（export / diff / apply の元）
 //! - [`commands`] — 各コマンド
+//! - [`macro_commands`] / [`macro_yaml`] — `atelier macro` とその YAML
 //! - [`error`] — エラーと終了コード
 //! - [`guide`] — `atelier guide`（エージェント向けの使い方。説明の本文はここに一本化）
 
@@ -12,6 +13,8 @@ pub mod client;
 pub mod commands;
 pub mod error;
 pub mod guide;
+pub mod macro_commands;
+pub mod macro_yaml;
 pub mod yaml;
 
 use std::ffi::OsString;
@@ -30,12 +33,14 @@ const EXAMPLES: &str = "\
   atelier keymap diff km.yaml        書いたらどうなるか・安全装置の結果を見る
   atelier keymap apply km.yaml       差分だけ書く（非対話ならデスクトップの承認を待つ）
   atelier undo                       直前の書き込みを戻す
+  atelier macro export hello -o m.yaml  マクロを YAML に書き出す
+  atelier macro apply m.yaml         保存する（対話的でもデスクトップの承認を待つ）
 
 終了コード: 0 成功 / 1 その他 / 2 引数の誤り / 3 デーモンに繋がらない / 4 キーボードが無い /
 5 Vialモード中 / 6 承認が却下された / 7 承認待ちがタイムアウト / 8 安全装置に止められた / 9 競合";
 
 #[derive(Parser)]
-#[command(name = "atelier", version, about = "Atelier キーボードの CLI（デーモン経由でキーマップを読み書きする）", after_help = EXAMPLES)]
+#[command(name = "atelier", version, about = "Atelier キーボードの CLI（デーモン経由でキーマップとマクロを読み書きする）", after_help = EXAMPLES)]
 struct Cli {
     /// 機械向けの JSON で出力する（環境変数 ATELIER_OUTPUT=json でも切り替えられる）
     #[arg(long, global = true)]
@@ -67,6 +72,9 @@ enum Cmd {
     /// キーマップの操作
     #[command(subcommand)]
     Keymap(KeymapCmd),
+    /// マクロの操作（保存と削除はデスクトップの承認を待つ）
+    #[command(subcommand)]
+    Macro(MacroCmd),
     /// 直前の書き込みを戻す（非対話でも承認は要らない）
     #[command(after_help = "例:\n  atelier undo\n  atelier undo --yes")]
     Undo {
@@ -92,6 +100,62 @@ enum Cmd {
     /// 承認待ち（見るだけ。承認・却下はデスクトップの Atelier でする）
     #[command(subcommand)]
     Pending(PendingCmd),
+}
+
+#[derive(Subcommand)]
+enum MacroCmd {
+    /// マクロの一覧（承認の状態つき）
+    #[command(after_help = "例:\n  atelier macro list --json")]
+    List,
+    /// マクロの中身と状態を見る
+    #[command(after_help = "例:\n  atelier macro show hello")]
+    Show { id: String },
+    /// マクロを YAML で書き出す（revision つき）
+    #[command(after_help = "例:\n  atelier macro export hello -o hello.yaml")]
+    Export {
+        id: String,
+        /// 書き出すファイル（省略したら標準出力）
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// YAML と保存されているマクロの差分を見る（書かない）
+    #[command(after_help = "例:\n  atelier macro diff hello.yaml")]
+    Diff { file: PathBuf },
+    /// YAML の内容で新規作成・更新する（対話的でもデスクトップでの承認を待つ）
+    #[command(
+        after_help = "例:\n  atelier macro apply hello.yaml\n  atelier macro apply hello.yaml --timeout 300"
+    )]
+    Apply {
+        file: PathBuf,
+        /// 指定しても承認は飛ばせない
+        #[arg(long, short)]
+        yes: bool,
+        /// 承認を待つ最大秒数（既定 120）
+        #[arg(long)]
+        timeout: Option<u32>,
+    },
+    /// マクロを削除する（対話的でもデスクトップでの承認を待つ）
+    #[command(after_help = "例:\n  atelier macro delete hello")]
+    Delete {
+        id: String,
+        /// 指定しても承認は飛ばせない
+        #[arg(long, short)]
+        yes: bool,
+        /// 承認を待つ最大秒数（既定 120）
+        #[arg(long)]
+        timeout: Option<u32>,
+    },
+    /// 承認済みのマクロを1回実行する（非対話なら毎回デスクトップでの承認を待つ）
+    #[command(after_help = "例:\n  atelier macro test hello")]
+    Test {
+        id: String,
+        /// 指定しても承認は飛ばせない
+        #[arg(long, short)]
+        yes: bool,
+        /// 承認を待つ最大秒数（既定 120。非対話のときだけ）
+        #[arg(long)]
+        timeout: Option<u32>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -219,6 +283,17 @@ pub fn run(
             yes,
             timeout,
         }) => commands::keymap_set(&mut ctx, layer, pos, keycode, yes, timeout),
+        Cmd::Macro(MacroCmd::List) => macro_commands::list(&mut ctx),
+        Cmd::Macro(MacroCmd::Show { id }) => macro_commands::show(&mut ctx, id),
+        Cmd::Macro(MacroCmd::Export { id, output }) => macro_commands::export(&mut ctx, id, output),
+        Cmd::Macro(MacroCmd::Diff { file }) => macro_commands::diff(&mut ctx, file),
+        Cmd::Macro(MacroCmd::Apply { file, yes, timeout }) => {
+            macro_commands::apply(&mut ctx, file, yes, timeout)
+        }
+        Cmd::Macro(MacroCmd::Delete { id, yes, timeout }) => {
+            macro_commands::delete(&mut ctx, id, yes, timeout)
+        }
+        Cmd::Macro(MacroCmd::Test { id, yes, timeout }) => macro_commands::test(&mut ctx, id, yes, timeout),
         Cmd::Undo { yes } => commands::undo_redo(&mut ctx, false, yes, None),
         Cmd::Redo { yes, timeout } => commands::undo_redo(&mut ctx, true, yes, timeout),
         Cmd::History { limit } => commands::history(&mut ctx, limit),

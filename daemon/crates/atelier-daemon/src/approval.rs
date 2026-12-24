@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use atelier_ipc::message::{ApplyParams, Caller, PendingDto};
 use atelier_ipc::server::Connection;
 
+use crate::macros::request::MacroTicket;
+
 /// 承認待ちの既定の長さ（上位仕様 7.7.5.4「既定 120 秒」）。
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(120);
 /// 呼び出し元が指定できる上限。
@@ -23,6 +25,8 @@ pub enum PendingKind {
     Apply(ApplyParams),
     /// `history.redo_now`。
     Redo,
+    /// `macro.request_apply` / `macro.request_test`（承認は `approval.approve_macro`）。
+    Macro(MacroTicket),
 }
 
 /// 承認待ち1件。
@@ -63,6 +67,11 @@ impl ApprovalQueue {
     /// 承認待ちの件数（トレイの表示用）。
     pub fn len(&self) -> usize {
         self.items.len()
+    }
+
+    /// 取り出さずに中身を見る。
+    pub fn get(&self, id: &str) -> Option<&PendingDto> {
+        self.items.iter().find(|p| p.dto.id == id).map(|p| &p.dto)
     }
 
     /// 承認・却下のために取り出す（取り出したら queue から消える）。

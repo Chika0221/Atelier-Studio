@@ -12,6 +12,7 @@
 //!
 //! **テキスト・クリップボード・コマンドの出力は、ログ・イベント・応答に出さない**（上位 G9）。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
@@ -24,7 +25,7 @@ use atelier_core::macros::{
 use atelier_ipc::message::{
     ActionChanged, ApprovalStatus, ErrorBody, ErrorCode, Event, MacroExecuted, MacroTestResult,
 };
-use atelier_ipc::server::Broadcaster;
+use atelier_ipc::server::{Broadcaster, Connection};
 use serde_json::Value;
 
 use super::store::Store;
@@ -50,6 +51,28 @@ pub type Reply = Box<dyn FnOnce(Result<Value, ErrorBody>) + Send>;
 pub struct Job {
     pub id: String,
     pub reply: Reply,
+    /// 承認を経た実行なら、承認した内容。違うものを読んだら実行しない。GUI・対話的な CLI は `None`。
+    pub pin: Option<Pin>,
+    /// CLI が待っている実行なら、その接続。順番が来たときに切れていたら実行しない。
+    pub caller_conn: Option<Connection>,
+}
+
+/// 承認画面に出したマクロ（revision）とアクション（ディレクトリのハッシュ）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pin {
+    pub macros: HashMap<String, String>,
+    pub actions: HashMap<String, String>,
+}
+
+fn pin_check(expected: &HashMap<String, String>, id: &str, actual: &str) -> Result<(), ExecError> {
+    if expected.get(id).is_some_and(|v| v == actual) {
+        Ok(())
+    } else {
+        Err(ExecError::new(
+            ErrorCode::Conflict,
+            format!("{id} が承認した内容から変わっています。実行していません"),
+        ))
+    }
 }
 
 /// 実行中のエラー。`message` には中身を入れない。
@@ -106,7 +129,12 @@ pub fn spawn(store: Store, mut platform: Box<dyn PlatformAdapter>, broadcaster: 
         .name("macro-exec".into())
         .spawn(move || {
             for job in rx {
-                let outcome = run_and_report(&store, platform.as_mut(), &broadcaster, &job.id);
+                // 順番を待つ間に呼び出し元が切れたものは実行しない
+                if job.caller_conn.as_ref().is_some_and(|c| !c.is_alive()) {
+                    log::info!("マクロ {} は呼び出し元が切れたので実行しません", job.id);
+                    continue;
+                }
+                let outcome = run_pinned(&store, platform.as_mut(), &broadcaster, &job.id, job.pin.as_ref());
                 (job.reply)(outcome);
             }
         })
@@ -115,14 +143,25 @@ pub fn spawn(store: Store, mut platform: Box<dyn PlatformAdapter>, broadcaster: 
 }
 
 /// 1件実行して、`macro.executed` を送り、応答の中身を返す。
+#[cfg(test)]
 pub fn run_and_report(
     store: &Store,
     platform: &mut dyn PlatformAdapter,
     broadcaster: &Broadcaster,
     id: &str,
 ) -> Result<Value, ErrorBody> {
+    run_pinned(store, platform, broadcaster, id, None)
+}
+
+fn run_pinned(
+    store: &Store,
+    platform: &mut dyn PlatformAdapter,
+    broadcaster: &Broadcaster,
+    id: &str,
+    pin: Option<&Pin>,
+) -> Result<Value, ErrorBody> {
     let start = Instant::now();
-    let result = execute(store, platform, broadcaster, id);
+    let result = execute(store, platform, broadcaster, id, pin);
     let duration_ms = start.elapsed().as_millis() as u64;
     match result {
         Ok(()) => {
@@ -164,16 +203,28 @@ pub fn execute(
     platform: &mut dyn PlatformAdapter,
     broadcaster: &Broadcaster,
     id: &str,
+    pin: Option<&Pin>,
 ) -> Result<(), ExecError> {
-    let mac = verified_macro(store, id)?;
     // 呼び先のマクロとアクションを先に全部確かめる（途中まで動いてから止まるのを減らす）
-    let callees = resolve_calls(&mac, |callee| verified_macro(store, callee)).map_err(call_error)?;
+    let mac = check_approved(store, broadcaster, id, pin)?;
+    run_macro(store, platform, broadcaster, &mac, pin, &mut vec![mac.id.clone()])
+}
+
+/// マクロ・呼び先・アクションがすべて承認済みか（`pin` があれば承認した内容そのままか）を確かめる。何も実行しない。
+pub fn check_approved(
+    store: &Store,
+    broadcaster: &Broadcaster,
+    id: &str,
+    pin: Option<&Pin>,
+) -> Result<Macro, ExecError> {
+    let mac = verified_macro(store, id, pin)?;
+    let callees = resolve_calls(&mac, |callee| verified_macro(store, callee, pin)).map_err(call_error)?;
     for m in std::iter::once(&mac).chain(&callees) {
         for action_id in m.custom_action_ids() {
-            verify_action(store, broadcaster, &action_id)?;
+            verify_action(store, broadcaster, &action_id, pin)?;
         }
     }
-    run_macro(store, platform, broadcaster, &mac, &mut vec![mac.id.clone()])
+    Ok(mac)
 }
 
 fn call_error(e: CallError<ExecError>) -> ExecError {
@@ -190,12 +241,13 @@ fn run_macro(
     platform: &mut dyn PlatformAdapter,
     broadcaster: &Broadcaster,
     mac: &Macro,
+    pin: Option<&Pin>,
     path: &mut Vec<String>,
 ) -> Result<(), ExecError> {
     for (i, action) in mac.actions.iter().enumerate() {
         match action {
-            Action::CallMacro { target } => call_macro(store, platform, broadcaster, target, path),
-            _ => run_action(store, platform, broadcaster, action),
+            Action::CallMacro { target } => call_macro(store, platform, broadcaster, target, pin, path),
+            _ => run_action(store, platform, broadcaster, action, pin),
         }
         .map_err(|e| e.at(i, action))?;
     }
@@ -209,6 +261,7 @@ fn call_macro(
     platform: &mut dyn PlatformAdapter,
     broadcaster: &Broadcaster,
     target: &str,
+    pin: Option<&Pin>,
     path: &mut Vec<String>,
 ) -> Result<(), ExecError> {
     let graph_error = |m: String| ExecError::new(ErrorCode::InvalidDefinition, m);
@@ -220,9 +273,9 @@ fn call_macro(
             "マクロの呼び出しが深すぎます（{MAX_CALL_DEPTH} マクロまで）"
         )));
     }
-    let mac = verified_macro(store, target)?;
+    let mac = verified_macro(store, target, pin)?;
     path.push(target.to_owned());
-    let result = run_macro(store, platform, broadcaster, &mac, path);
+    let result = run_macro(store, platform, broadcaster, &mac, pin, path);
     path.pop();
     result
 }
@@ -232,7 +285,7 @@ fn internal(e: std::io::Error) -> ExecError {
 }
 
 /// `.atmacro` を読み、承認記録と照合する。
-fn verified_macro(store: &Store, id: &str) -> Result<Macro, ExecError> {
+fn verified_macro(store: &Store, id: &str, pin: Option<&Pin>) -> Result<Macro, ExecError> {
     let approvals = store.load_approvals();
     let Some(loaded) = load_macro(store, &approvals, id).map_err(internal)? else {
         return Err(ExecError::new(
@@ -240,6 +293,9 @@ fn verified_macro(store: &Store, id: &str) -> Result<Macro, ExecError> {
             format!("マクロ {id} がありません"),
         ));
     };
+    if let Some(pin) = pin {
+        pin_check(&pin.macros, id, &loaded.revision)?;
+    }
     let (mac, _) = loaded.parsed.map_err(|e| {
         ExecError::new(
             ErrorCode::InvalidDefinition,
@@ -261,7 +317,12 @@ fn verified_macro(store: &Store, id: &str) -> Result<Macro, ExecError> {
 
 /// ユーザー定義アクションのディレクトリを読み、承認記録と照合する。
 /// ハッシュが違えば `action.changed`（`modified`）を送る。
-fn verify_action(store: &Store, broadcaster: &Broadcaster, id: &str) -> Result<VerifiedAction, ExecError> {
+fn verify_action(
+    store: &Store,
+    broadcaster: &Broadcaster,
+    id: &str,
+    pin: Option<&Pin>,
+) -> Result<VerifiedAction, ExecError> {
     let approvals = store.load_approvals();
     let Some(a) = inspect_action(store, &approvals, id).map_err(internal)? else {
         return Err(ExecError::new(
@@ -269,6 +330,9 @@ fn verify_action(store: &Store, broadcaster: &Broadcaster, id: &str) -> Result<V
             format!("アクション {id} がありません"),
         ));
     };
+    if let Some(pin) = pin {
+        pin_check(&pin.actions, id, &a.scan.hash)?;
+    }
     match a.status {
         ApprovalStatus::Approved => {
             let def = a
@@ -321,6 +385,7 @@ fn run_action(
     platform: &mut dyn PlatformAdapter,
     broadcaster: &Broadcaster,
     action: &Action,
+    pin: Option<&Pin>,
 ) -> Result<(), ExecError> {
     match action {
         Action::SendKeys { keys } => {
@@ -365,7 +430,7 @@ fn run_action(
         Action::Notify { text, title } => platform.notify(title.as_deref().unwrap_or("Atelier"), text)?,
         Action::Custom { action: id, params } => {
             // 実行の直前にもう一度照合する（マクロの途中で書き換えられた場合に備える）
-            let v = verify_action(store, broadcaster, id)?;
+            let v = verify_action(store, broadcaster, id, pin)?;
             check_custom_params(&v.def, params, "params")
                 .map_err(|e| ExecError::new(ErrorCode::InvalidDefinition, e))?;
             let Some(script) = script_for_this_os(&v.def.run) else {

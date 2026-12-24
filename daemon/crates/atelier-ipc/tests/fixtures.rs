@@ -96,6 +96,9 @@ fn responses_round_trip_and_match_request_types() {
                     METHOD_ACTION_CREATE => typed_round_trip::<ActionCreateResult>(result),
                     METHOD_AUDIO_LIST => typed_round_trip::<AudioState>(result),
                     METHOD_AUDIO_SET_VOLUME | METHOD_AUDIO_SET_MUTE => typed_round_trip::<AudioApp>(result),
+                    METHOD_MACRO_REQUEST_APPLY => typed_round_trip::<MacroApplyResult>(result),
+                    METHOD_MACRO_REQUEST_TEST => typed_round_trip::<MacroTestResult>(result),
+                    METHOD_APPROVAL_APPROVE_MACRO => typed_round_trip::<ApprovalResolved>(result),
                     other => panic!("未知の method: {other}"),
                 }
             }
