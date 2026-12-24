@@ -13,6 +13,7 @@
 - 2026-12-22: マクロ・ユーザー定義アクションのインポート・エクスポート（§4.28〜§4.30）を追加。`.atpack` の中身は GUI がファイルに読み書きし、デーモンとは JSON でやり取りする。認証後の 1 行の上限を 1 MiB から 40 MiB に拡大（認証前は 1 MiB のまま）。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-22: ユーザー定義アクションのひな形づくり `action.create`（§4.31）と、`action.get` の `ActionDetail` の任意フィールド `dir`（§4.14）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-24: アプリ別音量（`audio.list` / `audio.set_volume` / `audio.set_mute`、§4.32〜§4.34）とイベント `audio.changed`（§5.11）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
+- 2026-12-24: CLI・エージェントからのマクロの保存・削除・実行（§4.35〜§4.37。`macro.request_apply` / `macro.request_test` / `approval.approve_macro`、`Pending` の任意フィールド `macro`）を追加。あわせて CLI からの `macro.plan` と、対話的な CLI からの `macro.test` を通すようにした。追加だけなのでプロトコルバージョンは 1 のまま。
 
 ---
 
@@ -782,7 +783,7 @@ GUI 向けの Undo / Redo / goto。**デーモンは書き込まない**。開�
 上位仕様 7.7。CLI `atelier`（`daemon/crates/atelier-cli`）は HID に触らない、GUI と同じ IPC の**薄いクライアント**。ガードレールは**デーモン側の1枚**（CLI が省いても、IPC を直接叩いても同じ検査が掛かる）。
 
 - **呼び出し元**は §4.1 の申告で決まる。**承認・却下（§4.24・§4.25）は `gui` からだけ**できる（CLI からは `permission_denied`。エージェントが自分で承認する道を作らない）。
-- **CLI からのマクロ・ユーザー定義アクションの書き込みと実行**（`macro.plan` / `macro.apply` / `macro.test` / `action.plan` / `action.apply` / `bundle.import`）は今回未対応で、`permission_denied`（承認ダイアログを飛ばせてしまうため。読み取りの `*.list` / `*.get` は通る）。
+- **CLI からのマクロの書き込みと実行**は §4.35〜§4.37 の承認を経る口だけを使う（2026-12-24 変更）。`macro.apply` は CLI からは常に `permission_denied`、`macro.test` は非対話からは `permission_denied`。**ユーザー定義アクションの書き込みと `.atpack` の取り込み**（`action.plan` / `action.apply` / `action.create` / `bundle.import`）は未対応で、CLI からは `permission_denied`（読み取りの `*.list` / `*.get` は通る）。
 - **監査ログ**（G8）: 全ての書き込み（GUI・CLI・エージェント）と、止めた・却下した・期限切れの試みを `<config>/audit.jsonl`（JSON Lines、`0600`、追記。5 MiB を超えたら `audit.jsonl.1` に回して新しく始める）に1行ずつ残す。形は §4.27 の AuditEntry。**打鍵の中身・マクロの入力テキストは入れない**（G9）。
 - **履歴との関係**（G6）: 自動スナップショットは §4.17 の履歴と同じもの。CLI・エージェントの書き込みは `source: "cli"` / `"agent"` で記録され、承認を経たものは `approval` に承認 ID が入る。
 
@@ -839,6 +840,7 @@ params: なし
 | `changed_count` | int | 変わるキーの数 |
 | `changes` | KeyDiff[] | 変わるキー（**全部**。配列図に重ねて見せる） |
 | `findings` | Finding[] | ガードレールの警告（拒否のものは承認待ちに入らないので、通常は警告だけ） |
+| `macro`? | MacroReview | マクロの承認待ちのときだけ（§4.35。2026-12-24 追加） |
 
 **承認待ちの流れ**: 非対話の書き込みが来る → デーモンが検査して承認待ちに入れる → §5.9 を全接続に送り、`notify-send`（Linux）でデスクトップ通知を出す → **GUI が §4.24 / §4.25 で答える**か、**期限（既定 120 秒。GUI が閉じていれば開かれるまで待つ）が過ぎる**まで、**待っている CLI の要求は応答を保留する** → 結末のとき同じ `id` で応答する（承認 = 書き込みの結果、却下 = `approval_rejected`、期限切れ = `approval_timeout`）→ §5.10 を送る。待っていた CLI の接続が切れたら承認待ちは捨てる（`outcome: "failed"`）。
 
@@ -1098,6 +1100,68 @@ result は書いた後の AudioApp。
 
 result は書いた後の AudioApp。エラーは §4.33 と同じ（`volume` の範囲を除く）。
 
+### 承認を待つマクロの要求（§4.35〜§4.37。2026-12-24 追加）
+
+上位仕様 7.7.5.4「マクロの追加・変更は対話的でも常に承認必須」。CLI `atelier macro apply` / `delete` / `test` が使う。承認待ちは §4.23 の同じキューに入り、期限・却下（§4.25）・期限切れ・呼び出し元の切断の扱いはキーマップと同じ。
+
+| 呼び出し元 | 保存・削除 | テスト実行 |
+| --- | --- | --- |
+| GUI | §4.11 `macro.apply`（今までどおり） | §4.12 `macro.test`（今までどおり） |
+| 対話的な CLI | `macro.plan` → `macro.request_apply`（**承認待ち**） | §4.12 `macro.test`（承認済みならそのまま実行） |
+| 非対話（エージェント） | 同上（**承認待ち**） | `macro.request_test`（**毎回承認待ち**） |
+
+- CLI からの `macro.apply`（`--yes` 相当の近道は無い）と、非対話からの `macro.test` は `permission_denied`。IPC を直接叩いても同じ。
+- 承認できるのは `gui` の `approval.approve_macro` だけ。`approval.approve` はマクロの承認待ちには使えない（`invalid_params`。中身を表示できない古い GUI が承認してしまわないため）。
+- **承認されるのは表示した内容だけ**: 登録時に `MacroReview`（全文・呼び先・アクションのファイルと状態）を作り、承認の時点で作り直して一字でも違えば、書かず・実行せず `conflict`。テスト実行は、実行スレッドがマクロ・アクションを読むたびに、承認した revision / ハッシュと照合する（実行待ちの間に書き換えて承認し直されても `conflict`）。
+- 監査ログとデスクトップ通知には、マクロ ID・名前・成否（エラーコード）だけを入れる。`command` はデーモンが `macro apply <id>` / `macro delete <id>` / `macro test <id>` を作る（呼び出し元の文字列は入れない）。
+- `approval.created` の `data.macro` にはマクロの中身が入る。`atelier watch` / `pending list` は `kind` / `id` / `name` だけを出す。
+
+**MacroReview**
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `kind` | string | `save`（新規・更新）/ `delete` / `test` |
+| `id` / `name` | string | 対象のマクロ |
+| `before`? | string | 今のファイルの全文（新規は無し。`test` はこれが実行する内容） |
+| `after`? | string | 書く全文（`save` だけ） |
+| `actions` | ActionDetail[] | 呼ぶユーザー定義アクション（呼び先のマクロが呼ぶものも含む） |
+| `macros` | CalledMacro[] | `call_macro` の呼び先（間接も含む） |
+| `used_by` | string[] | `delete` のとき、このマクロを呼んでいるマクロ ID |
+| `digest` | string | 上の内容の SHA-256（hex）。`approval.approve_macro` に渡す |
+
+マクロの `Pending` は、`method` が `macro.request_apply` / `macro.request_test`、`keyboard_uid` が空文字列、`changed_count` が 0、`changes` と `findings` が空。
+
+### 4.35. `macro.request_apply`
+
+§4.10 の `plan_id` を承認待ちに入れる（**書かない**）。`plan_id` はこの時点で使用済みになる。**応答は承認・却下・期限切れまで返らない。**
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `plan_id` | string | `macro.plan` の result |
+| `wait_secs` | int? | 承認待ちの上限秒数（既定 120、最大 600） |
+
+result は §4.11 と同じ。エラー: `plan_expired` / `conflict` / `approval_rejected` / `approval_timeout` / `internal`
+
+### 4.36. `macro.request_test`
+
+承認済みのマクロの実行を承認待ちに入れる。マクロ・呼び先・アクションのどれかが未承認なら、承認待ちに入れず `approval_required` / `hash_mismatch`。**応答は実行が終わるまで返らない。**
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | マクロ ID |
+| `wait_secs` | int? | 同上 |
+
+result は §4.12 と同じ。エラー: §4.12 のもの / `conflict` / `approval_rejected` / `approval_timeout`
+
+### 4.37. `approval.approve_macro`
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | 承認 ID |
+| `digest` | string | 画面に表示した `MacroReview.digest` |
+
+result は §4.24 と同じ（`test` は実行の完了を待たずに `approved`。結果は §5.6）。エラー: `permission_denied`（`gui` 以外）/ `not_found` / `invalid_params`（マクロの承認待ちでない）/ `conflict`（`digest` が違う。承認待ちは残る）
+
 ---
 
 ## 5. イベント一覧
@@ -1230,7 +1294,7 @@ Vialモードに入った / 抜けたとき。
 - [x] キーマップ: 履歴の CLI 向けの即時 Undo / Redo（デーモンが書く。2026-12-19。§4.26）
 - [ ] キーマップ: トレイ向けの即時 Undo、プロファイル・マクロの履歴、Vialモード明けの取り込みの配線（Vialモードの切り替えが未実装）
 - [x] CLI・AI エージェント連携（2026-12-19。上位 7.7）: hello の呼び出し元の申告・ガードレール G2〜G5・承認キュー（G7）・監査ログ（G8）・`approval.*`・`audit.list`（§4.22〜§4.27・§5.9〜§5.10）
-- [ ] CLI・AI エージェント: 試し打ち（`--trial`）、`--no-wait`、マクロ・アクション・プロファイルの CLI、承認のトレイメニュー、`atelier stats`、`hello` の `subscribe`
+- [ ] CLI・AI エージェント: 試し打ち（`--trial`）、`--no-wait`、ユーザー定義アクション・プロファイルの CLI、承認のトレイメニュー、`atelier stats`、`hello` の `subscribe`
 - [ ] キーマップ: リセット / エンコーダ / レイアウトオプションの変更
 - [ ] モジュール: 4ベイの装着状態取得、挿抜イベント、入力値のライブイベント（購読制にするか）
 - [ ] レイヤー状態イベント（`0xC3` 由来）
@@ -1241,6 +1305,7 @@ Vialモードに入った / 抜けたとき。
 - [x] ユーザー定義アクション（2026-12-19）: 一覧 / 取得（引数定義を含む）/ 承認（登録・再承認）/ 削除（常に承認）。イベント `action.changed`（§4.13〜§4.16・§5.7）
 - [x] マクロ・ユーザー定義アクションのインポート・エクスポート（2026-12-22）: `.atpack` の書き出し / 検証つきの確認 / 競合を選べる取り込み（常に未承認）。§4.28〜§4.30
 - [x] ユーザー定義アクションのひな形づくり（2026-12-22）: `action.create`（§4.31）、`action.get` の `dir`
+- [x] CLI・AI エージェントからのマクロの操作（2026-12-24）: §4.35〜§4.37
 - [x] マクロのアクション追加（2026-12-23）: `open_url`・`media`・`call_macro`、`paste_text` の差し込み（`expand`）
 - [ ] マクロ: キーボードからの起動（カスタムキーコード → マクロ ID の対応・Raw HID の通知形式。ファーム側が未定）、モジュール操作子への割り当て、Windows の実装（今は `unsupported`）
 - [ ] OLED: 設定の取得 / 保存
@@ -1262,4 +1327,4 @@ Vialモードに入った / 抜けたとき。
 >
 > `responses.jsonl` の `id` は `requests.jsonl` の同じ `id` の要求への応答として書く（Rust のテストは `id` から method を引いて result の型を確かめる）。`requests.jsonl` に無い `id` はエラー応答だけに使う。
 >
-> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台、履歴（§4.17〜§4.21）の例は `id` 200 番台、CLI・AI エージェント連携（§4.22〜§4.27）の例は `id` 300 番台、インポート・エクスポート（§4.28〜§4.30）の例は `id` 400 番台、ひな形づくり（§4.31）の例は `id` 500 番台、アプリ別音量（§4.32〜§4.34）の例は `id` 600 番台を使う（他の節の例と番号がぶつからないように）。
+> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台、履歴（§4.17〜§4.21）の例は `id` 200 番台、CLI・AI エージェント連携（§4.22〜§4.27）の例は `id` 300 番台、インポート・エクスポート（§4.28〜§4.30）の例は `id` 400 番台、ひな形づくり（§4.31）の例は `id` 500 番台、アプリ別音量（§4.32〜§4.34）の例は `id` 600 番台、承認を待つマクロ（§4.35〜§4.37）の例は `id` 700 番台を使う（他の節の例と番号がぶつからないように）。

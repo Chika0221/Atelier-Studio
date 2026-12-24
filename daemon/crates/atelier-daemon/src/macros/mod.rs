@@ -13,6 +13,7 @@
 
 pub mod bundle;
 pub mod exec;
+pub mod request;
 pub mod scaffold;
 pub mod store;
 
@@ -339,7 +340,17 @@ impl MacroService {
 
     /// `macro.test`: 実行スレッドに入れる。終わったら `reply` が呼ばれる（このスレッドは待たない）。
     pub fn test(&self, id: String, reply: Reply) {
-        if let Err(e) = self.executor.send(Job { id, reply }) {
+        self.submit(Job {
+            id,
+            reply,
+            pin: None,
+            caller_conn: None,
+        });
+    }
+
+    /// 実行スレッドに1件渡す。
+    pub fn submit(&self, job: Job) {
+        if let Err(e) = self.executor.send(job) {
             // 実行スレッドが落ちている（通常は無い）
             (e.0.reply)(Err(err(
                 ErrorCode::Internal,
@@ -626,6 +637,17 @@ impl MacroService {
                 "この plan_id はマクロの計画ではありません。plan からやり直してください",
             ));
         };
+        self.commit_macro(op, id, base_revision, after)
+    }
+
+    /// 取り出した計画を書く（`macro.apply` と、承認された `macro.request_apply` の両方がここを通る）。
+    fn commit_macro(
+        &mut self,
+        op: MacroOp,
+        id: String,
+        base_revision: Option<String>,
+        after: Option<String>,
+    ) -> Result<MacroApplyResult, ErrorBody> {
         // plan の後にファイルが変わっていないか
         let current = self
             .store

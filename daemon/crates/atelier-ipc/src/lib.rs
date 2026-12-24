@@ -8,6 +8,7 @@ pub mod audio;
 pub mod auth;
 pub mod bundle;
 pub mod history;
+pub mod macro_approval;
 pub mod macros;
 pub mod message;
 pub mod server;

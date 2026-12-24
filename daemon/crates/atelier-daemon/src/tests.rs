@@ -13,6 +13,7 @@ use crate::app::App;
 
 mod agent_tests;
 mod audio_tests;
+mod macro_approval_tests;
 mod tray_tests;
 mod vial_mode_tests;
 

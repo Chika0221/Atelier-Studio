@@ -93,25 +93,25 @@ impl App {
             other => other,
         };
 
-        // マクロ・アクションの書き込みと実行は承認ダイアログ（GUI）が前提。CLI からは通さない
-        // （CLI の `plan` → `apply` は承認を飛ばせてしまうため。CLI 対応は後で足す）
+        // 承認ダイアログを飛ばせる書き込みと実行は CLI からは通さない。マクロは承認を経る口
+        // （§4.35〜§4.37）を使う。`macro.plan` は何も書かないので通す。`macro.test` は対話的な CLI だけ
+        let denied_test = matches!(request, Request::MacroTest(_)) && caller.is_agentic();
         if caller.kind == ClientKind::Cli
-            && matches!(
-                request,
-                Request::MacroPlan(_)
-                    | Request::MacroApply(_)
-                    | Request::MacroTest(_)
-                    | Request::ActionPlan(_)
-                    | Request::ActionApply(_)
-                    | Request::BundleImport(_)
-                    | Request::ActionCreate(_)
-            )
+            && (denied_test
+                || matches!(
+                    request,
+                    Request::MacroApply(_)
+                        | Request::ActionPlan(_)
+                        | Request::ActionApply(_)
+                        | Request::BundleImport(_)
+                        | Request::ActionCreate(_)
+                ))
         {
             conn.respond(Response::err(
                 id,
                 ErrorBody::new(
                     ErrorCode::PermissionDenied,
-                    "マクロ・ユーザー定義アクションの書き込みと実行は、まだ CLI からは使えません（設定 GUI から操作してください）",
+                    "この操作は CLI からは使えません（マクロは承認を待つ要求を、ユーザー定義アクションは設定 GUI を使ってください）",
                 ),
             ));
             return;
@@ -125,6 +125,21 @@ impl App {
                     caller,
                     Box::new(move |outcome| conn.respond(Response { id, outcome })),
                 ),
+            Request::MacroTest(p) if caller.kind == ClientKind::Cli => {
+                self.run_cli_macro_test(p.id, caller, conn, id)
+            }
+            Request::MacroRequestApply(p) => {
+                if let Some(outcome) =
+                    self.enqueue_macro_apply(&p.plan_id, p.wait_secs, caller, conn.clone(), id)
+                {
+                    conn.respond(Response { id, outcome });
+                }
+            }
+            Request::MacroRequestTest(p) => {
+                if let Some(outcome) = self.enqueue_macro_test(&p.id, p.wait_secs, caller, conn.clone(), id) {
+                    conn.respond(Response { id, outcome });
+                }
+            }
             // macro.test は実行に時間がかかるので、ここで待たずに実行スレッドへ渡す（ipc.md §4.12）
             Request::MacroTest(p) => self.start_macro_test(
                 p.id,
@@ -392,6 +407,7 @@ impl App {
             changed_count: diffs.len() as u32,
             changes: diffs,
             findings,
+            macro_review: None,
         };
         log::info!("承認待ちを登録しました: {} {}", dto.id, dto.summary);
         self.broadcaster.send(&Event::ApprovalCreated(dto.clone()));
@@ -416,7 +432,7 @@ impl App {
     // 承認・却下・期限
     // -----------------------------------------------------------------------
 
-    fn require_gui(caller: Caller) -> Result<(), ErrorBody> {
+    pub(super) fn require_gui(caller: Caller) -> Result<(), ErrorBody> {
         if caller.kind == ClientKind::Gui {
             Ok(())
         } else {
@@ -427,7 +443,7 @@ impl App {
         }
     }
 
-    fn resolved(id: &str, outcome: ApprovalOutcome, message: Option<String>) -> ApprovalResolved {
+    pub(super) fn resolved(id: &str, outcome: ApprovalOutcome, message: Option<String>) -> ApprovalResolved {
         ApprovalResolved {
             id: id.to_owned(),
             outcome,
@@ -438,6 +454,13 @@ impl App {
     /// 承認する。待っていた CLI へ書き込みの結果を返し、GUI にも結末を返す。
     pub(super) fn approve(&mut self, id: &str, caller: Caller) -> Result<Value, ErrorBody> {
         Self::require_gui(caller)?;
+        // マクロは中身を表示できる `approval.approve_macro` でだけ承認する
+        if self.approvals.get(id).is_some_and(|d| d.macro_review.is_some()) {
+            return Err(ErrorBody::new(
+                ErrorCode::InvalidParams,
+                "マクロの承認は approval.approve_macro を使ってください（GUI を更新してください）",
+            ));
+        }
         let Some(p) = self.approvals.take(id) else {
             return Err(ErrorBody::new(
                 ErrorCode::NotFound,
@@ -461,6 +484,7 @@ impl App {
                 Some(p.dto.command.clone()),
                 Some(id.to_owned()),
             ),
+            PendingKind::Macro(_) => unreachable!("上で断っている"),
         };
         let (oc, message) = match &outcome {
             Ok(_) => (ApprovalOutcome::Approved, None),

@@ -15,6 +15,7 @@ const ROTATE_BYTES: u64 = 5 * 1024 * 1024;
 pub const DEFAULT_LIMIT: usize = 100;
 pub const MAX_LIMIT: usize = 1000;
 
+#[derive(Clone)]
 pub struct AuditLog {
     path: PathBuf,
 }
