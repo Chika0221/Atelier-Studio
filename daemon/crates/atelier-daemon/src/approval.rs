@@ -60,6 +60,11 @@ impl ApprovalQueue {
         self.items.push(p);
     }
 
+    /// 承認待ちの件数（トレイの表示用）。
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
     /// 承認・却下のために取り出す（取り出したら queue から消える）。
     pub fn take(&mut self, id: &str) -> Option<Pending> {
         let i = self.items.iter().position(|p| p.dto.id == id)?;

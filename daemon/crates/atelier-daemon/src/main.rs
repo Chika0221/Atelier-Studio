@@ -3,7 +3,8 @@
 //! 起動すると:
 //! 1. `127.0.0.1` の空きポートで listen し、ポート・トークン・PID を `daemon.json` に書く（ipc.md §1.1）
 //! 2. IPC スレッドを起動する（GUI からの接続を待つ）
-//! 3. このスレッドで状態機械（[`app::App`]）を回す。HID を開くのはこのスレッドだけ
+//! 3. トレイのスレッドを起動する（[`tray`]）
+//! 4. このスレッドで状態機械（[`app::App`]）を回す。HID を開くのはこのスレッドだけ
 //!
 //! `ATELIER_FAKE_KEYBOARD=1` を付けると、実機の代わりに仮想キーボードを使う（[`virtual_keyboard`]）。
 //!
@@ -17,12 +18,14 @@ mod approval;
 mod audit;
 mod diagnostics;
 mod guardrail;
+mod gui_launcher;
 mod history;
 mod keyboard;
 mod keymap_service;
 mod macros;
 mod notify;
 mod platform;
+mod tray;
 mod virtual_keyboard;
 
 #[cfg(test)]
@@ -68,7 +71,8 @@ fn run() -> Result<(), String> {
             protocol_version: atelier_ipc::PROTOCOL_VERSION,
             daemon_version: env!("CARGO_PKG_VERSION").into(),
         },
-        tx,
+        // IPC とトレイが同じチャネルに入れるので、送り口を複製して両方に持たせる
+        tx.clone(),
     );
 
     let file = ConnectionFile {
@@ -97,11 +101,15 @@ fn run() -> Result<(), String> {
     // 適用済みの履歴（ipc.md §4.17〜）。ファイルは設定ディレクトリの history.json
     let history = history::HistoryService::load(dir.clone());
     // 監査ログ（ipc.md §4.27）。ファイルは設定ディレクトリの audit.jsonl
-    app::App::new(backend, broadcaster)
+    let mut app = app::App::new(backend, broadcaster)
         .with_macros(macros)
         .with_history(history)
         .with_audit(audit::AuditLog::new(dir.clone()))
         .with_notifier(notify::default_notifier())
-        .run(rx);
+        .with_launcher(Box::new(gui_launcher::ProcessLauncher::beside_current_exe()));
+    if let Some(sink) = tray::spawn(tx) {
+        app = app.with_tray(sink);
+    }
+    app.run(rx);
     Ok(())
 }

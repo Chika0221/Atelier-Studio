@@ -17,7 +17,8 @@ use std::thread;
 
 use crate::auth::token_eq;
 use crate::message::{
-    Caller, DecodedRequest, ErrorBody, ErrorCode, Event, HelloResult, Request, Response, decode_request,
+    Caller, ClientKind, DecodedRequest, ErrorBody, ErrorCode, Event, HelloResult, Request, Response,
+    decode_request,
 };
 
 /// 認証前（`hello` まで）の 1 行の上限（壊れたクライアントでメモリを食わないため）。
@@ -38,6 +39,8 @@ pub struct ServerConfig {
 pub struct Connection {
     id: u64,
     tx: Sender<String>,
+    /// `hello` で設定 GUI と申告した接続か（トレイが GUI を二重に起動しないため）。
+    gui: bool,
     /// 接続が生きているか。`Arc` なので clone しても同じ旗を見る（Dart の共有オブジェクトの参照に近い）。
     alive: Arc<AtomicBool>,
 }
@@ -61,6 +64,7 @@ impl Connection {
             Self {
                 id: 0,
                 tx,
+                gui: false,
                 alive: Arc::new(AtomicBool::new(true)),
             },
             rx,
@@ -109,6 +113,11 @@ impl Broadcaster {
         clients.retain(|c| c.tx.send(line.clone()).is_ok());
     }
 
+    /// 設定 GUI が繋がっているか。
+    pub fn has_gui(&self) -> bool {
+        self.clients.lock().unwrap().iter().any(|c| c.gui && c.is_alive())
+    }
+
     fn add(&self, conn: Connection) {
         self.clients.lock().unwrap().push(conn);
     }
@@ -121,10 +130,16 @@ impl Broadcaster {
     ///
     /// 受け取るのはエンコード済みの1行（改行なし）。id 0 はサーバーが振らない（1 から）ので衝突しない。
     pub fn subscribe(&self) -> Receiver<String> {
+        self.subscribe_as(ClientKind::Cli)
+    }
+
+    /// 種類を指定した [`Self::subscribe`]（GUI が繋がっている状況のテスト用）。
+    pub fn subscribe_as(&self, kind: ClientKind) -> Receiver<String> {
         let (tx, rx) = mpsc::channel();
         self.add(Connection {
             id: 0,
             tx,
+            gui: kind == ClientKind::Gui,
             alive: Arc::new(AtomicBool::new(true)),
         });
         rx
@@ -141,7 +156,13 @@ impl Broadcaster {
 }
 
 /// accept スレッドを起動する。`listener` は `127.0.0.1:0` などで bind 済みのもの。
-pub fn spawn(listener: TcpListener, config: ServerConfig, incoming: Sender<Incoming>) -> Broadcaster {
+///
+/// `T: From<Incoming>` は「要求を包める型なら何でもよい」という指定。デーモンはトレイの操作も同じチャネルに
+/// 流すので、[`Incoming`] を含む別の型を受け口にできる。`Send + 'static` は別スレッドへ渡せる型の条件。
+pub fn spawn<T>(listener: TcpListener, config: ServerConfig, incoming: Sender<T>) -> Broadcaster
+where
+    T: From<Incoming> + Send + 'static,
+{
     let broadcaster = Broadcaster::default();
     let b = broadcaster.clone();
     let config = Arc::new(config);
@@ -197,11 +218,11 @@ fn read_line(reader: &mut impl BufRead, max: u64) -> Option<String> {
     }
 }
 
-fn handle_connection(
+fn handle_connection<T: From<Incoming>>(
     id: u64,
     stream: TcpStream,
     config: &ServerConfig,
-    incoming: &Sender<Incoming>,
+    incoming: &Sender<T>,
     broadcaster: &Broadcaster,
 ) {
     let Ok(write_half) = stream.try_clone() else {
@@ -209,9 +230,10 @@ fn handle_connection(
     };
     let (tx, rx) = mpsc::channel::<String>();
     spawn_writer(write_half, rx);
-    let conn = Connection {
+    let mut conn = Connection {
         id,
         tx,
+        gui: false,
         alive: Arc::new(AtomicBool::new(true)),
     };
     let mut reader = BufReader::new(stream);
@@ -268,6 +290,7 @@ fn handle_connection(
                     caller = p.caller();
                     log::info!("IPC: 接続 {id} を認証しました（client={}, {caller:?}）", p.client);
                     authed = true;
+                    conn.gui = caller.kind == ClientKind::Gui;
                     broadcaster.add(conn.clone());
                 }
                 DecodedRequest::Ok { id: rid, .. } | DecodedRequest::Invalid { id: rid, .. } => {
@@ -293,15 +316,13 @@ fn handle_connection(
                 ));
             }
             DecodedRequest::Ok { id: rid, request } => {
-                if incoming
-                    .send(Incoming {
-                        conn: conn.clone(),
-                        id: rid,
-                        request,
-                        caller,
-                    })
-                    .is_err()
-                {
+                let message = Incoming {
+                    conn: conn.clone(),
+                    id: rid,
+                    request,
+                    caller,
+                };
+                if incoming.send(message.into()).is_err() {
                     conn.respond(Response::err(
                         rid,
                         ErrorBody::new(ErrorCode::Internal, "daemon is shutting down"),

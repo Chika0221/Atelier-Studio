@@ -7,9 +7,10 @@
 //! 作らない」は HID の**読み取り**についての要件なので、列挙はその対象外と解釈した（未決事項として報告）。
 //! 将来は udev モニタ（Linux）/ WM_DEVICECHANGE（Windows）に置き換えられる。
 //!
-//! トレイ（メインスレッドで回す予定。docs/directory-structure.md §3.3）は未実装。
+//! トレイは別スレッドで動き（[`crate::tray`]）、操作は IPC の要求と同じチャネル（[`AppMessage`]）で届く。
 
 mod agent;
+mod tray;
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -25,14 +26,32 @@ use serde_json::Value;
 use crate::approval::ApprovalQueue;
 use crate::audit::AuditLog;
 use crate::diagnostics;
+use crate::gui_launcher::{GuiLauncher, NoLauncher};
 use crate::history::{HistoryService, Move};
 use crate::keyboard::{self, ConnectedKeyboard, Discovery};
 use crate::keymap_service::{self, SetKeyError};
 use crate::macros::MacroService;
 use crate::notify::{NoNotify, Notifier};
+use crate::tray::{TrayCommand, TraySink, TrayState};
 
 /// 抜き挿しを確かめる間隔。
 pub const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
+
+/// 状態機械に届くもの。IPC とトレイを1本のチャネルにまとめると、どちらでもすぐ起きられる（ポーリングしない）。
+///
+/// `enum` は「どれか1つ」の型で、それぞれが違う中身を持てる（Dart の sealed class に近い）。
+#[derive(Debug)]
+pub enum AppMessage {
+    Request(Incoming),
+    Tray(TrayCommand),
+}
+
+/// IPC サーバーが要求をそのままこのチャネルに入れられるようにする変換。
+impl From<Incoming> for AppMessage {
+    fn from(incoming: Incoming) -> Self {
+        Self::Request(incoming)
+    }
+}
 
 pub struct App {
     backend: Box<dyn HidBackend>,
@@ -53,6 +72,12 @@ pub struct App {
     approvals: ApprovalQueue,
     /// 承認待ちのデスクトップ通知。
     notifier: Box<dyn Notifier>,
+    /// トレイに状態を渡す口。無ければトレイなしで動く。
+    tray: Option<TraySink>,
+    /// トレイに最後に渡した状態（変わったときだけ渡すため）。
+    tray_published: Option<TrayState>,
+    /// トレイの「ウィンドウを開く」で GUI を起動する口。
+    launcher: Box<dyn GuiLauncher>,
 }
 
 impl App {
@@ -73,6 +98,9 @@ impl App {
             audit: None,
             approvals: ApprovalQueue::default(),
             notifier: Box::new(NoNotify),
+            tray: None,
+            tray_published: None,
+            launcher: Box::new(NoLauncher),
         }
     }
 
@@ -114,10 +142,12 @@ impl App {
     }
 
     /// 要求チャネルが閉じるまで回す。
-    pub fn run(mut self, rx: Receiver<Incoming>) {
+    pub fn run(mut self, rx: Receiver<AppMessage>) {
         self.rescan(true);
         let mut next_scan = Instant::now() + RESCAN_INTERVAL;
         loop {
+            // 前の周で状態が変わっていれば、寝る前にトレイへ反映する
+            self.publish_tray();
             // 承認待ちの期限も待ち時間に入れる（期限が来たらすぐ起きて却下扱いにする）
             let deadline = self
                 .approvals
@@ -125,7 +155,8 @@ impl App {
                 .map_or(next_scan, |e| e.min(next_scan));
             let wait = deadline.saturating_duration_since(Instant::now());
             match rx.recv_timeout(wait) {
-                Ok(inc) => self.dispatch(inc),
+                Ok(AppMessage::Request(inc)) => self.dispatch(inc),
+                Ok(AppMessage::Tray(command)) => self.handle_tray(command),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
@@ -153,7 +184,7 @@ impl App {
         }
     }
 
-    /// Vialモードを切り替える（ipc.md §4.3.1）。IPC の `vial_mode.set` と、トレイ（予定）が呼ぶ。
+    /// Vialモードを切り替える（ipc.md §4.3.1）。IPC の `vial_mode.set` と、トレイが呼ぶ。
     ///
     /// 呼び出し元の確認はしない（IPC 側でする）。今と同じ値なら何もしない。
     pub fn set_vial_mode(&mut self, active: bool) -> VialMode {
