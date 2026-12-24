@@ -166,8 +166,8 @@ pub struct Diagnostics {
     pub uinput: Option<Check>,
 }
 
-/// §4.3 `vial_mode.get` の result（§5.1 の data も同じ）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// §4.3 `vial_mode.get` の result（§4.3.1 の params / result、§5.1 の data も同じ）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VialMode {
     pub active: bool,
 }
@@ -181,6 +181,8 @@ pub enum KeyboardState {
     PermissionDenied,
     Unsupported,
     Error,
+    /// Vialモードのためデーモンが手放している（2026-12-24 追加）。
+    ClosedByVialMode,
 }
 
 /// §4.4 Keyboard。
@@ -382,6 +384,7 @@ pub struct CommandParams {
 pub const METHOD_HELLO: &str = "hello";
 pub const METHOD_DIAGNOSTICS_GET: &str = "diagnostics.get";
 pub const METHOD_VIAL_MODE_GET: &str = "vial_mode.get";
+pub const METHOD_VIAL_MODE_SET: &str = "vial_mode.set";
 pub const METHOD_KEYBOARD_GET: &str = "keyboard.get";
 pub const METHOD_KEYMAP_GET: &str = "keymap.get";
 pub const METHOD_KEYMAP_SET_KEY: &str = "keymap.set_key";
@@ -417,6 +420,7 @@ pub enum Request {
     Hello(HelloParams),
     DiagnosticsGet,
     VialModeGet,
+    VialModeSet(VialMode),
     KeyboardGet,
     KeymapGet,
     KeymapSetKey(SetKeyParams),
@@ -453,6 +457,7 @@ impl Request {
             Self::Hello(_) => METHOD_HELLO,
             Self::DiagnosticsGet => METHOD_DIAGNOSTICS_GET,
             Self::VialModeGet => METHOD_VIAL_MODE_GET,
+            Self::VialModeSet(_) => METHOD_VIAL_MODE_SET,
             Self::KeyboardGet => METHOD_KEYBOARD_GET,
             Self::KeymapGet => METHOD_KEYMAP_GET,
             Self::KeymapSetKey(_) => METHOD_KEYMAP_SET_KEY,
@@ -487,6 +492,7 @@ impl Request {
     fn params(&self) -> Value {
         match self {
             Self::Hello(p) => serde_json::to_value(p).expect("serialize"),
+            Self::VialModeSet(p) => serde_json::to_value(p).expect("serialize"),
             Self::KeymapSetKey(p) => serde_json::to_value(p).expect("serialize"),
             Self::KeymapApply(p) => serde_json::to_value(p).expect("serialize"),
             Self::MacroGet(p) | Self::MacroTest(p) | Self::ActionGet(p) => {
@@ -517,6 +523,7 @@ impl Request {
             METHOD_HELLO => Self::Hello(parse(params)?),
             METHOD_DIAGNOSTICS_GET => Self::DiagnosticsGet,
             METHOD_VIAL_MODE_GET => Self::VialModeGet,
+            METHOD_VIAL_MODE_SET => Self::VialModeSet(parse(params)?),
             METHOD_KEYBOARD_GET => Self::KeyboardGet,
             METHOD_KEYMAP_GET => Self::KeymapGet,
             METHOD_KEYMAP_SET_KEY => Self::KeymapSetKey(parse(params)?),

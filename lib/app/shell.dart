@@ -13,6 +13,7 @@ import '../features/agent/audit_page.dart';
 import '../features/agent/chat/chat_controller.dart';
 import '../features/agent/chat/chat_layout.dart';
 import '../features/agent/widgets/agent_widgets.dart';
+import '../features/home/vial_mode.dart';
 import '../features/keymap/draft_dialogs.dart';
 import '../features/keymap/keymap_controller.dart';
 import '../features/keymap/keymap_page.dart';
@@ -151,7 +152,9 @@ class _ShellState extends ConsumerState<Shell> {
     final kb = ref.watch(keyboardStatusProvider);
     final chatOpen = ref.watch(chatPanelOpenProvider);
 
+    final vialMode = conn.phase == DaemonPhase.connected && kb?.state == KeyboardState.closedByVialMode;
     final (statusColor, statusText) = switch ((conn.phase, kb?.isConnected)) {
+      _ when vialMode => (scheme.tertiary, 'Vialモード'),
       (DaemonPhase.connected, true) => (scheme.primary, '接続済み'),
       (DaemonPhase.connected, _) => (scheme.tertiary, 'キーボード未接続'),
       (DaemonPhase.connecting, _) => (scheme.outline, '接続中…'),
@@ -221,6 +224,7 @@ class _ShellState extends ConsumerState<Shell> {
                 WindowTitleBar(onClose: _close, leading: menu, title: const WindowTitle(), trailing: trailing)
               else
                 TitleRow(leading: menu, title: const WindowTitle(), trailing: trailing),
+              VialModeBar(active: vialMode, onExit: () => setVialMode(context, ref, false)),
               AgentBannerSlot(
                 banner: chatOpen ? null : agent.banner,
                 onUndo: (banner) => _undoAgent(banner.entryId),

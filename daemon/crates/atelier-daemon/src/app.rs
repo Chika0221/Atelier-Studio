@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use atelier_hid::{HidBackend, HidError};
 use atelier_ipc::message::{
-    Caller, ErrorBody, ErrorCode, Event, HistoryChanged, HistoryGetResult, HistorySource, KeyChanged,
-    KeyboardState, KeyboardStatus, Request, SetKeyResult, VialMode,
+    Caller, ClientKind, ErrorBody, ErrorCode, Event, HistoryChanged, HistoryGetResult, HistorySource,
+    KeyChanged, KeyboardState, KeyboardStatus, Request, SetKeyResult, VialMode,
 };
 use atelier_ipc::server::{Broadcaster, Incoming};
 use serde_json::Value;
@@ -39,7 +39,7 @@ pub struct App {
     keyboard: Option<Box<ConnectedKeyboard>>,
     status: KeyboardStatus,
     broadcaster: Broadcaster,
-    /// Vialモード（トレイから切り替える予定。今は常に false）。
+    /// Vialモード（`set_vial_mode` で切り替える）。この間 `keyboard` は常に `None`。
     vial_mode: bool,
     /// 前回試した候補のパス。変わっていなければ（権限エラー以外は）試し直さない。
     last_candidates: Vec<String>,
@@ -153,6 +153,48 @@ impl App {
         }
     }
 
+    /// Vialモードを切り替える（ipc.md §4.3.1）。IPC の `vial_mode.set` と、トレイ（予定）が呼ぶ。
+    ///
+    /// 呼び出し元の確認はしない（IPC 側でする）。今と同じ値なら何もしない。
+    pub fn set_vial_mode(&mut self, active: bool) -> VialMode {
+        let mode = VialMode { active };
+        if active == self.vial_mode {
+            return mode;
+        }
+        self.vial_mode = active;
+        if active {
+            // 通知の停止（0xD2）はファーム側の形式が未確定なので送らない。決まったら閉じる前にここで送る。
+            // `self.keyboard` は HID ハンドルを所有しているので、`None` を入れると古い値が捨てられ（drop）、
+            // その場でハンドルが閉じる（Dart の dispose のように close を呼ぶ必要はない）。
+            self.keyboard = None;
+            self.last_candidates.clear();
+            self.broadcaster.send(&Event::VialModeChanged(mode));
+            self.set_status(KeyboardStatus {
+                status: KeyboardState::ClosedByVialMode,
+                message: Some("Vialモード中です（キーボードを手放しています）".into()),
+                keyboard: None,
+            });
+        } else {
+            // 開き直す。Vial で変えられた分は rescan が履歴に取り込む
+            self.rescan(true);
+            // 列挙に失敗すると状態が変わらないので、Vialモードの表示を残さない
+            if self.status.status == KeyboardState::ClosedByVialMode {
+                self.set_status(KeyboardStatus {
+                    status: KeyboardState::Error,
+                    message: Some("HID を列挙できません".into()),
+                    keyboard: None,
+                });
+            }
+            // Vial がまだ通信していて失敗したときのために、次の定期の列挙でもう一度試す
+            if self.keyboard.is_none() {
+                self.last_candidates.clear();
+            }
+            // GUI が読み直せるように、開き直した後で知らせる（ipc.md §5.1）
+            self.broadcaster.send(&Event::VialModeChanged(mode));
+        }
+        mode
+    }
+
     /// 抜き挿しを確かめ、必要なら繋ぎ直す。`force` なら候補が変わっていなくても試す。
     pub fn rescan(&mut self, force: bool) {
         if self.vial_mode {
@@ -205,8 +247,6 @@ impl App {
     }
 
     /// 実機を読んで履歴の現在地と照合し、違えば外部変更として記録する。
-    ///
-    /// Vialモードを抜けたときにも呼ぶ予定（Vialモードの切り替えはトレイと一緒に実装する）。
     pub fn import_history(&mut self) {
         // self.history と self.keyboard は別のフィールドなので、同時に &mut で借りられる
         let (Some(history), Some(kb)) = (self.history.as_mut(), self.keyboard.as_mut()) else {
@@ -310,6 +350,9 @@ impl App {
     }
 
     fn not_connected(&self) -> ErrorBody {
+        if self.vial_mode {
+            return ErrorBody::new(ErrorCode::VialModeActive, "Vialモード中はキーボードを使えません");
+        }
         let reason = self.status.message.clone().unwrap_or_default();
         ErrorBody::new(
             ErrorCode::NotConnected,
@@ -338,6 +381,15 @@ impl App {
             Request::VialModeGet => to_value(&VialMode {
                 active: self.vial_mode,
             }),
+            Request::VialModeSet(p) => {
+                if caller.kind != ClientKind::Gui {
+                    return Err(ErrorBody::new(
+                        ErrorCode::PermissionDenied,
+                        "Vialモードの切り替えは設定 GUI からだけできます",
+                    ));
+                }
+                to_value(&self.set_vial_mode(p.active))
+            }
             Request::KeyboardGet => to_value(&self.status),
             Request::KeymapGet => {
                 let Some(kb) = self.keyboard.as_mut() else {

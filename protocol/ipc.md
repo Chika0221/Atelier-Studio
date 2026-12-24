@@ -160,7 +160,22 @@ params: なし
 | --- | --- | --- |
 | `active` | bool | Vialモード中なら `true` |
 
-> Vialモードの切り替えはトレイメニューからだけ行う（GUI からは切り替えない）。
+> Vialモードは手動で切り替える（`vial_mode.set`。自動検知は未実装）。
+
+### 4.3.1. `vial_mode.set`
+
+Vialモードに入る / 抜ける（2026-12-24 追加）。**`gui` からだけ**呼べる（CLI・エージェントは `permission_denied`）。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `active` | bool | `true` で入る、`false` で抜ける |
+
+result は `vial_mode.get` と同じ（切り替えた後の状態）。今と同じ値を指定したら成功として何もしない（イベントも送らない）。
+
+- 入る: デーモンはキーボードの HID を閉じ、抜けるまで再列挙も送信もしない。`keyboard.get` の `status` は `closed_by_vial_mode`、診断の `hid` は `error` / `closed_by_vial_mode` になる。`keymap.get`・書き込み・`history.*` は `vial_mode_active`。`vial_mode.changed` → `keyboard.changed` の順に送る。通知の停止（`0xD2`）は、ファーム側の形式が未確定なので送っていない。
+- 抜ける: 列挙し直して開き、Vial 側で変えられた分は履歴に `external` として取り込む。`keyboard.changed`（と必要なら `history.changed`）を送った後に `vial_mode.changed` を送る。
+
+エラー: `invalid_params` / `permission_denied`
 
 ### 4.4. `keyboard.get`
 
@@ -173,7 +188,7 @@ params: なし
 
 | result | 型 | 内容 |
 | --- | --- | --- |
-| `status` | string | `connected` / `not_found` / `permission_denied` / `unsupported` / `error` |
+| `status` | string | `connected` / `not_found` / `permission_denied` / `unsupported` / `error` / `closed_by_vial_mode`（2026-12-24 追加） |
 | `message` | string? | `connected` 以外のときの説明（GUI はそのまま表示してよい） |
 | `keyboard` | Keyboard? | `connected` のときだけ |
 
@@ -182,6 +197,7 @@ params: なし
 | `connected` | 開けて、Vial の定義も読めた |
 | `not_found` | usage page `0xFF60` のデバイスが無い |
 | `permission_denied` | 見えるが開けない（Linux なら udev ルールが無い） |
+| `closed_by_vial_mode` | Vialモードのため手放している（未接続のエラーではない） |
 | `unsupported` | 開けたが Vial のコマンドに応答しない（素の VIA ファームなど） |
 | `error` | 開けたが通信や定義の読み込みに失敗した |
 
@@ -1118,7 +1134,7 @@ Vialモードに入った / 抜けたとき。
 | `version_mismatch` | プロトコルバージョン不一致。デーモンは切断する |
 | `unknown_method` | 知らない `method` |
 | `invalid_params` | `params` の形が違う |
-| `vial_mode_active` | Vialモード中のため実行できない（キーマップ書き込みなど） |
+| `vial_mode_active` | Vialモード中のため実行できない（キーマップの読み書き・履歴など） |
 | `not_connected` | キーボードが繋がっていない（見つからない・開けない・Vial 非対応） |
 | `device_error` | キーボードとの通信に失敗した（応答なし・抜けた・応答が不正） |
 | `conflict` | 書く前に読んだ値が、GUI の思っている値（`expected`）と違った。何も書いていない（`keymap.apply` は1件でも違えば全部書かない） |
@@ -1130,7 +1146,7 @@ Vialモードに入った / 抜けたとき。
 | `approval_required` | 承認されていないマクロ・アクションを実行しようとした（2026-12-19 追加） |
 | `hash_mismatch` | 承認後にファイルが書き換えられている。実行していない。再承認が必要（2026-12-19 追加） |
 | `unsupported` | この OS ではまだ使えない機能（Windows のマクロ実行など）（2026-12-19 追加） |
-| `permission_denied` | OS の権限が無い（Linux で `/dev/uinput` に書けないなど）、または CLI からは許していない操作（承認・却下、マクロ・アクションの書き込み）（2026-12-19 追加） |
+| `permission_denied` | OS の権限が無い（Linux で `/dev/uinput` に書けないなど）、または CLI からは許していない操作（承認・却下、マクロ・アクションの書き込み、Vialモードの切り替え）（2026-12-19 追加） |
 | `execution_failed` | マクロのアクションが失敗した（終了コード ≠ 0・外部コマンドが無い・選択テキストが無いなど）（2026-12-19 追加） |
 | `timeout` | コマンドがタイムアウトした（kill 済み）（2026-12-19 追加） |
 | `approval_rejected` | 承認待ちがユーザーに却下された。何も書いていない（2026-12-19 追加。CLI は終了コード 6） |

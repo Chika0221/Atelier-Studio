@@ -80,7 +80,7 @@ void main() {
       final typed = switch (methodById[resp.id]) {
         IpcMethods.hello => HelloResult.fromJson(result).toJson(),
         IpcMethods.diagnosticsGet => Diagnostics.fromJson(result).toJson(),
-        IpcMethods.vialModeGet => VialMode.fromJson(result).toJson(),
+        IpcMethods.vialModeGet || IpcMethods.vialModeSet => VialMode.fromJson(result).toJson(),
         IpcMethods.keyboardGet => KeyboardStatus.fromJson(result).toJson(),
         IpcMethods.keymapGet => KeymapData.fromJson(result).toJson(),
         IpcMethods.keymapSetKey => SetKeyResult.fromJson(result).toJson(),

@@ -1,5 +1,6 @@
 {"event":"vial_mode.changed","data":{"active":true}}
 {"event":"vial_mode.changed","data":{"active":false}}
+{"event":"keyboard.changed","data":{"status":"closed_by_vial_mode","message":"Vialモード中です（キーボードを手放しています）"}}
 {"event":"diagnostics.changed","data":{"hid":{"status":"error","code":"not_found","message":"キーボードが見つかりません"},"audio":{"status":"ok"},"udev":{"status":"ok"}}}
 {"event":"keyboard.changed","data":{"status":"not_found","message":"Vial キーボード（usage page 0xFF60）が見つかりません"}}
 {"event":"keyboard.changed","data":{"status":"connected","keyboard":{"name":"Sample 2x3","vendor_id":65261,"product_id":1,"path":"/dev/hidraw3","via_protocol":9,"vial_protocol":6,"keyboard_uid":"1122334455667788"}}}

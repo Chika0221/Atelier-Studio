@@ -223,6 +223,9 @@ enum KeyboardState {
   unsupported('unsupported'),
   error('error'),
 
+  /// Vialモードのためデーモンが手放している（未接続のエラーではない）。
+  closedByVialMode('closed_by_vial_mode'),
+
   /// このクライアントが知らない値（新しいデーモン）。
   unknown('unknown');
 
@@ -2157,6 +2160,7 @@ abstract final class IpcMethods {
   static const hello = 'hello';
   static const diagnosticsGet = 'diagnostics.get';
   static const vialModeGet = 'vial_mode.get';
+  static const vialModeSet = 'vial_mode.set';
   static const keyboardGet = 'keyboard.get';
   static const keymapGet = 'keymap.get';
   static const keymapSetKey = 'keymap.set_key';

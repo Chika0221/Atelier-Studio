@@ -40,7 +40,7 @@ Atelier Board は、4つのベイにモジュールを挿し替えて操作を�
 | --- | --- |
 | デーモン | `daemon/` の Cargo workspace（`atelier-core` / `atelier-hid` / `atelier-ipc` / `atelier-daemon` の4 crate）。`atelier-platform` は未作成 |
 | HID | usage page `0xFF60` / usage `0x61` の列挙と Vial 応答による検出（VID/PID 非依存）、約2秒ごとの再列挙、VIA `0x01/0x02/0x04/0x05/0x11/0x12`、Vial `0xFE 00/01/02`（定義の取得・xz 展開）、vial.json の KLE 解釈 |
-| IPC | TCP ループバック + JSON Lines、接続ファイル `daemon.json` とトークン認証。要求 `hello` / `diagnostics.get` / `vial_mode.get` / `keyboard.get` / `keymap.get` / `keymap.set_key`、イベント `vial_mode.changed` / `diagnostics.changed` / `keyboard.changed` / `keymap.changed`（`protocol/ipc.md` §4・§5）。GUI 側クライアントは `lib/core/ipc/` |
+| IPC | TCP ループバック + JSON Lines、接続ファイル `daemon.json` とトークン認証。要求 `hello` / `diagnostics.get` / `vial_mode.get` / `vial_mode.set` / `keyboard.get` / `keymap.get` / `keymap.set_key`、イベント `vial_mode.changed` / `diagnostics.changed` / `keyboard.changed` / `keymap.changed`（`protocol/ipc.md` §4・§5）。GUI 側クライアントは `lib/core/ipc/` |
 | キーマップ | 全レイヤーの読み出しと配列図の表示、1キー書き込み（書く前に読む → 書く → 読み直す。`QK_BOOT` は拒否）。下書き → ［適用］でまとめて書く（`Ctrl+S`）、適用済みの変更履歴（デーモンが `history.json` に直近 50 件）と Undo / Redo・履歴パネルまで実装 |
 | 診断 | HID / udev / 音声（Linux は `pactl info`）の確認と GUI の診断画面。Windows の Core Audio の確認は未実装（`not_applicable` を返す） |
 | GUI | `lib/app/` のシェル（サイドバーは「キーマップ」「マクロ」「診断」「監査ログ」の4画面）、`material_ui` による M3E の部品、`detent_ui` のトークンに合わせた配色、Kosugi Maru。状態管理は Riverpod（`hooks_riverpod`） |
@@ -49,7 +49,7 @@ Atelier Board は、4つのベイにモジュールを挿し替えて操作を�
 | ウィンドウ | 初期 1120 × 760・最小 880 × 640、中央配置、`bitsdojo_window` によるカスタムタイトルバー |
 | テスト | Rust: `atelier-core` / `atelier-ipc` / `atelier-daemon` の単体テスト、`atelier-hid`（プロトコル）/ `atelier-ipc`（fixtures・サーバ）の結合テスト、偽デバイスでのデーモン結合テスト。Flutter: `test/` 配下の IPC・キーコード・配列・アプリのテスト |
 | 配布準備 | udev ルール（Vial のシリアル番号で照合）、systemd user unit、deb 定義、同梱ビルドスクリプト |
-| 未実装 | Vialモードの切り替え（`vial_mode.get` は常に `false`）、GUI からのデーモン起動（`daemon_launcher.dart`）、トレイ、プロファイル・モジュール割り当て・音量・OLED、マクロのキーボードからの起動、自動起動、設定の永続化 |
+| 未実装 | Vialモードの自動検知（切り替えは GUI からの手動のみ）、GUI からのデーモン起動（`daemon_launcher.dart`）、トレイ、プロファイル・モジュール割り当て・音量・OLED、マクロのキーボードからの起動、自動起動、設定の永続化 |
 
 `assets/keyboard/vial.json` と `assets/keyboard/keycodes.json` は置いていません。配列定義はデーモンがキーボードから読み、キーコード表は `lib/core/keyboard/keycodes.dart` に直接書いています。実機での動作は Vial ファームの市販キーボードでの手順（[Linux での準備と実機確認](linux-setup.md)）を用意した段階で、Windows での動作と Atelier Board 本体での動作は未確認です。
 
@@ -124,7 +124,7 @@ flowchart LR
 
 ### 5.4. Vialモード
 
-Vial 公式アプリをフォールバックとして使うため、デーモンのトレイから手動で切り替えます。
+Vial 公式アプリをフォールバックとして使うため、手動で切り替えます。今は GUI のメニューと帯の［解除］から切り替えます（トレイは未実装）。`0xD2` はファーム側の形式が未確定なので、今は送らず HID を閉じるだけです。
 
 | 状態 | 動作 |
 | --- | --- |
