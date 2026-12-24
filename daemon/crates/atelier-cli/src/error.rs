@@ -126,6 +126,12 @@ impl From<ErrorBody> for CliError {
                 msg,
                 "この操作は CLI からはできません。設定 GUI から操作してください",
             ),
+            ErrorCode::ApprovalRequired | ErrorCode::HashMismatch => Self::new(
+                "NOT_APPROVED",
+                exit::OTHER,
+                msg,
+                "承認されていないものは実行できません。内容を確かめて、設定 GUI か `atelier macro apply` で承認を受けてください",
+            ),
             ErrorCode::DeviceError | ErrorCode::VerifyFailed => Self::new(
                 "DEVICE_ERROR",
                 exit::OTHER,

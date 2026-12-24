@@ -89,7 +89,7 @@ impl Ctx<'_> {
         }
     }
 
-    fn note(&mut self, text: &str) {
+    pub(crate) fn note(&mut self, text: &str) {
         let _ = writeln!(self.err, "{text}");
     }
 
@@ -98,7 +98,7 @@ impl Ctx<'_> {
     }
 }
 
-fn to_typed<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, CliError> {
+pub(crate) fn to_typed<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, CliError> {
     serde_json::from_value(v).map_err(|e| {
         CliError::new(
             "ERROR",
@@ -109,7 +109,7 @@ fn to_typed<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, CliError> {
     })
 }
 
-fn call<T: serde::de::DeserializeOwned>(client: &mut Client, req: Request) -> Result<T, CliError> {
+pub(crate) fn call<T: serde::de::DeserializeOwned>(client: &mut Client, req: Request) -> Result<T, CliError> {
     to_typed(client.call(&req, &mut |_| {})?)
 }
 
@@ -180,7 +180,12 @@ pub fn pending_list(ctx: &mut Ctx) -> CmdResult {
     if r.pending.is_empty() {
         human.push_str("承認待ちはありません\n");
     }
-    ctx.emit("pending list", json!({"pending": r.pending}), &human);
+    let pending: Vec<Value> = r
+        .pending
+        .iter()
+        .map(crate::macro_commands::redact_pending)
+        .collect();
+    ctx.emit("pending list", json!({"pending": pending}), &human);
     Ok(())
 }
 
@@ -271,6 +276,11 @@ pub fn watch_line(ev: &Event) -> Option<Value> {
         Event::MacroExecuted(m) => Some(json!({
             "event": "macro.executed",
             "data": {"id": m.id, "ok": m.ok, "error_code": m.error_code},
+        })),
+        // 承認待ちに付くマクロの中身は流さない
+        Event::ApprovalCreated(p) => Some(json!({
+            "event": "approval.created",
+            "data": crate::macro_commands::redact_pending(p),
         })),
         other => serde_json::to_value(other).ok(),
     }
