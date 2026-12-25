@@ -313,6 +313,37 @@ class KeymapController extends Notifier<KeymapViewState> {
     state = state.copyWith(draft: d.edit((layer: state.layer, row: sel.row, col: sel.col), keycode));
   }
 
+  /// 複数のキーをまとめて下書きに置く（Undo 1回で戻る）。
+  ///
+  /// 変わったキー数と、置いた後の下書きを返す（［元に戻す］で [undoBatch] に渡す）。編集できないときは `null`。
+  ({int changed, KeymapDraft after})? editMany(Map<DraftKey, int> values) {
+    final d = state.draft;
+    if (!state.editable || d == null) return null;
+    final next = d.editAll(values);
+    final changed = values.keys.where((k) {
+      return next.valueAt(k.layer, k.row, k.col) != d.valueAt(k.layer, k.row, k.col);
+    }).length;
+    state = state.copyWith(draft: next);
+    return (changed: changed, after: next);
+  }
+
+  /// [editMany] を取り消す。戻せたら `null`、戻さなかったときはその理由（画面に出す文）。
+  ///
+  /// その後に下書きが動いていたら戻さない（別の操作を取り消さないため）。
+  String? undoBatch(KeymapDraft after) {
+    if (!identical(state.draft, after)) return 'その後に下書きが変わったため、戻しませんでした。Ctrl+Z で順に戻せます';
+    if (!state.editable) return '今は編集できないため、元に戻せませんでした';
+    state = state.copyWith(draft: after.undo());
+    return null;
+  }
+
+  /// 実機のキーマップを読み直して返す（ファイルへの書き出し用。画面の下書きには触れない）。
+  Future<KeymapData> readDevice() {
+    final repo = _repo;
+    if (repo == null) throw const IpcError(IpcError.notConnected, 'キーボードが繋がっていません');
+    return repo.fetch();
+  }
+
   /// 下書きを1操作戻す。
   void undo() {
     final d = state.draft;

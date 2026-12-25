@@ -1,4 +1,5 @@
 import '../../core/ipc/messages.dart';
+import '../../core/keyboard/keycodes.dart';
 
 /// 下書きのキーの位置。
 typedef DraftKey = ({int layer, int row, int col});
@@ -18,6 +19,9 @@ class DraftConflict {
   /// 今の実機の値。
   final int newBase;
 }
+
+/// レイヤーの複製・入れ替えで置く値と、`QK_BOOT` のために変えなかったキー位置の数。
+typedef LayerValues = ({Map<DraftKey, int> values, int skippedBoot});
 
 /// [KeymapDraft.rebase] の結果。
 class RebaseResult {
@@ -87,15 +91,60 @@ class KeymapDraft {
   bool isPending(int layer, int row, int col) => entries.containsKey((layer: layer, row: row, col: col));
 
   /// 1キー置く（1操作）。表示中の値と同じなら何もしない。新しい操作なので Redo 側は捨てる。
-  KeymapDraft edit(DraftKey key, int keycode) {
-    if (!_valid(base, key) || valueAt(key.layer, key.row, key.col) == keycode) return this;
+  KeymapDraft edit(DraftKey key, int keycode) => editAll({key: keycode});
+
+  /// 複数のキーをまとめて置く（全部で1操作。Undo 1回で戻る）。何も変わらなければ自分を返す。
+  KeymapDraft editAll(Map<DraftKey, int> values) {
     final next = Map.of(entries);
-    if (base.keycodeAt(key.layer, key.row, key.col) == keycode) {
-      next.remove(key);
-    } else {
-      next[key] = keycode;
+    var changed = false;
+    for (final MapEntry(:key, value: keycode) in values.entries) {
+      if (!_valid(base, key) || valueAt(key.layer, key.row, key.col) == keycode) continue;
+      changed = true;
+      if (base.keycodeAt(key.layer, key.row, key.col) == keycode) {
+        next.remove(key);
+      } else {
+        next[key] = keycode;
+      }
     }
+    if (!changed) return this;
     return KeymapDraft._(base, Map.unmodifiable(next), [..._undo, entries], const [], historyCursor, _jump);
+  }
+
+  /// レイヤー [from] の表示中の内容を [to] に上書きする値（[editAll] に渡す）。
+  LayerValues copyLayerValues(int from, int to) => _layerValues((k) {
+    return {(layer: to, row: k.row, col: k.col): valueAt(from, k.row, k.col)};
+  });
+
+  /// レイヤー [a] と [b] の表示中の内容を交換する値（[editAll] に渡す）。
+  LayerValues swapLayerValues(int a, int b) => _layerValues((k) {
+    return {
+      (layer: a, row: k.row, col: k.col): valueAt(b, k.row, k.col),
+      (layer: b, row: k.row, col: k.col): valueAt(a, k.row, k.col),
+    };
+  });
+
+  /// 配列図のキー位置ごとに値を作る。`QK_BOOT` はデーモンが書き込みを拒むので、`QK_BOOT` が新しい場所に
+  /// 移る位置は丸ごと（入れ替えなら両方のレイヤーとも）変えない。載せると［適用］全体が失敗するため。
+  LayerValues _layerValues(Map<DraftKey, int> Function(LayoutKey k) at) {
+    final boot = KeycodeTable(base.keycodeVersion).qkBoot;
+    final values = <DraftKey, int>{};
+    final skipped = <(int, int)>{};
+    for (final k in base.layout.keys) {
+      if (k.row >= base.rows || k.col >= base.cols) continue;
+      final part = at(k);
+      final blocked = part.entries.any(
+        (e) =>
+            e.value == boot &&
+            valueAt(e.key.layer, k.row, k.col) != boot &&
+            base.keycodeAt(e.key.layer, k.row, k.col) != boot,
+      );
+      if (blocked) {
+        skipped.add((k.row, k.col));
+      } else {
+        values.addAll(part);
+      }
+    }
+    return (values: values, skippedBoot: skipped.length);
   }
 
   /// 1操作戻す。戻せる操作が無ければ `null`（呼び出し側が「適用済みの履歴へ続ける」などを決める）。
