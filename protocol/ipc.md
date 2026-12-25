@@ -424,13 +424,13 @@ CLI からの `keymap.set_key` は内部的に1件の `keymap.apply` として�
 | --- | --- | --- |
 | `send_keys` | `keys`: string[]（1〜8 個） | 同時押し。`keys` の順に押し、逆順に離す。キー名は QMK 風（下表） |
 | `paste_text` | `text`: string, `expand`?: bool | クリップボードに入れて `Ctrl+V`。**実行後に元のクリップボードの内容を戻す**。`expand` が `true` のときだけ `text` の `{…}` を実行時に置き換える（下の「差し込み」） |
-| `open_app` | `app`: string | アプリを起動する（終了は待たない）。Linux はデスクトップエントリ（`<app>.desktop`）を `gio launch` で、無ければ PATH の実行ファイルを引数なしで起動 |
-| `open_url` | `url`: string | URL を既定のアプリ（ブラウザ・メーラー）で開く（終了は待たない）。Linux は `xdg-open` に引数として渡す（シェルを通さない）。下の「URL」 |
+| `open_app` | `app`: string | アプリを起動する（終了は待たない）。Linux はデスクトップエントリ（`<app>.desktop`）を `gio launch` で、無ければ PATH の実行ファイルを引数なしで起動。Windows はアプリ名（`notepad` など）か実行ファイルの絶対パスを `ShellExecuteW` で起動 |
+| `open_url` | `url`: string | URL を既定のアプリ（ブラウザ・メーラー）で開く（終了は待たない）。Linux は `xdg-open` に引数として渡し、Windows は `ShellExecuteW` に渡す（どちらもシェルを通さない）。下の「URL」 |
 | `media` | `command`: string | メディア・音量キーを1回送る。`command` は `play_pause` / `next` / `previous` / `volume_up` / `volume_down` / `mute` |
-| `run_command` | `command`: string, `timeout_ms`?: int | Linux は `sh -c`、Windows は PowerShell（未実装）。**後続のアクションは終了を待つ**。既定 30 秒でタイムアウトし、プロセスグループごと kill して失敗。終了コード ≠ 0 も失敗 |
+| `run_command` | `command`: string, `timeout_ms`?: int | Linux は `sh -c`、Windows は PowerShell（`powershell.exe -NoProfile -NonInteractive -Command`。入出力は UTF-8）。**後続のアクションは終了を待つ**。既定 30 秒でタイムアウトし、子孫ごと kill（Linux はプロセスグループ、Windows は Job Object）して失敗。終了コード ≠ 0 も失敗 |
 | `transform_paste` | `command`: string, `timeout_ms`?: int | `Ctrl+C` で選択をコピー → `command` の stdin に渡す → stdout（末尾の改行1つは落とす）を貼り付け → クリップボードを戻す。既定 60 秒でタイムアウト |
 | `delay` | `ms`: int（0〜600000） | 待つ |
-| `notify` | `text`: string, `title`?: string | デスクトップ通知（Linux は `notify-send`） |
+| `notify` | `text`: string, `title`?: string | デスクトップ通知（Linux は `notify-send`、Windows はタスクトレイからの通知 `Shell_NotifyIconW`） |
 | `custom` | `action`: string, `params`?: object | ユーザー定義アクションを呼ぶ。`params` は ActionFile の `params` の定義に合うこと（未知の引数・必須の欠け・型違いは plan で `invalid_params`） |
 | `call_macro` | `macro`: string（マクロ ID） | 別のマクロのアクション列をここで実行し、終わってから次に進む。下の「マクロの呼び出し」 |
 
@@ -1043,7 +1043,7 @@ CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19
 
 ### アプリ別音量の共通事項（§4.32〜§4.34。2026-12-24 追加）
 
-再生中のアプリの一覧と、アプリごとの音量・ミュート。Linux は `pactl`（PipeWire の PulseAudio 互換）を使う。Windows は未対応（`unsupported`）。`pactl` はデーモンの音声用スレッドで順に実行し（1回 3 秒でタイムアウト）、キーボード（HID）の処理は待たせない。そのため、ほかの要求より後に応答が返ることがある。
+再生中のアプリの一覧と、アプリごとの音量・ミュート。Linux は `pactl`（PipeWire の PulseAudio 互換）、Windows は Core Audio のオーディオセッションを使う（2026-12-25 追加）。操作はデーモンの音声用スレッドで順に実行し（`pactl` は1回 3 秒でタイムアウト）、キーボード（HID）の処理は待たせない。そのため、ほかの要求より後に応答が返ることがある。
 
 **AudioApp**
 
@@ -1063,6 +1063,8 @@ CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19
 
 一覧は `id` の順。
 
+**Windows の対応**（上の sink-input をオーディオセッションに読み替える）: 有効な出力デバイスすべてのセッション（終了したものを除く。停止中のものは含む）が対象。`id` は実行ファイル名から作る（読めないプロセスは表示名、それも無ければ `#<番号>`）。`name` はセッションの表示名、無ければ拡張子を除いた実行ファイル名。システム音は鳴っている間だけ `id: "system_sounds"`・`name: "システム音"` で出る。`volume` は 100 が上限。外部での変化は、接続があるクライアントが1つ以上ある間だけ 1 秒ごとに確かめて §5.11 を送る（接続が無い間は定期的に起きない。接続が来たら1回読み直す）。
+
 **AudioState**
 
 | キー | 型 | 内容 |
@@ -1074,7 +1076,7 @@ CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19
 
 params: なし。どの呼び出し元からも使える。result は AudioState（`error` は付かない。読めないときは応答がエラーになる）。
 
-エラー: `unsupported`（この OS では未対応・`pactl` が見つからない）/ `execution_failed`（音声サーバーに繋がらないなど、`pactl` が失敗した）/ `timeout`
+エラー: `unsupported`（この OS では未対応・`pactl` が見つからない）/ `execution_failed`（`pactl` または Core Audio の操作が失敗した）/ `timeout`
 
 ### 4.33. `audio.set_volume`
 
@@ -1250,7 +1252,7 @@ Vialモードに入った / 抜けたとき。
 
 再生の開始・終了・音量・ミュートが変わったとき（ほかのアプリからの変更も含む）や、音声サーバーが落ちた / 戻ったとき。全接続に送る。data は AudioState（§4.32 の共通事項）で、**一覧の全体**。読めなくなったときは `apps` が `[]` で `error` が付く。
 
-デーモンは定期的な問い合わせをせず、`pactl subscribe` で変化を受ける。続けて起きた変化は約 150 ms ごとにまとめて1回送る。
+Linux のデーモンは定期的な問い合わせをせず、`pactl subscribe` で変化を受ける（Windows は接続がある間だけ 1 秒ごとに読み直す。§4.32〜§4.34 の共通事項）。続けて起きた変化は約 150 ms ごとにまとめて1回送る。
 
 ---
 
@@ -1300,14 +1302,14 @@ Vialモードに入った / 抜けたとき。
 - [ ] レイヤー状態イベント（`0xC3` 由来）
 - [ ] プロファイル: 一覧 / 取得 / 保存 / 複製 / インポート・エクスポート
 - [x] 実行中の音声セッション一覧と、アプリごとの音量・ミュート（2026-12-24。§4.32〜§4.34・§5.11）
-- [ ] 音量: フェーダー・プロファイルからの割り当て、Windows の実装
+- [ ] 音量: フェーダー・プロファイルからの割り当て、Windows の実機確認（2026-12-25 実装）
 - [x] マクロ（2026-12-19、旧・コマンド。上位 7.3.3）: 一覧 / 取得 / plan → apply（`base_revision`、plan → apply の2段が常に必要）/ テスト実行。イベント `macro.changed`・`macro.executed`（§4.8〜§4.12・§5.5〜§5.6）
 - [x] ユーザー定義アクション（2026-12-19）: 一覧 / 取得（引数定義を含む）/ 承認（登録・再承認）/ 削除（常に承認）。イベント `action.changed`（§4.13〜§4.16・§5.7）
 - [x] マクロ・ユーザー定義アクションのインポート・エクスポート（2026-12-22）: `.atpack` の書き出し / 検証つきの確認 / 競合を選べる取り込み（常に未承認）。§4.28〜§4.30
 - [x] ユーザー定義アクションのひな形づくり（2026-12-22）: `action.create`（§4.31）、`action.get` の `dir`
 - [x] CLI・AI エージェントからのマクロの操作（2026-12-24）: §4.35〜§4.37
 - [x] マクロのアクション追加（2026-12-23）: `open_url`・`media`・`call_macro`、`paste_text` の差し込み（`expand`）
-- [ ] マクロ: キーボードからの起動（カスタムキーコード → マクロ ID の対応・Raw HID の通知形式。ファーム側が未定）、モジュール操作子への割り当て、Windows の実装（今は `unsupported`）
+- [ ] マクロ: キーボードからの起動（カスタムキーコード → マクロ ID の対応・Raw HID の通知形式。ファーム側が未定）、モジュール操作子への割り当て、Windows の実機確認（2026-12-25 実装）
 - [ ] OLED: 設定の取得 / 保存
 - [ ] 自動起動の取得 / 設定
 
