@@ -12,6 +12,7 @@ pub mod macro_approval;
 pub mod macros;
 pub mod message;
 pub mod server;
+pub mod trial;
 
 /// このデーモンが話す IPC プロトコルのバージョン（ipc.md 冒頭）。
 pub const PROTOCOL_VERSION: u32 = 1;

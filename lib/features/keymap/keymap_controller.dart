@@ -555,6 +555,9 @@ class KeymapController extends Notifier<KeymapViewState> {
     } on IpcError catch (e) {
       state = state.copyWith(applying: false);
       switch (e.code) {
+        // 試し打ち中は何も書いていない。下書きは残して、デーモンの文をそのまま出す
+        case IpcError.conflict when e.data?['trial_active'] == true:
+          return ApplyOutcome(ok: false, message: e.message);
         case IpcError.conflict:
           // 何も書かれていない。読み直して載せ直す（食い違ったキーは conflicts で聞く）
           await load();

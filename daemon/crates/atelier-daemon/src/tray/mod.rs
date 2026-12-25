@@ -31,6 +31,15 @@ pub enum TrayKeyboard {
     VialMode,
 }
 
+/// トレイに出す試し打ちの状態（残り秒数は出さない。毎秒の作り直しを避ける）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayTrial {
+    /// 期限まで数えている。
+    Running,
+    /// 元に戻すのを待っている。
+    Waiting,
+}
+
 /// トレイに出す状態。これが変わったときだけ表示を作り直す。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TrayState {
@@ -39,6 +48,7 @@ pub struct TrayState {
     pub can_undo: bool,
     /// 承認待ちの件数。
     pub pending: usize,
+    pub trial: Option<TrayTrial>,
 }
 
 /// トレイからの操作。
@@ -48,6 +58,10 @@ pub enum TrayCommand {
     /// 切り替え後の値。
     SetVialMode(bool),
     Undo,
+    /// 試し打ちを維持する。
+    KeepTrial,
+    /// 試し打ちを今すぐ戻す。
+    RevertTrial,
 }
 
 /// メニューの1行。
@@ -107,6 +121,17 @@ impl TrayState {
                 Some(TrayCommand::Undo),
             ),
         ];
+        if let Some(trial) = self.trial {
+            menu.push(MenuEntry::Separator);
+            if trial == TrayTrial::Running {
+                menu.push(item("試し打ちを維持する", true, Some(TrayCommand::KeepTrial)));
+            }
+            menu.push(item(
+                "試し打ちを今すぐ戻す",
+                matches!(self.keyboard, TrayKeyboard::Connected(_)),
+                Some(TrayCommand::RevertTrial),
+            ));
+        }
         // 承認はトレイからはしない（中身を見ずに承認できないように、GUI を開くだけ）
         if self.pending > 0 {
             menu.push(MenuEntry::Separator);
@@ -212,7 +237,30 @@ mod tests {
             keyboard,
             can_undo,
             pending,
+            trial: None,
         }
+    }
+
+    #[test]
+    fn trial_adds_keep_and_revert() {
+        let commands = |trial| -> Vec<TrayCommand> {
+            let mut s = state(TrayKeyboard::Connected("k".into()), true, 0);
+            s.trial = trial;
+            s.menu()
+                .into_iter()
+                .filter_map(|e| match e {
+                    MenuEntry::Item { command, .. } => command,
+                    _ => None,
+                })
+                .filter(|c| matches!(c, TrayCommand::KeepTrial | TrayCommand::RevertTrial))
+                .collect()
+        };
+        assert!(commands(None).is_empty());
+        assert_eq!(
+            commands(Some(TrayTrial::Running)),
+            [TrayCommand::KeepTrial, TrayCommand::RevertTrial]
+        );
+        assert_eq!(commands(Some(TrayTrial::Waiting)), [TrayCommand::RevertTrial]);
     }
 
     fn undo_enabled(s: &TrayState) -> bool {

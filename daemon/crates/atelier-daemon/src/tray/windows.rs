@@ -26,6 +26,8 @@ fn command_id(command: TrayCommand) -> &'static str {
         TrayCommand::SetVialMode(true) => "vial_on",
         TrayCommand::SetVialMode(false) => "vial_off",
         TrayCommand::Undo => "undo",
+        TrayCommand::KeepTrial => "trial_keep",
+        TrayCommand::RevertTrial => "trial_revert",
     }
 }
 
@@ -35,6 +37,8 @@ fn command_from_id(id: &str) -> Option<TrayCommand> {
         TrayCommand::SetVialMode(true),
         TrayCommand::SetVialMode(false),
         TrayCommand::Undo,
+        TrayCommand::KeepTrial,
+        TrayCommand::RevertTrial,
     ]
     .into_iter()
     .find(|&c| command_id(c) == id)

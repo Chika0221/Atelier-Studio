@@ -276,6 +276,7 @@ impl ApplyReport {
                 guard: None,
                 approval_id: None,
                 history_id: None,
+                trial: None,
             }),
             Some(f) => Err(f),
         }

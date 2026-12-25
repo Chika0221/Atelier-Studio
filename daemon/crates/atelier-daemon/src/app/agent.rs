@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 use atelier_ipc::message::{
     ApplyChange, ApplyParams, ApplyResult, ApprovalOutcome, ApprovalResolved, AuditApproval, AuditEntry,
     AuditResult, Caller, ClientKind, ErrorBody, ErrorCode, Event, FindingDto, GuardReport, GuardrailData,
-    HistoryMoveResult, HistoryWriteResult, KeyChanged, KeyDiff, KeymapState, PendingDto, Request, Response,
-    SetKeyResult,
+    HistoryMoveResult, HistorySource, HistoryWriteResult, KeyChanged, KeyDiff, KeymapState, PendingDto,
+    Request, Response, SetKeyResult,
 };
 use atelier_ipc::server::{Connection, Incoming};
 use serde_json::{Value, json};
 
 use super::App;
+use super::trial::RevertCause;
 use crate::approval::{ApprovalQueue, Pending, PendingKind};
 use crate::history::{Move, rfc3339_utc, summarize};
 use crate::keymap_service;
@@ -213,17 +214,41 @@ impl App {
     ) -> Result<Value, ErrorBody> {
         let command = p.command.clone().unwrap_or_else(|| "keymap.apply".into());
         let dry = p.dry_run == Some(true);
-        let plan = if dry || caller.kind == ClientKind::Cli || p.base_revision.is_some() {
-            Some(self.keymap_plan(&p, caller)?)
-        } else {
-            if self.vial_mode {
-                return Err(ErrorBody::new(
-                    ErrorCode::VialModeActive,
-                    "Vialモード中は書き込めません",
-                ));
+        let trial_secs = p.trial_secs.filter(|_| !dry);
+        if !dry {
+            let free = match trial_secs {
+                Some(secs) => self.check_trial_start(secs),
+                None => self.check_trial_free(),
+            };
+            if let Err(e) = free {
+                // 承認されたのに書かなかったものは、監査ログに残す
+                if approval.is_some() {
+                    self.audit(Rec {
+                        caller,
+                        command: &command,
+                        summary: e.message.clone(),
+                        result: AuditResult::Failed,
+                        approval_id: approval,
+                        history_id: None,
+                        error_code: Some(code_str(e.code)),
+                        changes: Vec::new(),
+                    });
+                }
+                return Err(e);
             }
-            None
-        };
+        }
+        let plan =
+            if dry || caller.kind == ClientKind::Cli || p.base_revision.is_some() || trial_secs.is_some() {
+                Some(self.keymap_plan(&p, caller)?)
+            } else {
+                if self.vial_mode {
+                    return Err(ErrorBody::new(
+                        ErrorCode::VialModeActive,
+                        "Vialモード中は書き込めません",
+                    ));
+                }
+                None
+            };
         if let Some(pl) = &plan {
             if dry {
                 return to_value(&ApplyResult {
@@ -232,11 +257,26 @@ impl App {
                     guard: pl.guard.clone(),
                     approval_id: None,
                     history_id: None,
+                    trial: None,
                 });
             }
             if let Some(g) = pl.guard.as_ref().filter(|g| g.blocked) {
                 self.audit_blocked(caller, &command, g, pl.changes.iter().map(diff_of).collect());
                 return Err(blocked_error(g));
+            }
+        }
+        // 試し打ちは、書く前に「何から何にするか」を保存する（途中で落ちても戻せるように）
+        let mut trial = false;
+        if let (Some(secs), Some(pl)) = (trial_secs, &plan) {
+            let changes: Vec<KeyDiff> = pl
+                .changes
+                .iter()
+                .filter(|c| c.before != c.after)
+                .map(diff_of)
+                .collect();
+            if !changes.is_empty() {
+                self.trial_begin(pl.uid.clone(), secs, changes)?;
+                trial = true;
             }
         }
         let guard = plan.and_then(|pl| pl.guard);
@@ -269,6 +309,9 @@ impl App {
                 r.guard = guard;
                 r.approval_id = approval;
                 r.history_id = history_id;
+                if trial {
+                    r.trial = self.trial_started(history_id);
+                }
                 to_value(&r)
             }
             Err(f) => {
@@ -285,6 +328,16 @@ impl App {
                     error_code: Some(code_str(f.body.code)),
                     changes: written.iter().map(diff_of).collect(),
                 });
+                if trial {
+                    // 何も書かずに断られたなら記録を捨てる。それ以外は書けた分を戻す
+                    if written.is_empty() && f.device.is_none() {
+                        if let Some(t) = self.trial.as_mut() {
+                            t.discard();
+                        }
+                    } else {
+                        self.trial_abort();
+                    }
+                }
                 Err(f.body)
             }
         }
@@ -300,6 +353,14 @@ impl App {
         req_id: u64,
     ) -> Option<Result<Value, ErrorBody>> {
         let command = p.command.clone().unwrap_or_else(|| "keymap.apply".into());
+        // 試し打ち中は承認待ちにも入れない
+        let free = match p.trial_secs {
+            Some(secs) => self.check_trial_start(secs),
+            None => self.check_trial_free(),
+        };
+        if let Err(e) = free {
+            return Some(Err(e));
+        }
         let plan = match self.keymap_plan(&p, caller) {
             Ok(pl) => pl,
             Err(e) => return Some(Err(e)),
@@ -323,9 +384,13 @@ impl App {
                 guard: Some(guard),
                 approval_id: None,
                 history_id: None,
+                trial: None,
             }));
         }
-        let summary = format!("AI がキーマップを {} キー変更しようとしています", diffs.len());
+        let mut summary = format!("AI がキーマップを {} キー変更しようとしています", diffs.len());
+        if let Some(secs) = p.trial_secs {
+            summary.push_str(&format!("（{secs} 秒の試し打ち）"));
+        }
         self.push_pending(
             PendingKind::Apply(p.clone()),
             "keymap.apply",
@@ -352,6 +417,9 @@ impl App {
         req_id: u64,
     ) -> Option<Result<Value, ErrorBody>> {
         let command = command.unwrap_or_else(|| "history.redo_now".into());
+        if let Err(e) = self.check_trial_free() {
+            return Some(Err(e));
+        }
         let (uid, actual, moved) = match self.history_target(Move::Redo) {
             Ok(t) => t,
             Err(e) => return Some(Err(e)),
@@ -606,6 +674,19 @@ impl App {
             "history.undo_now"
         };
         let command = command.unwrap_or_else(|| method.into());
+        if matches!(mv, Move::Redo) {
+            self.check_trial_free()?;
+        } else if self.trial_on_connected() {
+            // 試し打ち中の Undo は、すぐ戻して終える
+            let (_, changes) = self.trial_revert(RevertCause::Undo(caller))?;
+            let uid = self.history_uid()?;
+            let cursor = self.history.as_ref().map_or(0, |h| h.cursor(&uid));
+            return to_value(&HistoryWriteResult {
+                cursor,
+                changes,
+                approval_id: approval,
+            });
+        }
         let (uid, actual, moved) = self.history_target(mv)?;
         let diff = actual.diff(&moved.keymap);
         if diff.is_empty() {
@@ -685,6 +766,38 @@ impl App {
     // -----------------------------------------------------------------------
     // 監査ログ（G8）
     // -----------------------------------------------------------------------
+
+    /// 試し打ちの維持・復帰の監査。出どころは呼び出し元（デーモンが自分で戻すときは `trial`）。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn audit_trial(
+        &self,
+        source: HistorySource,
+        command: &str,
+        summary: String,
+        result: AuditResult,
+        history_id: Option<u64>,
+        error_code: Option<String>,
+        changes: Vec<KeyDiff>,
+    ) {
+        let Some(log) = &self.audit else { return };
+        log.append(&AuditEntry {
+            at: now(),
+            caller: source,
+            command: command.to_owned(),
+            summary,
+            result,
+            approval: AuditApproval::NotRequired,
+            approval_id: None,
+            history_id,
+            error_code,
+            keyboard_uid: self.keyboard_uid(),
+            changed_count: changes.len() as u32,
+            changes: changes
+                .into_iter()
+                .take(atelier_ipc::message::AUDIT_CHANGES_MAX)
+                .collect(),
+        });
+    }
 
     fn keyboard_uid(&self) -> Option<String> {
         self.keyboard.as_ref().map(|k| k.uid_hex())
@@ -809,7 +922,7 @@ struct Rec<'a> {
     changes: Vec<KeyDiff>,
 }
 
-fn code_str(code: ErrorCode) -> String {
+pub(super) fn code_str(code: ErrorCode) -> String {
     serde_json::to_value(code)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))

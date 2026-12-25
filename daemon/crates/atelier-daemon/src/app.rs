@@ -13,6 +13,7 @@ mod agent;
 mod audio;
 mod macro_approval;
 mod tray;
+mod trial;
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 use atelier_hid::{HidBackend, HidError};
 use atelier_ipc::message::{
     Caller, ClientKind, ErrorBody, ErrorCode, Event, HistoryChanged, HistoryGetResult, HistorySource,
-    KeyChanged, KeyboardState, KeyboardStatus, Request, SetKeyResult, VialMode,
+    KeyChanged, KeyboardState, KeyboardStatus, Request, SetKeyResult, TrialGetResult, VialMode,
 };
 use atelier_ipc::server::{Broadcaster, Incoming};
 use serde_json::Value;
@@ -36,6 +37,7 @@ use crate::keymap_service::{self, SetKeyError};
 use crate::macros::MacroService;
 use crate::notify::{NoNotify, Notifier};
 use crate::tray::{TrayCommand, TraySink, TrayState};
+use crate::trial::TrialService;
 
 /// 抜き挿しを確かめる間隔。
 pub const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
@@ -77,6 +79,8 @@ pub struct App {
     notifier: Box<dyn Notifier>,
     /// アプリ別音量（ipc.md §4.32〜§4.34）。無ければ `audio.*` は `internal` を返す。
     audio: Option<AudioService>,
+    /// 試し打ち（ipc.md §4.38〜§4.40）。無ければ `trial_secs` の付いた要求は断る。
+    trial: Option<TrialService>,
     /// トレイに状態を渡す口。無ければトレイなしで動く。
     tray: Option<TraySink>,
     /// トレイに最後に渡した状態（変わったときだけ渡すため）。
@@ -104,6 +108,7 @@ impl App {
             approvals: ApprovalQueue::default(),
             notifier: Box::new(NoNotify),
             audio: None,
+            trial: None,
             tray: None,
             tray_published: None,
             launcher: Box::new(NoLauncher),
@@ -165,6 +170,12 @@ impl App {
                 .approvals
                 .next_expiry()
                 .map_or(next_scan, |e| e.min(next_scan));
+            // 試し打ち中だけ、その期限も（期限が来たらすぐ戻す）
+            let deadline = self
+                .trial
+                .as_ref()
+                .and_then(TrialService::deadline)
+                .map_or(deadline, |e| e.min(deadline));
             let wait = deadline.saturating_duration_since(Instant::now());
             match rx.recv_timeout(wait) {
                 Ok(AppMessage::Request(inc)) => self.dispatch(inc),
@@ -173,6 +184,7 @@ impl App {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.expire_approvals(Instant::now());
+            self.expire_trial(Instant::now());
             if Instant::now() >= next_scan {
                 self.rescan(false);
                 self.drop_dead_approvals();
@@ -199,10 +211,26 @@ impl App {
     /// Vialモードを切り替える（ipc.md §4.3.1）。IPC の `vial_mode.set` と、トレイが呼ぶ。
     ///
     /// 呼び出し元の確認はしない（IPC 側でする）。今と同じ値なら何もしない。
-    pub fn set_vial_mode(&mut self, active: bool) -> VialMode {
+    ///
+    /// 入るときに試し打ち中なら、先に元へ戻す。戻せなければ入らずにエラーを返す。
+    pub fn set_vial_mode(&mut self, active: bool, caller: Caller) -> Result<VialMode, ErrorBody> {
         let mode = VialMode { active };
         if active == self.vial_mode {
-            return mode;
+            return Ok(mode);
+        }
+        // 復帰待ちで、そのキーボードが繋がっていないときは入れる（無くしたキーボードで塞がれないように）
+        let running = self.trial.as_ref().is_some_and(|t| t.deadline().is_some());
+        if active && (running || self.trial_on_connected()) {
+            self.trial_revert(trial::RevertCause::Manual(caller))
+                .map_err(|e| {
+                    ErrorBody::new(
+                        e.code,
+                        format!(
+                            "試し打ちを元に戻せないので、Vialモードに入りません: {}",
+                            e.message
+                        ),
+                    )
+                })?;
         }
         self.vial_mode = active;
         if active {
@@ -235,7 +263,7 @@ impl App {
             // GUI が読み直せるように、開き直した後で知らせる（ipc.md §5.1）
             self.broadcaster.send(&Event::VialModeChanged(mode));
         }
-        mode
+        Ok(mode)
     }
 
     /// 抜き挿しを確かめ、必要なら繋ぎ直す。`force` なら候補が変わっていなくても試す。
@@ -272,6 +300,8 @@ impl App {
                 self.set_status(status);
                 // 起動時・挿し直したときの外部変更の取り込み（ipc.md「外部変更の取り込み」）
                 self.import_history();
+                // 復帰待ちの試し打ちがこのキーボードのものなら戻す
+                self.restore_trial();
             }
             Discovery::Failed(status) => self.set_status(status),
         }
@@ -429,13 +459,17 @@ impl App {
                 active: self.vial_mode,
             }),
             Request::VialModeSet(p) => {
-                if caller.kind != ClientKind::Gui {
-                    return Err(ErrorBody::new(
-                        ErrorCode::PermissionDenied,
-                        "Vialモードの切り替えは設定 GUI からだけできます",
-                    ));
+                // CLI（エージェントを含む）も承認なしで切り替えられる（書き込みではない。上位仕様 7.7.5.4）。
+                // 人の GUI 操作と違って後から追えるように、CLI の分は監査ログに残す
+                let result = self.set_vial_mode(p.active, caller).and_then(|m| to_value(&m));
+                if caller.kind == ClientKind::Cli {
+                    self.audit_simple(
+                        caller,
+                        if p.active { "vial_mode.on" } else { "vial_mode.off" },
+                        &result,
+                    );
                 }
-                to_value(&self.set_vial_mode(p.active))
+                result
             }
             Request::KeyboardGet => to_value(&self.status),
             Request::KeymapGet => {
@@ -503,9 +537,29 @@ impl App {
                     entry: h.get(&uid, p.id)?,
                 })
             }
-            Request::HistoryUndo => self.history_move(Move::Undo),
-            Request::HistoryRedo => self.history_move(Move::Redo),
-            Request::HistoryGoto(p) => self.history_move(Move::Goto(p.id)),
+            // 試し打ち中は履歴を移動させない。CLI の `undo` の確認表示（書かない）だけは通す
+            Request::HistoryUndo => {
+                if caller.kind != ClientKind::Cli {
+                    self.check_trial_free()?;
+                }
+                self.history_move(Move::Undo)
+            }
+            Request::HistoryRedo => {
+                self.check_trial_free()?;
+                self.history_move(Move::Redo)
+            }
+            Request::HistoryGoto(p) => {
+                self.check_trial_free()?;
+                self.history_move(Move::Goto(p.id))
+            }
+            Request::TrialGet => to_value(&TrialGetResult {
+                trial: self.trial_status(),
+            }),
+            Request::TrialKeep => to_value(&self.trial_keep(caller, Instant::now())?),
+            Request::TrialRevert => {
+                let (ended, _) = self.trial_revert(trial::RevertCause::Manual(caller))?;
+                to_value(&ended)
+            }
             Request::HistoryUndoNow(p) => self.history_write(Move::Undo, caller, p.command, None),
             Request::HistoryRedoNow(p) => self.history_write(Move::Redo, caller, p.command, None),
             Request::ApprovalList => to_value(&atelier_ipc::message::ApprovalListResult {
@@ -532,6 +586,7 @@ impl App {
                         "Vialモード中は書き込めません",
                     ));
                 }
+                self.check_trial_free()?;
                 let Some(kb) = self.keyboard.as_mut() else {
                     return Err(self.not_connected());
                 };

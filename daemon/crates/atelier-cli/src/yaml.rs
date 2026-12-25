@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use atelier_core::keycode::KeycodeVersion;
 use atelier_core::keycode_names::{format_keycode, parse_keycode};
 use atelier_ipc::message::{ApplyChange, KeymapResult};
-use serde::Deserialize;
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 /// YAML 全体。
 #[derive(Debug, Deserialize)]
@@ -34,8 +35,33 @@ pub struct LayerDoc {
     #[serde(default)]
     #[allow(dead_code)]
     pub name: Option<String>,
-    #[serde(default)]
-    pub keys: BTreeMap<String, Cell>,
+    /// 書かれた順の (座標, 値)。同じ座標が2回あっても後ろで上書きせず、全部残して [`plan_changes`] で確かめる。
+    #[serde(default, deserialize_with = "entries")]
+    pub keys: Vec<(String, Cell)>,
+}
+
+fn entries<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<(String, Cell)>, D::Error> {
+    struct Entries;
+    impl<'de> Visitor<'de> for Entries {
+        type Value = Vec<(String, Cell)>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("`R1C4: KC_F` の形の対応表")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(entry) = map.next_entry()? {
+                out.push(entry);
+            }
+            Ok(out)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+    }
+    d.deserialize_any(Entries)
 }
 
 /// キーの値。`KC_F` / `"0x7E40"` / 数値（YAML が `0x7E40` を整数に読んだ場合）。
@@ -72,7 +98,12 @@ pub fn export(km: &KeymapResult) -> Result<String, String> {
     out.push_str("layers:\n");
     for layer in 0..km.layers {
         out.push_str(&format!("  - index: {layer}\n    keys:\n"));
+        // レイアウトオプションのある配列は、選択肢の違うキーが同じ座標を使う。1回だけ書く
+        let mut written = BTreeSet::new();
         for k in &km.layout.keys {
+            if !written.insert((k.row, k.col)) {
+                continue;
+            }
             let kc = km
                 .keymap
                 .get(layer as usize)
@@ -135,6 +166,7 @@ pub fn plan_changes(doc: &Doc, km: &KeymapResult) -> Result<Vec<ApplyChange>, St
         if !seen_layers.insert(layer.index) {
             return Err(format!("レイヤー {} が2回書かれています", layer.index));
         }
+        let mut seen_keys = BTreeMap::new();
         for (pos, cell) in &layer.keys {
             let (row, col) = parse_position(pos).ok_or_else(|| {
                 format!(
@@ -155,6 +187,17 @@ pub fn plan_changes(doc: &Doc, km: &KeymapResult) -> Result<Vec<ApplyChange>, St
                 Cell::Number(n) => u16::try_from(*n)
                     .map_err(|_| format!("レイヤー {} {pos}: {n} は 0〜65535 の範囲外です", layer.index))?,
             };
+            // 同じ値の重複（以前の export が書いたもの）は1回にする。違う値はどちらか分からないので止める
+            if let Some(first) = seen_keys.insert((row, col), keycode) {
+                if first != keycode {
+                    return Err(format!(
+                        "レイヤー {}: {} が違う値で2回書かれています",
+                        layer.index,
+                        position_name(row, col)
+                    ));
+                }
+                continue;
+            }
             let current = km
                 .keymap
                 .get(layer.index as usize)
@@ -263,6 +306,43 @@ mod tests {
                     expected: 0x01
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn layout_options_do_not_repeat_positions() {
+        let mut k = km();
+        k.layout.keys.insert(1, key(0, 0));
+        k.layout.keys.push(key(0, 2));
+        let text = export(&k).unwrap();
+        let positions: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.trim().split_once(": ").map(|(k, _)| k))
+            .filter(|k| parse_position(k).is_some())
+            .collect();
+        // 順序は最初に出た順。レイヤーごとに1回ずつ
+        assert_eq!(positions, ["R0C0", "R0C1", "R0C2", "R0C0", "R0C1", "R0C2"]);
+    }
+
+    #[test]
+    fn duplicated_positions_must_agree() {
+        let plan = |keys: &str| {
+            let text = format!("layers:\n  - index: 0\n    keys:\n{keys}");
+            plan_changes(&parse(&text).unwrap(), &km())
+        };
+        // 同じ値なら1件にする（以前の export は重複した行を書いた）
+        let same = plan("      R0C0: KC_B\n      R0C0: KC_B\n      r0c0: B\n").unwrap();
+        assert_eq!(same.len(), 1);
+        for keys in [
+            "      R0C0: KC_B\n      R0C0: KC_A\n",
+            "      R0C0: KC_A\n      r0c0: KC_B\n",
+        ] {
+            assert!(plan(keys).unwrap_err().contains("2回"), "{keys}");
+        }
+        assert!(
+            parse("layers:\n  - index: 0\n    keys:\n").unwrap().layers[0]
+                .keys
+                .is_empty()
         );
     }
 

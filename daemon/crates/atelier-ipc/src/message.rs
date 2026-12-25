@@ -14,6 +14,7 @@ pub use crate::bundle::*;
 pub use crate::history::*;
 pub use crate::macro_approval::*;
 pub use crate::macros::*;
+pub use crate::trial::*;
 
 // ---------------------------------------------------------------------------
 // エラー
@@ -310,6 +311,9 @@ pub struct ApplyParams {
     /// 非対話のときの承認待ちの上限秒数（既定 120、最大 600。2026-12-19 追加）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_secs: Option<u32>,
+    /// 試し打ちにする秒数（5〜600。2026-12-25 追加。§4.38）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial_secs: Option<u32>,
 }
 
 /// §4.7 `keymap.apply` の result。各要素の形は §4.6 の result と同じ。
@@ -328,6 +332,9 @@ pub struct ApplyResult {
     /// 履歴の項目 ID（書いたとき。2026-12-19 追加）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_id: Option<u64>,
+    /// 試し打ちを始めたときだけ（2026-12-25 追加）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial: Option<TrialStatus>,
 }
 
 /// キーの位置（§4.7 の `failed` など）。
@@ -424,6 +431,11 @@ pub const METHOD_MACRO_REQUEST_APPLY: &str = "macro.request_apply";
 pub const METHOD_MACRO_REQUEST_TEST: &str = "macro.request_test";
 pub const METHOD_APPROVAL_APPROVE_MACRO: &str = "approval.approve_macro";
 
+// 試し打ち（§4.38〜§4.40）
+pub const METHOD_TRIAL_GET: &str = "trial.get";
+pub const METHOD_TRIAL_KEEP: &str = "trial.keep";
+pub const METHOD_TRIAL_REVERT: &str = "trial.revert";
+
 /// 要求（§4）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -467,6 +479,10 @@ pub enum Request {
     MacroRequestApply(MacroRequestApplyParams),
     MacroRequestTest(MacroRequestTestParams),
     ApprovalApproveMacro(ApproveMacroParams),
+    // 試し打ち
+    TrialGet,
+    TrialKeep,
+    TrialRevert,
 }
 
 impl Request {
@@ -510,6 +526,9 @@ impl Request {
             Self::MacroRequestApply(_) => METHOD_MACRO_REQUEST_APPLY,
             Self::MacroRequestTest(_) => METHOD_MACRO_REQUEST_TEST,
             Self::ApprovalApproveMacro(_) => METHOD_APPROVAL_APPROVE_MACRO,
+            Self::TrialGet => METHOD_TRIAL_GET,
+            Self::TrialKeep => METHOD_TRIAL_KEEP,
+            Self::TrialRevert => METHOD_TRIAL_REVERT,
         }
     }
 
@@ -587,6 +606,9 @@ impl Request {
             METHOD_MACRO_REQUEST_APPLY => Self::MacroRequestApply(parse(params)?),
             METHOD_MACRO_REQUEST_TEST => Self::MacroRequestTest(parse(params)?),
             METHOD_APPROVAL_APPROVE_MACRO => Self::ApprovalApproveMacro(parse(params)?),
+            METHOD_TRIAL_GET => Self::TrialGet,
+            METHOD_TRIAL_KEEP => Self::TrialKeep,
+            METHOD_TRIAL_REVERT => Self::TrialRevert,
             other => {
                 return Err(ErrorBody::new(
                     ErrorCode::UnknownMethod,
@@ -729,6 +751,12 @@ pub enum Event {
     ApprovalResolved(ApprovalResolved),
     #[serde(rename = "audio.changed")]
     AudioChanged(AudioState),
+    #[serde(rename = "trial.started")]
+    TrialStarted(TrialStatus),
+    #[serde(rename = "trial.kept")]
+    TrialKept(TrialEnded),
+    #[serde(rename = "trial.reverted")]
+    TrialReverted(TrialEnded),
 }
 
 impl Event {

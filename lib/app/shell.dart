@@ -12,6 +12,7 @@ import '../features/agent/approval_dialog.dart';
 import '../features/agent/audit_page.dart';
 import '../features/agent/chat/chat_controller.dart';
 import '../features/agent/chat/chat_layout.dart';
+import '../features/agent/trial_bar.dart';
 import '../features/agent/widgets/agent_widgets.dart';
 import '../features/audio/audio_page.dart';
 import '../features/home/vial_mode.dart';
@@ -226,6 +227,7 @@ class _ShellState extends ConsumerState<Shell> {
               else
                 TitleRow(leading: menu, title: const WindowTitle(), trailing: trailing),
               VialModeBar(active: vialMode, onExit: () => setVialMode(context, ref, false)),
+              const TrialBar(),
               AgentBannerSlot(
                 banner: chatOpen ? null : agent.banner,
                 onUndo: (banner) => _undoAgent(banner.entryId),

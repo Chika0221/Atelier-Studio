@@ -5,6 +5,18 @@ pub const GUIDE: &str = r#"# atelier CLI ガイド（AI エージェント向け
 `atelier` はキーボード（Vial）のキーマップとマクロを、常駐デーモン経由で読み書きする CLI です。
 **書き込みは、必ずユーザーがデスクトップで承認するまで反映されません。** 勝手に承認を回避しようとしないでください。
 
+## まず読む（どれも何も書きません）
+
+```bash
+atelier diag                        # 繋がらないときの原因と対処、CLI とデーモンのバージョン
+atelier keymap show --layer 0       # 配列図の形で見る（--layer を省くと全レイヤー）
+atelier layout                      # 座標 R<row>C<col> と物理位置の対応表
+atelier keycodes --search 音量      # 名前で書けるキーコードを探す
+```
+
+- `keymap show` の `__` は透過、`XX` は何もしないキー、`*1` は下の一覧にある長い名前です。回転したキーは傾けずに描きます。
+- `layout` の左右（`side_by_x`）は x 座標だけから分けた目安です。指の担当は分かりません。
+
 ## 推奨の手順（export → 編集 → diff → apply）
 
 ```bash
@@ -17,6 +29,33 @@ atelier keymap apply km.yaml       # 差分だけを書く。デスクトップ�
 - 1キーだけなら `atelier keymap set <layer> <row>,<col> <keycode>`（内部的には1件の apply）。
 - 失敗したら `--json` の `error.hint` に次の手が書いてあります。まず読んでください。
 - `diff` の段階で安全装置に引っかかるものは直せます。**承認を待つ前に `diff` を通してください。**
+
+## 試し打ち（`--trial`）
+
+```bash
+atelier keymap apply km.yaml --trial        # 60 秒だけ適用する
+atelier keymap apply km.yaml --trial 120    # 秒数は 5〜600
+```
+
+- **ユーザーに「試してみてほしい」ときだけ付けます。** 普段の変更には付けません。
+- 承認の後に書き、ユーザーが GUI かトレイの［維持］を押さなければ、秒数が過ぎると自動で元に戻ります。**あなた（CLI）は維持できません。**
+- 書けた時点でコマンドは終了コード 0 で戻ります。残り秒数は `atelier status`（`--json` の `trial`）で分かります。
+- 試し打ち中は、ほかの書き込み（`apply`・`set`・`redo`）はできません（終了コード 9、`TRIAL_ACTIVE`）。すぐ戻すなら `atelier undo`。
+- 実行したら「試し打ち中なので、残すなら［維持］を押してください」とユーザーに伝えてください。
+
+## Vialモード
+
+```bash
+atelier vial-mode on     # デーモンがキーボードを手放す（Vial アプリで編集できるようになる）
+atelier vial-mode off    # 開き直す。Vial で変えた分は履歴に取り込まれる
+```
+
+- **ユーザーに頼まれたときだけ切り替えます。** オンの間は、読み書きがすべて終了コード 5 になります。承認は要りません。
+- 試し打ち中に `on` にすると、先に元に戻します。戻せなければ切り替えずにエラーになります。
+
+## 音声
+
+`atelier audio sessions` は再生中のアプリの一覧（`id` が論理名）です。CLI から音量は変えられません。
 
 ## マクロ
 
@@ -52,6 +91,7 @@ actions:
 
 - 座標は `R<row>C<col>`（0 始まりのマトリクス座標）。`keymap export` に出ている座標だけが使えます。
 - キーコードは QMK 風の名前（`KC_A`、`KC_LCTL`、`KC_ENT`、`MO(1)`、`TO(0)`、`TG(2)` …）か、16 進（`"0x7E40"`）。
+  メディアキー（`KC_MUTE`・`KC_VOLU`・`KC_MPLY` など）も名前で書けます。一覧は `atelier keycodes`。
   知らない番号（Tap Dance など）は 16 進のまま書き戻せば壊れません。**意味の分からない 16 進は書き換えないでください。**
 - `revision` は export した時点のキーマップ全体のハッシュです。**消さないでください。**
   export の後に実機が変わっていたら、apply は書かずに終了コード 9 で止まります（読み直してやり直す）。

@@ -11,7 +11,7 @@ use atelier_core::keycode_names::{format_keycode, parse_keycode};
 use atelier_ipc::message::{
     ApplyChange, ApplyParams, ApplyResult, ApprovalListResult, AuditListParams, AuditListResult,
     CommandParams, Event, FindingDto, GuardReport, HistoryListResult, HistoryMoveResult, HistoryWriteResult,
-    KeyboardStatus, KeymapResult, Request, VialMode,
+    KeyboardStatus, KeymapResult, Request, TrialGetResult, TrialStatus, VialMode,
 };
 use serde_json::{Value, json};
 
@@ -117,6 +117,20 @@ fn findings_json(g: &GuardReport) -> Value {
     serde_json::to_value(&g.findings).unwrap_or(Value::Null)
 }
 
+fn describe_trial(t: &TrialStatus) -> String {
+    if t.remaining_secs == 0 {
+        format!(
+            "試し打ち: 期限切れ。キーボード {} が繋がったら元に戻します（{} キー）",
+            t.keyboard_uid, t.changed_count
+        )
+    } else {
+        format!(
+            "試し打ち中: 残り {} 秒（{} キー）。GUI かトレイの［維持］が無ければ元に戻ります（すぐ戻すなら `atelier undo`）",
+            t.remaining_secs, t.changed_count
+        )
+    }
+}
+
 // ---------------------------------------------------------------------------
 // status / log / history / pending
 // ---------------------------------------------------------------------------
@@ -141,6 +155,13 @@ pub fn status(ctx: &mut Ctx) -> CmdResult {
         if vial.active { "オン" } else { "オフ" },
         pending.pending.len()
     );
+    // 古いデーモンは `trial.get` を知らないので、失敗は「試し打ちなし」にする
+    let trial: Option<TrialStatus> = call::<TrialGetResult>(&mut c, Request::TrialGet)
+        .ok()
+        .and_then(|r| r.trial);
+    if let Some(t) = &trial {
+        human.push_str(&format!("{}\n", describe_trial(t)));
+    }
     if let Some(m) = &kb.message {
         human.push_str(&format!("メッセージ: {m}\n"));
     }
@@ -157,6 +178,7 @@ pub fn status(ctx: &mut Ctx) -> CmdResult {
             "keyboard": kb,
             "vial_mode": vial.active,
             "pending": pending.pending.len(),
+            "trial": trial,
             "history": history.as_ref().map(|h| json!({"count": h.entries.len(), "cursor": h.cursor})),
         }),
         &human,
@@ -543,6 +565,8 @@ struct WriteArgs {
     command: String,
     yes: bool,
     timeout: Option<u32>,
+    /// 試し打ちの秒数。
+    trial: Option<u32>,
     name: &'static str,
 }
 
@@ -554,6 +578,7 @@ fn write_changes(ctx: &mut Ctx, c: &mut Client, km: &KeymapResult, args: WriteAr
         command,
         yes,
         timeout,
+        trial,
         name,
     } = args;
     if changes.is_empty() {
@@ -563,6 +588,17 @@ fn write_changes(ctx: &mut Ctx, c: &mut Client, km: &KeymapResult, args: WriteAr
             "差分はありません（何も書いていません）",
         );
         return Ok(());
+    }
+    // 古いデーモンは `trial_secs` を無視して普通に書いてしまうので、先に対応しているか確かめる
+    if trial.is_some() {
+        call::<TrialGetResult>(c, Request::TrialGet).map_err(|e| {
+            CliError::new(
+                "ERROR",
+                exit::OTHER,
+                format!("試し打ちを使えないので、何も書いていません: {}", e.message),
+                "デーモンを更新してください",
+            )
+        })?;
     }
     let agentic = ctx.caller.is_agentic();
     if agentic && yes {
@@ -596,6 +632,9 @@ fn write_changes(ctx: &mut Ctx, c: &mut Client, km: &KeymapResult, args: WriteAr
                 .with_details(json!({"findings": findings_json(g)})));
             }
         }
+        if let Some(secs) = trial {
+            ctx.note(&format!("{secs} 秒の試し打ちです"));
+        }
         confirm(ctx, "書き込みますか？", false)?;
     }
     let wait = timeout.unwrap_or(120);
@@ -609,6 +648,7 @@ fn write_changes(ctx: &mut Ctx, c: &mut Client, km: &KeymapResult, args: WriteAr
         base_revision: revision,
         command: Some(command),
         wait_secs: agentic.then_some(wait),
+        trial_secs: trial,
         ..Default::default()
     };
     let mut notes: Vec<String> = Vec::new();
@@ -630,25 +670,34 @@ fn write_changes(ctx: &mut Ctx, c: &mut Client, km: &KeymapResult, args: WriteAr
     if let Some(id) = r.history_id {
         human.push_str(&format!("履歴 #{id}（`atelier undo` で戻せます）\n"));
     }
-    ctx.emit(
-        name,
-        json!({
-            "changed_count": r.changes.len(),
-            "written": written,
-            "changes": changes_json(km, &written_changes),
-            "approval_id": r.approval_id,
-            "history_id": r.history_id,
-            "findings": r.guard.as_ref().map(findings_json),
-        }),
-        &human,
-    );
+    if let Some(t) = &r.trial {
+        human.push_str(&format!("{}\n", describe_trial(t)));
+    }
+    let mut payload = json!({
+        "changed_count": r.changes.len(),
+        "written": written,
+        "changes": changes_json(km, &written_changes),
+        "approval_id": r.approval_id,
+        "history_id": r.history_id,
+        "findings": r.guard.as_ref().map(findings_json),
+    });
+    if let Some(t) = &r.trial {
+        payload["trial"] = json!(t);
+    }
+    ctx.emit(name, payload, &human);
     if let Some(g) = &r.guard {
         print_findings(ctx, &g.findings);
     }
     Ok(())
 }
 
-pub fn keymap_apply(ctx: &mut Ctx, file: PathBuf, yes: bool, timeout: Option<u32>) -> CmdResult {
+pub fn keymap_apply(
+    ctx: &mut Ctx,
+    file: PathBuf,
+    yes: bool,
+    timeout: Option<u32>,
+    trial: Option<u32>,
+) -> CmdResult {
     let mut c = ctx.connect()?;
     let (km, changes, revision) = load_changes(ctx, &mut c, &file)?;
     let command = format!("keymap apply {}", file.display());
@@ -658,6 +707,7 @@ pub fn keymap_apply(ctx: &mut Ctx, file: PathBuf, yes: bool, timeout: Option<u32
         command,
         yes,
         timeout,
+        trial,
         name: "keymap apply",
     };
     write_changes(ctx, &mut c, &km, args)
@@ -715,6 +765,7 @@ pub fn keymap_set(
         command,
         yes,
         timeout,
+        trial: None,
         name: "keymap set",
     };
     write_changes(ctx, &mut c, &km, args)

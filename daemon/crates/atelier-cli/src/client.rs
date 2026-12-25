@@ -24,6 +24,8 @@ pub struct Client {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
     next_id: u64,
+    /// hello で返ったデーモンのバージョン（`atelier diag` が出す）。
+    pub daemon_version: String,
 }
 
 impl Client {
@@ -48,6 +50,7 @@ impl Client {
             reader,
             writer,
             next_id: 1,
+            daemon_version: String::new(),
         };
         let hello = Request::Hello(HelloParams {
             token: file.token,
@@ -57,7 +60,10 @@ impl Client {
             interactive: Some(caller.interactive),
             agent_session: Some(caller.agent_session),
         });
-        client.call(&hello, &mut |_| {})?;
+        let result = client.call(&hello, &mut |_| {})?;
+        if let Some(v) = result.get("daemon_version").and_then(Value::as_str) {
+            v.clone_into(&mut client.daemon_version);
+        }
         Ok(client)
     }
 
