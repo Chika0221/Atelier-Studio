@@ -745,3 +745,138 @@ fn watch_hides_the_contents_of_macro_approvals() {
     assert!(!line.to_string().contains("SECRET"), "{line}");
     assert_eq!(line["data"]["macro"]["id"], "hello");
 }
+
+// ---------------------------------------------------------------------------
+// 試し打ち
+// ---------------------------------------------------------------------------
+
+fn trial_status() -> TrialStatus {
+    TrialStatus {
+        keyboard_uid: "1122334455667788".into(),
+        seconds: 60,
+        remaining_secs: 42,
+        changed_count: 1,
+    }
+}
+
+fn trial_handler() -> Handler {
+    Box::new(|req, _| match req {
+        Request::TrialGet => ok(&TrialGetResult {
+            trial: Some(trial_status()),
+        }),
+        Request::KeymapGet => ok(&keymap()),
+        Request::KeymapApply(p) => {
+            let mut r = applied(&[(0, 0, 0, 4, 5)], p.dry_run != Some(true));
+            r.trial = p.trial_secs.map(|_| trial_status());
+            ok(&r)
+        }
+        Request::KeyboardGet => ok(&KeyboardStatus {
+            status: KeyboardState::Connected,
+            message: None,
+            keyboard: None,
+        }),
+        Request::VialModeGet => ok(&VialMode { active: false }),
+        Request::ApprovalList => ok(&ApprovalListResult { pending: vec![] }),
+        _ => Err(ErrorBody::new(ErrorCode::Internal, "想定外の要求")),
+    })
+}
+
+/// 偽デーモンに届いた apply（書く方）の `trial_secs`。
+fn sent_trial_secs(mock: &Mock) -> Vec<Option<u32>> {
+    mock.seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(r, _)| match r {
+            Request::KeymapApply(p) if p.dry_run != Some(true) => Some(p.trial_secs),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn trial_defaults_to_60_seconds_and_reports_the_rest() {
+    let mock = start(trial_handler());
+    let file = write_yaml(&mock, "km.yaml", EDIT);
+    let o = atelier(
+        &mock,
+        &["keymap", "apply", &file, "--trial", "--json"],
+        false,
+        None,
+        "",
+    );
+    assert_eq!(o.code, 0, "{}{}", o.out, o.err);
+    let v: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(v["trial"]["remaining_secs"], 42);
+
+    let o = atelier(
+        &mock,
+        &["keymap", "apply", &file, "--trial", "120", "--yes"],
+        true,
+        None,
+        "",
+    );
+    assert!(o.out.contains("試し打ち中: 残り 42 秒"), "{}", o.out);
+    let o = atelier(&mock, &["keymap", "apply", &file, "--yes"], true, None, "");
+    assert!(!o.out.contains("試し打ち"), "{}", o.out);
+    assert_eq!(sent_trial_secs(&mock), [Some(60), Some(120), None]);
+}
+
+#[test]
+fn trial_seconds_out_of_range_are_a_usage_error() {
+    let mock = start(trial_handler());
+    for secs in ["4", "601"] {
+        let o = atelier(
+            &mock,
+            &["keymap", "apply", "km.yaml", "--trial", secs],
+            true,
+            None,
+            "",
+        );
+        assert_eq!(o.code, 2, "{}", o.err);
+    }
+    assert!(mock.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn trial_is_not_written_by_an_old_daemon() {
+    // 古いデーモンは trial.get を知らず、trial_secs を無視して書いてしまう
+    let mock = start(plain_handler());
+    let file = write_yaml(&mock, "km.yaml", EDIT);
+    let o = atelier(&mock, &["keymap", "apply", &file, "--trial"], false, None, "");
+    assert_eq!(o.code, 1, "{}", o.err);
+    assert!(sent_trial_secs(&mock).is_empty());
+}
+
+#[test]
+fn status_shows_the_trial() {
+    let mock = start(trial_handler());
+    let o = atelier(&mock, &["status"], true, None, "");
+    assert!(o.out.contains("残り 42 秒"), "{}{}", o.out, o.err);
+    let o = atelier(&mock, &["status", "--json"], true, None, "");
+    let v: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(v["trial"]["changed_count"], 1);
+}
+
+#[test]
+fn writes_during_a_trial_are_explained() {
+    let mock = start(Box::new(|req, _| match req {
+        Request::KeymapGet => ok(&keymap()),
+        _ => Err(ErrorBody::new(
+            ErrorCode::Conflict,
+            "試し打ち中です（残り 9 秒）。維持するか戻してから、もう一度実行してください",
+        )
+        .with_data(&TrialActiveData {
+            trial_active: true,
+            remaining_secs: 9,
+        })),
+    }));
+    let file = write_yaml(&mock, "km.yaml", EDIT);
+    let o = atelier(&mock, &["keymap", "apply", &file], false, None, "");
+    assert_eq!(o.code, 9);
+    assert!(
+        o.err.contains("TRIAL_ACTIVE") && o.err.contains("戻してから"),
+        "{}",
+        o.err
+    );
+}

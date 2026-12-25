@@ -66,7 +66,19 @@ impl From<ErrorBody> for CliError {
     fn from(e: ErrorBody) -> Self {
         let msg = e.message.clone();
         let details = e.data.clone();
+        // 試し打ち中の書き込みは `conflict` + `data.trial_active` で届く（ipc.md §4.38）
+        let trial_active = details
+            .as_ref()
+            .and_then(|d| d.get("trial_active"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let err = match e.code {
+            ErrorCode::Conflict if trial_active => Self::new(
+                "TRIAL_ACTIVE",
+                exit::CONFLICT,
+                msg,
+                "ユーザーが試し打ちをしています。［維持］か［今すぐ戻す］を押してもらうか、期限が切れるのを待ってください（`atelier status` で残り秒数。すぐ戻すなら `atelier undo`）",
+            ),
             ErrorCode::NotConnected => Self::new(
                 "NO_KEYBOARD",
                 exit::NO_KEYBOARD,

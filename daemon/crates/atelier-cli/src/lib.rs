@@ -178,7 +178,7 @@ enum KeymapCmd {
     Diff { file: PathBuf },
     /// YAML との差分だけを書く。非対話ならデスクトップでの承認を待つ
     #[command(
-        after_help = "例:\n  atelier keymap apply km.yaml\n  atelier keymap apply km.yaml --timeout 300"
+        after_help = "例:\n  atelier keymap apply km.yaml\n  atelier keymap apply km.yaml --timeout 300\n  atelier keymap apply km.yaml --trial      60 秒だけ試す\n  atelier keymap apply km.yaml --trial 120"
     )]
     Apply {
         file: PathBuf,
@@ -188,6 +188,15 @@ enum KeymapCmd {
         /// 承認を待つ最大秒数（既定 120）
         #[arg(long)]
         timeout: Option<u32>,
+        /// 試し打ち。この秒数（5〜600、省略時 60）のうちに GUI かトレイで［維持］されなければ元に戻す
+        #[arg(
+            long,
+            value_name = "秒",
+            num_args = 0..=1,
+            default_missing_value = "60",
+            value_parser = clap::value_parser!(u32).range(5..=600)
+        )]
+        trial: Option<u32>,
     },
     /// 1キーだけ書き換える（内部的には1件の apply）
     #[command(after_help = "例:\n  atelier keymap set 0 3,1 KC_LCTL")]
@@ -273,9 +282,12 @@ pub fn run(
         Cmd::Guide => commands::guide(&mut ctx),
         Cmd::Keymap(KeymapCmd::Export { output }) => commands::keymap_export(&mut ctx, output),
         Cmd::Keymap(KeymapCmd::Diff { file }) => commands::keymap_diff(&mut ctx, file),
-        Cmd::Keymap(KeymapCmd::Apply { file, yes, timeout }) => {
-            commands::keymap_apply(&mut ctx, file, yes, timeout)
-        }
+        Cmd::Keymap(KeymapCmd::Apply {
+            file,
+            yes,
+            timeout,
+            trial,
+        }) => commands::keymap_apply(&mut ctx, file, yes, timeout, trial),
         Cmd::Keymap(KeymapCmd::Set {
             layer,
             pos,
