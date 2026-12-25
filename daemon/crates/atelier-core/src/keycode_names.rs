@@ -41,6 +41,33 @@ const BASIC: &[(u16, &str)] = &[
     (0x51, "DOWN"),
     (0x52, "UP"),
     (0x65, "APP"),
+    // メディア・システム（GUI の `keycodes.dart` の media 分類と同じ名前）
+    (0xA5, "PWR"),
+    (0xA6, "SLEP"),
+    (0xA7, "WAKE"),
+    (0xA8, "MUTE"),
+    (0xA9, "VOLU"),
+    (0xAA, "VOLD"),
+    (0xAB, "MNXT"),
+    (0xAC, "MPRV"),
+    (0xAD, "MSTP"),
+    (0xAE, "MPLY"),
+    (0xAF, "MSEL"),
+    (0xB0, "EJCT"),
+    (0xB1, "MAIL"),
+    (0xB2, "CALC"),
+    (0xB3, "MYCM"),
+    (0xB4, "WSCH"),
+    (0xB5, "WHOM"),
+    (0xB6, "WBAK"),
+    (0xB7, "WFWD"),
+    (0xB8, "WSTP"),
+    (0xB9, "WREF"),
+    (0xBA, "WFAV"),
+    (0xBB, "MFFD"),
+    (0xBC, "MRWD"),
+    (0xBD, "BRIU"),
+    (0xBE, "BRID"),
     (0xE0, "LCTL"),
     (0xE1, "LSFT"),
     (0xE2, "LALT"),
@@ -207,6 +234,29 @@ mod tests {
                 let name = format_keycode(v, kc);
                 assert_eq!(parse_keycode(v, &name), Ok(kc), "{v:?} {kc:#06x} {name}");
             }
+        }
+    }
+
+    /// GUI の名前表（`lib/core/keyboard/keycodes.dart`）の media 分類と同じ名前を書き出す。
+    #[test]
+    fn media_names_match_the_gui_table() {
+        let dart = include_str!("../../../../lib/core/keyboard/keycodes.dart");
+        let gui: Vec<(u16, &str)> = dart
+            .split("KeycodeEntry(0x")
+            .skip(1)
+            .filter_map(|e| {
+                let entry = e.split("),").next()?;
+                let (code, rest) = entry.split_once(", '")?;
+                let name = rest.split('\'').next()?;
+                entry
+                    .ends_with("_md")
+                    .then(|| (u16::from_str_radix(code, 16).unwrap(), name))
+            })
+            .collect();
+        assert_eq!(gui.len(), 0xBE - 0xA5 + 1);
+        for (code, name) in gui {
+            assert_eq!(format_keycode(V6, code), name);
+            assert_eq!(parse_keycode(V5, name), Ok(code));
         }
     }
 
