@@ -112,6 +112,8 @@ void main() {
         IpcMethods.macroRequestApply => MacroApplyResult.fromJson(result).toJson(),
         IpcMethods.macroRequestTest => MacroTestResult.fromJson(result).toJson(),
         IpcMethods.approvalApproveMacro => ApprovalResolved.fromJson(result).toJson(),
+        IpcMethods.trialGet => TrialGetResult.fromJson(result).toJson(),
+        IpcMethods.trialKeep || IpcMethods.trialRevert => TrialEnded.fromJson(result).toJson(),
         final m => fail('id ${resp.id} の要求（$m）が requests.jsonl にありません'),
       };
       expect(_deepEq(_reencode(typed), result), isTrue, reason: '$line');

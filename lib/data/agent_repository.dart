@@ -24,6 +24,15 @@ class AgentRepository {
   Future<ApprovalResolved> reject(String id) async =>
       ApprovalResolved.fromJson(await _call(IpcMethods.approvalReject, {'id': id}));
 
+  /// 今の試し打ち（接続したときの取りこぼしを埋める）。
+  Future<TrialStatus?> trial() async => TrialGetResult.fromJson(await _call(IpcMethods.trialGet)).trial;
+
+  /// 試し打ちを維持する（GUI とトレイだけができる）。
+  Future<void> keepTrial() => _call(IpcMethods.trialKeep);
+
+  /// 試し打ちを今すぐ戻す。
+  Future<void> revertTrial() => _call(IpcMethods.trialRevert);
+
   /// 監査ログ（**古い順**で返る）。
   Future<List<AuditEntry>> audit({int? limit}) async =>
       AuditListResult.fromJson(await _call(IpcMethods.auditList, {'limit': ?limit})).entries;

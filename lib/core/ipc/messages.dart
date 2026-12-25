@@ -564,6 +564,7 @@ class ApplyParams {
     this.baseRevision,
     this.command,
     this.waitSecs,
+    this.trialSecs,
   });
   final List<ApplyChange> changes;
 
@@ -576,6 +577,9 @@ class ApplyParams {
   final String? command;
   final int? waitSecs;
 
+  /// 試し打ちにする秒数（CLI 用。§4.38）。
+  final int? trialSecs;
+
   factory ApplyParams.fromJson(Map<String, Object?> j) => ApplyParams(
     changes: [for (final c in j['changes'] as List) ApplyChange.fromJson(_map(c))],
     historyGoto: j['history_goto'] as int?,
@@ -583,6 +587,7 @@ class ApplyParams {
     baseRevision: j['base_revision'] as String?,
     command: j['command'] as String?,
     waitSecs: j['wait_secs'] as int?,
+    trialSecs: j['trial_secs'] as int?,
   );
   Map<String, Object?> toJson() => {
     'changes': [for (final c in changes) c.toJson()],
@@ -591,12 +596,13 @@ class ApplyParams {
     if (baseRevision != null) 'base_revision': baseRevision,
     if (command != null) 'command': command,
     if (waitSecs != null) 'wait_secs': waitSecs,
+    if (trialSecs != null) 'trial_secs': trialSecs,
   };
 }
 
 /// §4.7 `keymap.apply` の result。各要素の形は §4.6 の result と同じ。
 class ApplyResult {
-  const ApplyResult({required this.changes, this.dryRun, this.guard, this.approvalId, this.historyId});
+  const ApplyResult({required this.changes, this.dryRun, this.guard, this.approvalId, this.historyId, this.trial});
   final List<SetKeyResult> changes;
 
   /// `dry_run` で呼んだときだけ true（GUI は使わない）。
@@ -605,12 +611,16 @@ class ApplyResult {
   final String? approvalId;
   final int? historyId;
 
+  /// 試し打ちを始めたときだけ。
+  final TrialStatus? trial;
+
   factory ApplyResult.fromJson(Map<String, Object?> j) => ApplyResult(
     changes: [for (final c in j['changes'] as List) SetKeyResult.fromJson(_map(c))],
     dryRun: j['dry_run'] as bool?,
     guard: j['guard'] is Map ? GuardReport.fromJson(_map(j['guard'])) : null,
     approvalId: j['approval_id'] as String?,
     historyId: j['history_id'] as int?,
+    trial: j['trial'] is Map ? TrialStatus.fromJson(_map(j['trial'])) : null,
   );
   Map<String, Object?> toJson() => {
     'changes': [for (final c in changes) c.toJson()],
@@ -618,6 +628,65 @@ class ApplyResult {
     if (guard != null) 'guard': guard!.toJson(),
     if (approvalId != null) 'approval_id': approvalId,
     if (historyId != null) 'history_id': historyId,
+    if (trial != null) 'trial': trial!.toJson(),
+  };
+}
+
+/// §4.38 の TrialStatus。`remainingSecs` が 0 なら、期限が切れて復帰を待っている。
+class TrialStatus {
+  const TrialStatus({
+    required this.keyboardUid,
+    required this.seconds,
+    required this.remainingSecs,
+    required this.changedCount,
+  });
+  final String keyboardUid;
+  final int seconds;
+  final int remainingSecs;
+  final int changedCount;
+
+  factory TrialStatus.fromJson(Map<String, Object?> j) => TrialStatus(
+    keyboardUid: j['keyboard_uid'] as String,
+    seconds: j['seconds'] as int,
+    remainingSecs: j['remaining_secs'] as int,
+    changedCount: j['changed_count'] as int,
+  );
+  Map<String, Object?> toJson() => {
+    'keyboard_uid': keyboardUid,
+    'seconds': seconds,
+    'remaining_secs': remainingSecs,
+    'changed_count': changedCount,
+  };
+}
+
+/// §4.38 `trial.get` の result。
+class TrialGetResult {
+  const TrialGetResult([this.trial]);
+  final TrialStatus? trial;
+
+  factory TrialGetResult.fromJson(Map<String, Object?> j) =>
+      TrialGetResult(j['trial'] is Map ? TrialStatus.fromJson(_map(j['trial'])) : null);
+  Map<String, Object?> toJson() => {if (trial != null) 'trial': trial!.toJson()};
+}
+
+/// §4.39・§4.40 の result と `trial.kept` / `trial.reverted` の data。
+class TrialEnded {
+  const TrialEnded({required this.keyboardUid, required this.changedCount, this.skippedCount = 0});
+  final String keyboardUid;
+  final int changedCount;
+
+  /// 外で変えられていたので戻さなかったキーの数。
+  final int skippedCount;
+
+  factory TrialEnded.fromJson(Map<String, Object?> j) => TrialEnded(
+    keyboardUid: j['keyboard_uid'] as String,
+    changedCount: j['changed_count'] as int,
+    skippedCount: j['skipped_count'] as int? ?? 0,
+  );
+  Map<String, Object?> toJson() => {
+    'keyboard_uid': keyboardUid,
+    'changed_count': changedCount,
+    'skipped_count': skippedCount,
   };
 }
 
@@ -2102,6 +2171,9 @@ sealed class IpcEvent {
       ApprovalCreatedEvent.eventName => ApprovalCreatedEvent(Pending.fromJson(data)),
       ApprovalResolvedEvent.eventName => ApprovalResolvedEvent(ApprovalResolved.fromJson(data)),
       AudioChangedEvent.eventName => AudioChangedEvent(AudioState.fromJson(data)),
+      TrialStartedEvent.eventName => TrialStartedEvent(TrialStatus.fromJson(data)),
+      TrialKeptEvent.eventName => TrialKeptEvent(TrialEnded.fromJson(data)),
+      TrialRevertedEvent.eventName => TrialRevertedEvent(TrialEnded.fromJson(data)),
       _ => UnknownEvent(name, data),
     };
   }
@@ -2217,6 +2289,39 @@ class ApprovalResolvedEvent extends IpcEvent {
   Map<String, Object?> get data => resolved.toJson();
 }
 
+/// §5.12
+class TrialStartedEvent extends IpcEvent {
+  const TrialStartedEvent(this.status);
+  static const eventName = 'trial.started';
+  final TrialStatus status;
+  @override
+  String get name => eventName;
+  @override
+  Map<String, Object?> get data => status.toJson();
+}
+
+/// §5.13
+class TrialKeptEvent extends IpcEvent {
+  const TrialKeptEvent(this.ended);
+  static const eventName = 'trial.kept';
+  final TrialEnded ended;
+  @override
+  String get name => eventName;
+  @override
+  Map<String, Object?> get data => ended.toJson();
+}
+
+/// §5.14
+class TrialRevertedEvent extends IpcEvent {
+  const TrialRevertedEvent(this.ended);
+  static const eventName = 'trial.reverted';
+  final TrialEnded ended;
+  @override
+  String get name => eventName;
+  @override
+  Map<String, Object?> get data => ended.toJson();
+}
+
 /// 知らないイベント（新しいデーモン）。無視してよい。
 class UnknownEvent extends IpcEvent {
   const UnknownEvent(this.name, this.data);
@@ -2269,6 +2374,11 @@ abstract final class IpcMethods {
   static const macroRequestApply = 'macro.request_apply';
   static const macroRequestTest = 'macro.request_test';
   static const approvalApproveMacro = 'approval.approve_macro';
+
+  // 試し打ち（§4.38〜§4.40）
+  static const trialGet = 'trial.get';
+  static const trialKeep = 'trial.keep';
+  static const trialRevert = 'trial.revert';
 }
 
 // ---------------------------------------------------------------------------

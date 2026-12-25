@@ -149,6 +149,9 @@ class AgentController extends Notifier<AgentState> {
         } else if (change.isCliWrite) {
           _onCliWrite(change);
         }
+      // 戻し終えたら、もう「AI が n 件変更」は出さない
+      case TrialRevertedEvent():
+        state = state.copyWith(clearBanner: true);
       default:
         break;
     }
