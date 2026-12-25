@@ -84,6 +84,7 @@ Future<void> _open(
   RunnerLog runner, {
   Size? size,
   bool linux = true,
+  bool windows = false,
 }) async {
   tester.view.physicalSize = size ?? const Size(1400, 1000);
   tester.view.devicePixelRatio = 1;
@@ -92,7 +93,9 @@ Future<void> _open(
     ProviderScope(
       overrides: [
         daemonConnectorProvider.overrideWithValue(() async => fake),
-        folderOpenerProvider.overrideWithValue(SystemFolderOpener(run: runner.call, isLinux: linux)),
+        folderOpenerProvider.overrideWithValue(
+          SystemFolderOpener(run: runner.call, isLinux: linux, isWindows: windows),
+        ),
       ],
       child: const StudioApp(showTitleBar: false),
     ),
@@ -232,7 +235,7 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('フォルダを開けないとき: xdg-open が無い・失敗・Linux 以外は、理由をトーストに出す', (tester) async {
+  testWidgets('フォルダを開けないとき: xdg-open が無い・失敗・未対応の OS は、理由をトーストに出す', (tester) async {
     final fake = FakeCreateDaemon()..actions['obs-scene'] = _existing();
     final runner = RunnerLog()..throwError = const ProcessException('xdg-open', ['x'], 'not found', 2);
     await _open(tester, fake, runner);
@@ -259,6 +262,20 @@ void main() {
     await _settle(tester);
     expect(find.textContaining('未対応'), findsOneWidget);
     expect(other.runs, isEmpty);
+    await _unmount(tester);
+  });
+
+  testWidgets('Windows の［フォルダを開く］: explorer.exe に `\\` 区切りのパスを渡し、終了コード 1 でもエラーにしない', (tester) async {
+    final fake = FakeCreateDaemon()..actions['obs-scene'] = _existing();
+    final runner = RunnerLog()..exitCode = 1;
+    await _open(tester, fake, runner, linux: false, windows: true);
+    await tester.tap(find.text('OBS のシーン切替'));
+    await _settle(tester);
+    await tester.tap(find.byKey(const ValueKey('action-open-folder')));
+    await _settle(tester);
+    expect(runner.runs.single.$1, 'explorer.exe');
+    expect(runner.runs.single.$2, ['$_configDir/actions/obs-scene'.replaceAll('/', r'\')]);
+    expect(find.textContaining('フォルダを開けませんでした'), findsNothing);
     await _unmount(tester);
   });
 
