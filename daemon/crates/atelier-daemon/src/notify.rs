@@ -1,6 +1,7 @@
 //! デスクトップ通知（承認待ちを知らせる）。
 //!
-//! `Notifier` は trait（Dart の abstract class に近い）。本番は `notify-send` を呼ぶ [`NotifySend`]、
+//! `Notifier` は trait（Dart の abstract class に近い）。本番は `notify-send` を呼ぶ [`NotifySend`]
+//! （Windows は `WindowsNotify`）、
 //! テストとデーモンの既定は何もしない [`NoNotify`]。**テストでデスクトップに通知を出さない**ための分離。
 
 /// 通知を出す口。`Send` は「別スレッドへ move してよい」という印。
@@ -42,13 +43,28 @@ impl Notifier for NotifySend {
     }
 }
 
-/// この OS の既定。Windows などは未実装なので何もしない。
+/// Windows の通知（[`crate::platform::windows_notify`]）。専用スレッドに頼むだけで、状態機械は待たない。
+#[cfg(windows)]
+pub struct WindowsNotify;
+
+#[cfg(windows)]
+impl Notifier for WindowsNotify {
+    fn notify(&self, title: &str, body: &str) {
+        crate::platform::windows_notify::post(title, body);
+    }
+}
+
+/// この OS の既定。Linux と Windows 以外は未実装なので何もしない。
 pub fn default_notifier() -> Box<dyn Notifier> {
     #[cfg(target_os = "linux")]
     {
         Box::new(NotifySend)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        Box::new(WindowsNotify)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         Box::new(NoNotify)
     }

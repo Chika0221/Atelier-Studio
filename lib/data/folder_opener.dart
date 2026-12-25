@@ -30,17 +30,19 @@ Future<int> runProcess(String executable, List<String> arguments) async {
   return p.exitCode.timeout(const Duration(seconds: 3), onTimeout: () => 0);
 }
 
-/// OS ごとのコマンドでフォルダを開く本物。今は Linux（`xdg-open`）だけ対応する。
+/// OS ごとのコマンドでフォルダを開く本物。Linux は `xdg-open`、Windows はエクスプローラー。
 class SystemFolderOpener implements FolderOpener {
-  const SystemFolderOpener({this.run = runProcess, this.isLinux});
+  const SystemFolderOpener({this.run = runProcess, this.isLinux, this.isWindows});
 
   final ProcessRunner run;
 
   /// テスト用の上書き。`null` なら実行中の OS で決める。
   final bool? isLinux;
+  final bool? isWindows;
 
   @override
   Future<void> open(String dir) async {
+    if (isWindows ?? Platform.isWindows) return _openWithExplorer(dir);
     if (!(isLinux ?? Platform.isLinux)) {
       throw const FolderOpenException('この OS ではフォルダを開く機能はまだ未対応です');
     }
@@ -53,6 +55,16 @@ class SystemFolderOpener implements FolderOpener {
     }
     if (code != 0) {
       throw FolderOpenException('フォルダを開けませんでした（xdg-open が終了コード $code で終了）');
+    }
+  }
+
+  Future<void> _openWithExplorer(String dir) async {
+    try {
+      // explorer.exe は開けても終了コード 1 を返すので、終了コードは見ない。
+      // `/` 区切りのパスは開けないので `\` にそろえる
+      await run('explorer.exe', [dir.replaceAll('/', r'\')]);
+    } on ProcessException {
+      throw const FolderOpenException('エクスプローラーを起動できません');
     }
   }
 }

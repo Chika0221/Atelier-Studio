@@ -94,8 +94,15 @@ fn audio_check() -> Check {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 fn audio_check() -> Check {
-    // Windows の Core Audio の確認は未実装
+    match crate::platform::windows_audio::check_default_output() {
+        Ok(()) => Check::ok(),
+        Err(message) => Check::error("core_audio_failed", message),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn audio_check() -> Check {
     Check::not_applicable()
 }

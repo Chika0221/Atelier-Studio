@@ -4,7 +4,8 @@
 //! 同じく、今は crate を作らずに `mod` で区切りだけ作っている。
 //!
 //! - Linux: [`linux::LinuxPlatform`]（`/dev/uinput`・`wl-copy` / `wl-paste`・`notify-send`・`sh`）
-//! - それ以外（Windows など）: [`UnsupportedPlatform`]（すべて `Unsupported` を返す仮実装）
+//! - Windows: `windows::WindowsPlatform`（`SendInput`・Win32 クリップボード・PowerShell。**実機では未確認**）
+//! - それ以外: [`UnsupportedPlatform`]（すべて `Unsupported` を返す仮実装）
 //! - テスト: [`fake::FakePlatform`]（呼ばれた順に記録するだけ。デスクトップには何も入力しない）
 //!
 //! アプリ別音量は別の trait [`audio::AudioBackend`]（マクロと違うスレッドで使うため）。
@@ -21,8 +22,26 @@ pub mod fake;
 pub mod linux;
 #[cfg(target_os = "linux")]
 pub mod linux_audio;
+// 使うのは Windows だけだが、OS を呼ばないので Linux のテストでも動かす
+#[cfg(any(windows, test))]
+pub mod presence_poll;
 #[cfg(unix)]
 pub mod process;
+// Windows 版のうち OS を呼ばない部分は、Linux のテストでも動かす
+#[cfg(any(windows, test))]
+pub mod win_keys;
+#[cfg(any(windows, test))]
+pub mod win_logic;
+#[cfg(windows)]
+pub mod windows;
+#[cfg(windows)]
+pub mod windows_audio;
+#[cfg(windows)]
+pub mod windows_com;
+#[cfg(windows)]
+pub mod windows_notify;
+#[cfg(windows)]
+pub mod windows_process;
 
 /// クリップボードの中身（1種類ぶん）。**ログ・イベントに出さないこと**（上位 G9）。
 #[derive(Clone, PartialEq, Eq)]
@@ -58,9 +77,9 @@ impl std::fmt::Debug for Clipboard {
 /// 何を実行するか。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandKind {
-    /// シェルの1行（Linux は `sh -c`）。
+    /// シェルの1行（Linux は `sh -c`、Windows は PowerShell の `-Command`）。
     Shell(String),
-    /// スクリプトファイル（Linux は `sh <path>`）。
+    /// スクリプトファイル（Linux は `sh <path>`、Windows は PowerShell の `-File`）。
     Script(PathBuf),
 }
 
@@ -123,6 +142,7 @@ pub struct LocalTime {
 
 impl LocalTime {
     /// `YYYY-MM-DD HH:MM`（`date` コマンドの出力）を読む。
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim_end();
         let shape_ok = s.len() == 16
@@ -174,17 +194,22 @@ pub fn default_adapter() -> Box<dyn PlatformAdapter> {
     {
         Box::new(linux::LinuxPlatform::default())
     }
-    #[cfg(not(target_os = "linux"))]
+    // このモジュールの `windows`（クレートではない）なので `self::` を付ける
+    #[cfg(windows)]
+    {
+        Box::new(self::windows::WindowsPlatform)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         Box::new(UnsupportedPlatform)
     }
 }
 
-/// まだ実装していない OS 用（Windows など）。すべて `Unsupported` を返す。
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+/// まだ実装していない OS 用。すべて `Unsupported` を返す。
+#[cfg_attr(any(target_os = "linux", windows), allow(dead_code))]
 pub struct UnsupportedPlatform;
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(any(target_os = "linux", windows), allow(dead_code))]
 fn unsupported<T>() -> Result<T, PlatformError> {
     Err(PlatformError::Unsupported(
         "この OS ではマクロの実行にまだ対応していません".into(),

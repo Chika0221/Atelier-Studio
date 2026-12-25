@@ -105,8 +105,11 @@ fn run() -> Result<(), String> {
     // 適用済みの履歴（ipc.md §4.17〜）。ファイルは設定ディレクトリの history.json
     let history = history::HistoryService::load(dir.clone());
     // アプリ別音量（ipc.md §4.32〜）。専用のスレッドを起動する
-    let audio = audio::AudioService::start(platform::audio::default_backend(), broadcaster.clone())
-        .map_err(|e| format!("音声用のスレッドを起動できません: {e}"))?;
+    let audio = audio::AudioService::start(
+        platform::audio::default_backend(&broadcaster),
+        broadcaster.clone(),
+    )
+    .map_err(|e| format!("音声用のスレッドを起動できません: {e}"))?;
     // 監査ログ（ipc.md §4.27）。ファイルは設定ディレクトリの audit.jsonl
     let mut app = app::App::new(backend, broadcaster)
         .with_macros(macros)
