@@ -99,6 +99,8 @@ fn responses_round_trip_and_match_request_types() {
                     METHOD_MACRO_REQUEST_APPLY => typed_round_trip::<MacroApplyResult>(result),
                     METHOD_MACRO_REQUEST_TEST => typed_round_trip::<MacroTestResult>(result),
                     METHOD_APPROVAL_APPROVE_MACRO => typed_round_trip::<ApprovalResolved>(result),
+                    METHOD_TRIAL_GET => typed_round_trip::<TrialGetResult>(result),
+                    METHOD_TRIAL_KEEP | METHOD_TRIAL_REVERT => typed_round_trip::<TrialEnded>(result),
                     other => panic!("未知の method: {other}"),
                 }
             }

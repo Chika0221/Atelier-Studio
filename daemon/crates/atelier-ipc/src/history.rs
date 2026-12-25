@@ -19,7 +19,7 @@ pub enum HistorySource {
     Agent,
     /// 外部変更の取り込み（Vial・もう1台の PC など）。
     External,
-    /// 試し打ちの時間切れの自動復帰（後で使う）。
+    /// 試し打ちの復帰（時間切れ・今すぐ戻す・undo）。
     Trial,
 }
 

@@ -100,3 +100,8 @@
 {"id":701,"result":{"id":"hello","duration_ms":12}}
 {"id":702,"result":{"id":"p4","outcome":"approved"}}
 {"id":701,"error":{"code":"conflict","message":"承認待ちの間に内容が変わりました"}}
+{"id":703,"result":{"trial":{"keyboard_uid":"1122334455667788","seconds":60,"remaining_secs":42,"changed_count":1}}}
+{"id":704,"result":{"keyboard_uid":"1122334455667788","changed_count":1,"skipped_count":0}}
+{"id":705,"result":{"keyboard_uid":"1122334455667788","changed_count":2,"skipped_count":1}}
+{"id":706,"result":{"changes":[{"layer":0,"row":0,"col":0,"before":4,"after":5,"written":true}],"history_id":3,"trial":{"keyboard_uid":"1122334455667788","seconds":60,"remaining_secs":60,"changed_count":1}}}
+{"id":707,"result":{}}

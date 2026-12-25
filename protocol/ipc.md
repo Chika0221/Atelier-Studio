@@ -14,6 +14,7 @@
 - 2026-12-22: ユーザー定義アクションのひな形づくり `action.create`（§4.31）と、`action.get` の `ActionDetail` の任意フィールド `dir`（§4.14）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-24: アプリ別音量（`audio.list` / `audio.set_volume` / `audio.set_mute`、§4.32〜§4.34）とイベント `audio.changed`（§5.11）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-24: CLI・エージェントからのマクロの保存・削除・実行（§4.35〜§4.37。`macro.request_apply` / `macro.request_test` / `approval.approve_macro`、`Pending` の任意フィールド `macro`）を追加。あわせて CLI からの `macro.plan` と、対話的な CLI からの `macro.test` を通すようにした。追加だけなのでプロトコルバージョンは 1 のまま。
+- 2026-12-25: 試し打ち（`keymap.apply` の任意の params `trial_secs` と result `trial`、§4.38〜§4.40 `trial.get` / `trial.keep` / `trial.revert`、§5.12〜§5.14 のイベント）を追加。追加だけなのでプロトコルバージョンは 1 のまま（エラーコードは増やさず `conflict` を使う）。
 
 ---
 
@@ -311,6 +312,7 @@ params: なし
 | `base_revision` | string? | §4.5 の `revision`。今の実機の revision と違えば `conflict`（`error.data` は下の表）。2026-12-19 追加 |
 | `command` | string? | CLI が付ける説明（`keymap apply km.yaml`）。承認ダイアログ・監査ログに出る。2026-12-19 追加 |
 | `wait_secs` | int? | 非対話のときの承認待ちの上限秒数（既定 120、1〜600）。2026-12-19 追加 |
+| `trial_secs` | int? | **試し打ち**にする秒数（5〜600。§4.38）。範囲外は `invalid_params`。`dry_run` では無視する。2026-12-25 追加。**古いデーモンはこのキーを無視して普通に書く**ので、CLI は先に `trial.get` が通ることを確かめる |
 
 **Change**
 
@@ -327,6 +329,7 @@ params: なし
 | `guard` | GuardReport? | ガードレールの結果（§4.22）。**CLI からの呼び出しにだけ**付く（2026-12-19 追加） |
 | `approval_id` | string? | 承認を経て書いたときの承認 ID（§4.23。履歴の `approval` と同じ。2026-12-19 追加） |
 | `history_id` | int? | 書いた結果の履歴の項目（§4.17。履歴の記録位置。2026-12-19 追加） |
+| `trial` | TrialStatus? | 試し打ちを始めたときだけ（§4.38。1キーも書かなかったときは付かない）。2026-12-25 追加 |
 
 **呼び出し元で変わること**（2026-12-19。詳しくは §4.22）
 
@@ -707,7 +710,7 @@ params: なし
 | --- | --- | --- |
 | `id` | int | キーボードごとの通し番号 |
 | `at` | string | 記録した時刻（RFC 3339、UTC。例 `2026-12-19T12:04:12Z`） |
-| `source` | string | `gui` / `cli` / `agent` / `external` / `trial`。今記録するのは `gui` / `cli` / `agent` / `external`（呼び出し元の申告で決まる。§4.1・§4.22。`trial` は試し打ちで使う予定） |
+| `source` | string | `gui` / `cli` / `agent` / `external` / `trial`。`gui` / `cli` / `agent` は呼び出し元の申告で決まる（§4.1・§4.22）。`trial` は試し打ちの復帰（§4.38） |
 | `target` | string | `keymap`（将来 `profile` / `macro` / `action` / `oled`）。`before` / `after` の形は `target` で決まる |
 | `summary` | string | 人が読む要約（デーモンが作る。キーコードは 16 進。GUI は `changes` から自分で作ってよい） |
 | `before` / `after` | KeymapState | `target: "keymap"` のとき。変更前・変更後のキーマップ全体（全レイヤー） |
@@ -1164,6 +1167,52 @@ result は §4.24 と同じ（`test` は実行の完了を待たずに `approved
 
 ---
 
+### 試し打ちの共通事項（§4.38〜§4.40。2026-12-25 追加）
+
+上位仕様 7.7.5.4「試し打ちモード」。`keymap.apply` に `trial_secs` を付けると、書いた後その秒数だけ試し打ちになる。期限までに `trial.keep`（GUI・トレイの［維持］）が無ければ、デーモンが元に戻す。ガードレール（§4.22）と承認は普通の `keymap.apply` と同じ（非対話なら承認の後に書き、期限は**書いてから**数える）。
+
+- **同時に1件だけ。** 試し打ちの記録があるあいだ、新しい試し打ちは始められない。
+- 試し打ち中（期限前、または期限切れで同じキーボードが繋がっている）は、そのキーボードへの `keymap.apply` / `keymap.set_key` / `history.redo_now` と、GUI からの `history.undo` / `history.redo` / `history.goto` は `conflict`。`message` は「試し打ち中です（残り N 秒）。維持するか戻してから、もう一度実行してください」、`data` は `{"trial_active": true, "remaining_secs": N}`。承認待ちの案件が試し打ち中に承認された場合も同じ。
+- `history.undo_now`（CLI の `undo`・トレイの［直前の変更を戻す］）は、**試し打ちをすぐ戻して終える**（`trial.revert` と同じ。result は §4.26 の形）。CLI からの `history.undo`（確認の表示用。書かない）は通す。
+- **復帰**は、今も試し打ちの値のままのキーだけを元の値に戻す（途中で Vial などが変えたキーは上書きしない）。履歴には `source: "trial"` の新しい1件を足す。［維持］では何も足さない。どちらも監査ログに残る（`trial.keep` / `trial.revert` / `trial.timeout` / `history.undo_now`）。
+- **記録**は `<config>/trial.json`（`0600`、一時ファイルに書いてから置き換える）に、**キーボードへ書く前に**保存する。保存できなければ書かない。維持・復帰で消す。
+- 期限にそのキーボードが繋がっていなければ、記録を残し（`remaining_secs: 0` = 復帰待ち）、**同じ `keyboard_uid`** のキーボードが繋がったら戻す。別のキーボードには書かない。デーモンの起動時に記録が残っていた場合も同じ。
+- 書き込みが途中で失敗したら、書けた分をその場で戻す。戻せなければ（通信が切れたなど）復帰待ちになる。
+- Vialモードに入る操作（`vial_mode.set`・トレイ）は、先に試し打ちを戻す。戻せなければ入らずにエラーを返す。ただし復帰待ちで、そのキーボードが繋がっていないときは入れる。
+
+**TrialStatus**
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `keyboard_uid` | string | どのキーボードの試し打ちか |
+| `seconds` | int | 指定された秒数 |
+| `remaining_secs` | int | 残り秒数（このメッセージを作った時点。切り上げ）。`0` は復帰待ち |
+| `changed_count` | int | 試しているキーの数 |
+
+**TrialEnded**
+
+| キー | 型 | 内容 |
+| --- | --- | --- |
+| `keyboard_uid` | string | どのキーボードの試し打ちか |
+| `changed_count` | int | 試していたキーの数 |
+| `skipped_count` | int | 復帰で、外で変えられていたので戻さなかったキーの数（維持では 0） |
+
+### 4.38. `trial.get`
+
+params: なし。result は `{"trial": TrialStatus?}`（試し打ちが無ければ `trial` は付かない）。GUI は接続したときにこれで今の状態を取る。
+
+### 4.39. `trial.keep`
+
+試し打ちを維持して終える。**`gui` からだけ**（CLI は `permission_denied`。エージェントが自分で維持できないように）。params: なし。result は TrialEnded。
+
+エラー: `permission_denied` / `not_found`（試し打ちが無い・期限が切れた）/ `internal`
+
+### 4.40. `trial.revert`
+
+試し打ちを今すぐ戻して終える。params: なし。result は TrialEnded。
+
+エラー: `not_found`（試し打ちが無い）/ `not_connected`（試し打ちをしたキーボードが繋がっていない）/ `vial_mode_active` / `device_error` / `verify_failed` / `conflict`（失敗したら復帰待ちのまま残る）
+
 ## 5. イベント一覧
 
 ### 5.1. `vial_mode.changed`
@@ -1252,6 +1301,18 @@ Vialモードに入った / 抜けたとき。
 
 デーモンは定期的な問い合わせをせず、`pactl subscribe` で変化を受ける。続けて起きた変化は約 150 ms ごとにまとめて1回送る。
 
+### 5.12. `trial.started`
+
+試し打ちが始まったとき。全接続に送る。data は TrialStatus。書き込みが途中で失敗して復帰待ちになったときも、`remaining_secs: 0` で送る。期限が切れても同じキーボードが無いときは追加のイベントは無い（受け手は自分で数えて 0 を復帰待ちとして出す）。
+
+### 5.13. `trial.kept`
+
+維持して終わったとき。全接続に送る。data は TrialEnded。
+
+### 5.14. `trial.reverted`
+
+元に戻して終わったとき（期限切れ・今すぐ戻す・undo・Vialモード・起動後の復帰）。全接続に送る。data は TrialEnded。§5.4 `keymap.changed` と §5.8 `history.changed`（`source: "trial"`）も届く。
+
 ---
 
 ## 6. エラーコード
@@ -1267,7 +1328,7 @@ Vialモードに入った / 抜けたとき。
 | `vial_mode_active` | Vialモード中のため実行できない（キーマップの読み書き・履歴など） |
 | `not_connected` | キーボードが繋がっていない（見つからない・開けない・Vial 非対応） |
 | `device_error` | キーボードとの通信に失敗した（応答なし・抜けた・応答が不正） |
-| `conflict` | 書く前に読んだ値が、GUI の思っている値（`expected`）と違った。何も書いていない（`keymap.apply` は1件でも違えば全部書かない） |
+| `conflict` | 書く前に読んだ値が、GUI の思っている値（`expected`）と違った。何も書いていない（`keymap.apply` は1件でも違えば全部書かない）。試し打ち中の書き込みも `conflict`（`data.trial_active`。§4.38） |
 | `forbidden_keycode` | 本アプリからは書かせないキーコード（`QK_BOOT`）。何も書いていない |
 | `verify_failed` | 書いた後に読み直した値が、書いた値と一致しなかった（`keymap.apply` はそこで止める） |
 | `not_found` | 指定した ID のマクロ・ユーザー定義アクション・履歴の項目が無い。`history.undo` / `history.redo` で戻す / やり直す項目が無い（2026-12-19 追加） |
@@ -1294,7 +1355,7 @@ Vialモードに入った / 抜けたとき。
 - [x] キーマップ: 履歴の CLI 向けの即時 Undo / Redo（デーモンが書く。2026-12-19。§4.26）
 - [ ] キーマップ: トレイ向けの即時 Undo、プロファイル・マクロの履歴、Vialモード明けの取り込みの配線（Vialモードの切り替えが未実装）
 - [x] CLI・AI エージェント連携（2026-12-19。上位 7.7）: hello の呼び出し元の申告・ガードレール G2〜G5・承認キュー（G7）・監査ログ（G8）・`approval.*`・`audit.list`（§4.22〜§4.27・§5.9〜§5.10）
-- [ ] CLI・AI エージェント: 試し打ち（`--trial`）、`--no-wait`、ユーザー定義アクション・プロファイルの CLI、承認のトレイメニュー、`atelier stats`、`hello` の `subscribe`
+- [ ] CLI・AI エージェント: `--no-wait`、ユーザー定義アクション・プロファイルの CLI、承認のトレイメニュー、`atelier stats`、`hello` の `subscribe`
 - [ ] キーマップ: リセット / エンコーダ / レイアウトオプションの変更
 - [ ] モジュール: 4ベイの装着状態取得、挿抜イベント、入力値のライブイベント（購読制にするか）
 - [ ] レイヤー状態イベント（`0xC3` 由来）

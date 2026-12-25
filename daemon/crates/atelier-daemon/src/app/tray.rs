@@ -2,12 +2,15 @@
 //!
 //! ここは OS を知らない。状態を [`TrayState`] にまとめ、[`TrayCommand`] を既存の処理に繋ぐだけ。
 
+use std::time::Instant;
+
 use atelier_ipc::message::{Caller, KeyboardState};
 
 use super::App;
+use super::trial::RevertCause;
 use crate::gui_launcher::{GuiLauncher, Launch};
 use crate::history::Move;
-use crate::tray::{TrayCommand, TrayKeyboard, TraySink, TrayState};
+use crate::tray::{TrayCommand, TrayKeyboard, TraySink, TrayState, TrayTrial};
 
 /// 監査ログの `command`。出どころは GUI と同じ（デスクトップで人が操作している）で、これで区別する。
 const UNDO_COMMAND: &str = "tray.undo";
@@ -43,6 +46,15 @@ impl App {
             keyboard,
             can_undo,
             pending: self.approvals.len(),
+            trial: self.trial.as_ref().and_then(|t| {
+                t.record().map(|_| {
+                    if t.deadline().is_some() {
+                        TrayTrial::Running
+                    } else {
+                        TrayTrial::Waiting
+                    }
+                })
+            }),
         }
     }
 
@@ -66,7 +78,25 @@ impl App {
         match command {
             TrayCommand::OpenWindow => self.open_window(),
             TrayCommand::SetVialMode(active) => {
-                self.set_vial_mode(active);
+                if let Err(e) = self.set_vial_mode(active, Caller::gui()) {
+                    log::warn!("{}", e.message);
+                    self.notifier
+                        .notify("Atelier: Vialモードを切り替えられませんでした", &e.message);
+                }
+            }
+            TrayCommand::KeepTrial => {
+                if let Err(e) = self.trial_keep(Caller::gui(), Instant::now()) {
+                    log::warn!("トレイからの試し打ちの維持に失敗しました: {}", e.message);
+                    self.notifier
+                        .notify("Atelier: 試し打ちを維持できませんでした", &e.message);
+                }
+            }
+            TrayCommand::RevertTrial => {
+                if let Err(e) = self.trial_revert(RevertCause::Manual(Caller::gui())) {
+                    log::warn!("トレイから試し打ちを戻せません: {}", e.message);
+                    self.notifier
+                        .notify("Atelier: 試し打ちを戻せませんでした", &e.message);
+                }
             }
             // GUI の即時の Undo と同じ経路（照合・履歴・監査ログ・イベント）
             TrayCommand::Undo => {

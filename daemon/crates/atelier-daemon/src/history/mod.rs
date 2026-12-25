@@ -246,6 +246,7 @@ pub fn summarize(source: HistorySource, diff: &[KeyDiff]) -> String {
     };
     match source {
         HistorySource::External => format!("外部変更 {body}"),
+        HistorySource::Trial => format!("試し打ちの復帰 {body}"),
         _ => body,
     }
 }

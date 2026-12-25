@@ -157,6 +157,7 @@ fn applied(changes: &[(u8, u8, u8, u16, u16)], written: bool) -> ApplyResult {
         guard: None,
         approval_id: None,
         history_id: None,
+        trial: None,
     }
 }
 

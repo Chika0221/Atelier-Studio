@@ -29,6 +29,7 @@ mod macros;
 mod notify;
 mod platform;
 mod tray;
+mod trial;
 mod virtual_keyboard;
 
 #[cfg(test)]
@@ -110,6 +111,8 @@ fn run() -> Result<(), String> {
     let mut app = app::App::new(backend, broadcaster)
         .with_macros(macros)
         .with_history(history)
+        // 試し打ちの記録。残っていれば、キーボードが繋がった時点で元に戻す
+        .with_trial(trial::TrialService::load(dir.clone()))
         .with_audio(audio)
         .with_audit(audit::AuditLog::new(dir.clone()))
         .with_notifier(notify::default_notifier())
