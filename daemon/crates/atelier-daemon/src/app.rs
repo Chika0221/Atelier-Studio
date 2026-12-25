@@ -459,13 +459,17 @@ impl App {
                 active: self.vial_mode,
             }),
             Request::VialModeSet(p) => {
-                if caller.kind != ClientKind::Gui {
-                    return Err(ErrorBody::new(
-                        ErrorCode::PermissionDenied,
-                        "Vialモードの切り替えは設定 GUI からだけできます",
-                    ));
+                // CLI（エージェントを含む）も承認なしで切り替えられる（書き込みではない。上位仕様 7.7.5.4）。
+                // 人の GUI 操作と違って後から追えるように、CLI の分は監査ログに残す
+                let result = self.set_vial_mode(p.active, caller).and_then(|m| to_value(&m));
+                if caller.kind == ClientKind::Cli {
+                    self.audit_simple(
+                        caller,
+                        if p.active { "vial_mode.on" } else { "vial_mode.off" },
+                        &result,
+                    );
                 }
-                to_value(&self.set_vial_mode(p.active, caller)?)
+                result
             }
             Request::KeyboardGet => to_value(&self.status),
             Request::KeymapGet => {

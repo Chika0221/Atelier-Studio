@@ -149,22 +149,22 @@ fn a_failed_reopen_is_retried_on_the_next_scan() {
 }
 
 #[test]
-fn cli_and_agents_cannot_switch() {
+fn cli_and_agents_can_switch_and_are_audited() {
     let (mut app, _, _) = connected();
     let agent = Caller {
         interactive: false,
         ..Caller::cli_interactive()
     };
-    for caller in [Caller::cli_interactive(), agent] {
+    for (caller, active) in [(Caller::cli_interactive(), true), (agent, false)] {
         let (conn, rx) = Connection::pair();
         app.dispatch(Incoming {
             conn,
             id: 1,
-            request: Request::VialModeSet(VialMode { active: true }),
+            request: Request::VialModeSet(VialMode { active }),
             caller,
         });
         let outcome = Response::decode(&rx.try_recv().unwrap()).unwrap().outcome;
-        assert_eq!(outcome.unwrap_err().code, ErrorCode::PermissionDenied);
+        assert_eq!(outcome.unwrap()["active"], active);
     }
     assert_eq!(app.status().status, KeyboardState::Connected);
 }

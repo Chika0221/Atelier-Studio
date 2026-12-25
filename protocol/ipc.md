@@ -167,7 +167,7 @@ params: なし
 
 ### 4.3.1. `vial_mode.set`
 
-Vialモードに入る / 抜ける（2026-12-24 追加）。**`gui` からだけ**呼べる（CLI・エージェントは `permission_denied`）。
+Vialモードに入る / 抜ける（2026-12-24 追加）。`gui` と `cli`（エージェントを含む）から呼べる。書き込みではないので承認は要らない（2026-12-25 に CLI を追加。CLI からの切り替えは監査ログに `vial_mode.on` / `vial_mode.off` として残る）。
 
 | params | 型 | 内容 |
 | --- | --- | --- |
@@ -178,7 +178,7 @@ result は `vial_mode.get` と同じ（切り替えた後の状態）。今と�
 - 入る: デーモンはキーボードの HID を閉じ、抜けるまで再列挙も送信もしない。`keyboard.get` の `status` は `closed_by_vial_mode`、診断の `hid` は `error` / `closed_by_vial_mode` になる。`keymap.get`・書き込み・`history.*` は `vial_mode_active`。`vial_mode.changed` → `keyboard.changed` の順に送る。通知の停止（`0xD2`）は、ファーム側の形式が未確定なので送っていない。
 - 抜ける: 列挙し直して開き、Vial 側で変えられた分は履歴に `external` として取り込む。`keyboard.changed`（と必要なら `history.changed`）を送った後に `vial_mode.changed` を送る。
 
-エラー: `invalid_params` / `permission_denied`
+エラー: `invalid_params`。入るときに試し打ちを戻せなければ、そのエラー（§4.38）
 
 ### 4.4. `keyboard.get`
 
@@ -1337,7 +1337,7 @@ Vialモードに入った / 抜けたとき。
 | `approval_required` | 承認されていないマクロ・アクションを実行しようとした（2026-12-19 追加） |
 | `hash_mismatch` | 承認後にファイルが書き換えられている。実行していない。再承認が必要（2026-12-19 追加） |
 | `unsupported` | この OS ではまだ使えない機能（Windows のマクロ実行など）（2026-12-19 追加） |
-| `permission_denied` | OS の権限が無い（Linux で `/dev/uinput` に書けないなど）、または CLI からは許していない操作（承認・却下、マクロ・アクションの書き込み、Vialモードの切り替え、音量・ミュートの変更）（2026-12-19 追加） |
+| `permission_denied` | OS の権限が無い（Linux で `/dev/uinput` に書けないなど）、または CLI からは許していない操作（承認・却下、マクロ・アクションの書き込み、音量・ミュートの変更）（2026-12-19 追加） |
 | `execution_failed` | マクロのアクションが失敗した（終了コード ≠ 0・外部コマンドが無い・選択テキストが無いなど）（2026-12-19 追加） |
 | `timeout` | コマンドがタイムアウトした（kill 済み）（2026-12-19 追加） |
 | `approval_rejected` | 承認待ちがユーザーに却下された。何も書いていない（2026-12-19 追加。CLI は終了コード 6） |
