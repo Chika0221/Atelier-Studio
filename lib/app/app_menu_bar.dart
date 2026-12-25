@@ -12,6 +12,7 @@ import '../features/agent/approval_dialog.dart';
 import '../features/agent/chat/chat_controller.dart';
 import '../features/home/vial_mode.dart';
 import '../features/keymap/draft_dialogs.dart';
+import '../features/keymap/keymap_actions.dart';
 import '../features/keymap/keymap_controller.dart';
 import '../features/keymap/keymap_panel.dart';
 import '../features/macros/macro_actions.dart';
@@ -46,6 +47,9 @@ class AppMenuBar extends ConsumerWidget {
     final panel = keyboardReady ? ref.watch(keymapPanelProvider) : null;
     // 読み込みが済んでいるときだけ
     final loaded = keymap?.draft == null ? null : keymap;
+    // 下書きに載せる操作とファイルの読み書き（Vialモード中・適用中は出来ない）
+    final editable = loaded != null && loaded.editable;
+    final canEditLayers = editable && loaded.data!.layers > 1;
     final historyEnabled = loaded != null && !chatOpen;
     final historyShown =
         historyEnabled && panel!.historyVisible(hasSelection: loaded.selected != null, chatOpen: chatOpen);
@@ -126,6 +130,19 @@ class AppMenuBar extends ConsumerWidget {
             loaded != null && loaded.canDiscard ? () => discardKeymapDraft(context, ref) : null,
           ),
           divider,
+          item(
+            'menu-keymap-import',
+            'キーマップを読み込む…',
+            editable ? () => unawaited(importKeymapFile(context, ref)) : null,
+            tooltip: 'YAML ファイルと今のキーボードの差を下書きに載せる',
+          ),
+          item(
+            'menu-keymap-export',
+            'キーマップを書き出す…',
+            editable ? () => unawaited(exportKeymapFile(context, ref)) : null,
+            tooltip: '今のキーボードの内容を YAML ファイルにする（未適用の変更は含まない）',
+          ),
+          divider,
           item('menu-reload', onKeymap ? 'キーボードから読み直す' : '読み直す', reload),
           item(
             'menu-vial-mode',
@@ -173,6 +190,17 @@ class AppMenuBar extends ConsumerWidget {
             'やり直す',
             loaded != null && loaded.canRedo ? keymapCtrl!.redo : null,
             shortcut: const SingleActivator(LogicalKeyboardKey.keyY, control: true),
+          ),
+          divider,
+          item(
+            'menu-layer-copy',
+            'レイヤーをコピー…',
+            canEditLayers ? () => unawaited(showLayerDialog(context, ref, LayerOp.copy)) : null,
+          ),
+          item(
+            'menu-layer-swap',
+            'レイヤーを入れ替え…',
+            canEditLayers ? () => unawaited(showLayerDialog(context, ref, LayerOp.swap)) : null,
           ),
         ]),
         menu('menu-view', '表示', [

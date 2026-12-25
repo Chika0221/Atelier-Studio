@@ -15,6 +15,7 @@ import '../agent/chat/proposal.dart';
 import '../home/connection_status.dart';
 import 'draft_dialogs.dart';
 import 'keycode_picker.dart';
+import 'keymap_actions.dart';
 import 'keymap_controller.dart';
 import 'keymap_draft.dart';
 import 'keymap_panel.dart';
@@ -265,7 +266,13 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     final left = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Header(keyboard: kb, data: data, state: st, proposedKeys: proposal?.changedCount),
+        _Header(
+          keyboard: kb,
+          data: data,
+          state: st,
+          proposedKeys: proposal?.changedCount,
+          menu: LayerMenuButton(onDone: _focus.requestFocus),
+        ),
         const SizedBox(height: 12),
         // 適用バーはレイヤー切り替えの右に置く（縦の余白を使わない）。狭いときは段階的に詰める
         LayerApplyRow(
@@ -463,7 +470,13 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.keyboard, required this.data, required this.state, this.proposedKeys});
+  const _Header({
+    required this.keyboard,
+    required this.data,
+    required this.state,
+    required this.menu,
+    this.proposedKeys,
+  });
 
   final KeyboardInfo? keyboard;
   final KeymapData data;
@@ -471,6 +484,9 @@ class _Header extends StatelessWidget {
 
   /// AI が提案している変更のキー数。提案が無ければ `null`。
   final int? proposedKeys;
+
+  /// レイヤーの操作（タブのすぐ上の右端）。
+  final Widget menu;
 
   @override
   Widget build(BuildContext context) {
@@ -520,6 +536,7 @@ class _Header extends StatelessWidget {
             padding: EdgeInsets.only(right: 8),
             child: LoadingIndicator(constraints: BoxConstraints.tightFor(width: 40, height: 40)),
           ),
+        menu,
       ],
     );
   }
