@@ -22,6 +22,9 @@ pub mod fake;
 pub mod linux;
 #[cfg(target_os = "linux")]
 pub mod linux_audio;
+// 使うのは Windows だけだが、OS を呼ばないので Linux のテストでも動かす
+#[cfg(any(windows, test))]
+pub mod presence_poll;
 #[cfg(unix)]
 pub mod process;
 // Windows 版のうち OS を呼ばない部分は、Linux のテストでも動かす
@@ -31,6 +34,8 @@ pub mod win_keys;
 pub mod win_logic;
 #[cfg(windows)]
 pub mod windows;
+#[cfg(windows)]
+pub mod windows_audio;
 #[cfg(windows)]
 pub mod windows_com;
 #[cfg(windows)]

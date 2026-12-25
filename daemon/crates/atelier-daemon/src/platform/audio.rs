@@ -1,14 +1,16 @@
 //! アプリ別音量の OS 差分。
 //!
 //! - Linux: [`super::linux_audio::PactlAudio`]（`pactl`）
-//! - それ以外（Windows など）: [`UnsupportedAudio`]
+//! - Windows: `windows_audio::WindowsAudio`（Core Audio。**実機では未確認**）
+//! - それ以外: [`UnsupportedAudio`]
 //! - テスト: [`super::fake::FakeAudio`]
 
 use std::any::Any;
 
 use atelier_ipc::message::{ErrorBody, ErrorCode};
+use atelier_ipc::server::Broadcaster;
 
-/// 再生1本（PulseAudio の sink-input）。
+/// 再生1本（PulseAudio の sink-input。Windows ではオーディオセッション）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioStream {
     pub index: u32,
@@ -40,22 +42,29 @@ pub trait AudioBackend: Send {
 }
 
 /// この OS 用の実装。
-pub fn default_backend() -> Box<dyn AudioBackend> {
+///
+/// `broadcaster` は Windows の監視が「接続がある間だけ」読み直すために使う。
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn default_backend(broadcaster: &Broadcaster) -> Box<dyn AudioBackend> {
     #[cfg(target_os = "linux")]
     {
         Box::new(super::linux_audio::PactlAudio)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        Box::new(super::windows_audio::WindowsAudio::new(broadcaster.clone()))
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         Box::new(UnsupportedAudio)
     }
 }
 
-/// まだ実装していない OS 用（Windows など）。
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+/// まだ実装していない OS 用。
+#[cfg_attr(any(target_os = "linux", windows), allow(dead_code))]
 pub struct UnsupportedAudio;
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(any(target_os = "linux", windows), allow(dead_code))]
 fn unsupported<T>() -> Result<T, ErrorBody> {
     Err(ErrorBody::new(
         ErrorCode::Unsupported,

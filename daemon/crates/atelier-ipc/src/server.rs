@@ -99,31 +99,64 @@ pub struct Incoming {
     pub caller: Caller,
 }
 
+/// 接続の有無が変わったときに呼ぶ関数。鍵を持ったまま呼ぶので、中では合図を送るだけにすること。
+type PresenceListener = Box<dyn Fn(bool) + Send>;
+
+#[derive(Default)]
+struct Clients {
+    list: Vec<Connection>,
+    listeners: Vec<PresenceListener>,
+}
+
 /// 認証済みの全接続にイベントを送る口。
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Broadcaster {
-    clients: Arc<Mutex<Vec<Connection>>>,
+    clients: Arc<Mutex<Clients>>,
+}
+
+impl std::fmt::Debug for Broadcaster {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Broadcaster({} clients)", self.len())
+    }
 }
 
 impl Broadcaster {
     pub fn send(&self, event: &Event) {
         let line = event.encode();
-        let mut clients = self.clients.lock().unwrap();
         // 送れなかった（切断済みの）接続は外す
-        clients.retain(|c| c.tx.send(line.clone()).is_ok());
+        self.update(|list| list.retain(|c| c.tx.send(line.clone()).is_ok()));
     }
 
     /// 設定 GUI が繋がっているか。
     pub fn has_gui(&self) -> bool {
-        self.clients.lock().unwrap().iter().any(|c| c.gui && c.is_alive())
+        let clients = self.clients.lock().unwrap();
+        clients.list.iter().any(|c| c.gui && c.is_alive())
+    }
+
+    /// 接続が1つでもあるかを知らせてもらう。登録した時点の値で1回呼び、以後は変わるたびに呼ぶ。
+    pub fn on_presence(&self, listener: impl Fn(bool) + Send + 'static) {
+        let mut clients = self.clients.lock().unwrap();
+        listener(!clients.list.is_empty());
+        clients.listeners.push(Box::new(listener));
+    }
+
+    /// 接続の一覧を書き換え、有無が変わったら知らせる（同じ鍵の中なので、順序は入れ替わらない）。
+    fn update(&self, change: impl FnOnce(&mut Vec<Connection>)) {
+        let mut clients = self.clients.lock().unwrap();
+        let before = !clients.list.is_empty();
+        change(&mut clients.list);
+        let after = !clients.list.is_empty();
+        if before != after {
+            clients.listeners.iter().for_each(|l| l(after));
+        }
     }
 
     fn add(&self, conn: Connection) {
-        self.clients.lock().unwrap().push(conn);
+        self.update(|list| list.push(conn));
     }
 
     fn remove(&self, id: u64) {
-        self.clients.lock().unwrap().retain(|c| c.id != id);
+        self.update(|list| list.retain(|c| c.id != id));
     }
 
     /// TCP を通さずにイベントを受け取る口を足す（デーモン本体のテスト用）。
@@ -147,7 +180,7 @@ impl Broadcaster {
 
     /// 接続数（テスト・ログ用）。
     pub fn len(&self) -> usize {
-        self.clients.lock().unwrap().len()
+        self.clients.lock().unwrap().list.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -336,4 +369,25 @@ fn handle_connection<T: From<Incoming>>(
     broadcaster.remove(id);
     // conn（送信口）がここで落ちると書き込みスレッドも終わる
     log::info!("IPC: 接続 {id} が切れました");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presence_is_reported_only_when_it_changes() {
+        let broadcaster = Broadcaster::default();
+        let (tx, rx) = mpsc::channel();
+        broadcaster.on_presence(move |watched| {
+            let _ = tx.send(watched);
+        });
+        let first = broadcaster.subscribe();
+        let second = broadcaster.subscribe();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [false, true]);
+        // id 0 の口はまとめて外れる
+        broadcaster.remove(0);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [false]);
+        drop((first, second));
+    }
 }
