@@ -34,24 +34,24 @@ Atelier Board は、4つのベイにモジュールを挿し替えて操作を�
 
 ## 3. 現在の実装状況
 
-2026-12-19 時点のソース確認結果です。配置の詳細と当初計画からのずれは[ディレクトリ構成設計 §8.5](directory-structure.md)にあります。
+2026-12-25 時点のソース確認結果です。配置の詳細と当初計画からのずれは[ディレクトリ構成設計 §8.5](directory-structure.md)にあります。
 
 | 区分 | 内容 |
 | --- | --- |
 | デーモン | `daemon/` の Cargo workspace（`atelier-core` / `atelier-hid` / `atelier-ipc` / `atelier-daemon` の4 crate）。`atelier-platform` は未作成 |
 | HID | usage page `0xFF60` / usage `0x61` の列挙と Vial 応答による検出（VID/PID 非依存）、約2秒ごとの再列挙、VIA `0x01/0x02/0x04/0x05/0x11/0x12`、Vial `0xFE 00/01/02`（定義の取得・xz 展開）、vial.json の KLE 解釈 |
 | IPC | TCP ループバック + JSON Lines、接続ファイル `daemon.json` とトークン認証。要求 `hello` / `diagnostics.get` / `vial_mode.get` / `vial_mode.set` / `keyboard.get` / `keymap.get` / `keymap.set_key`、イベント `vial_mode.changed` / `diagnostics.changed` / `keyboard.changed` / `keymap.changed`（`protocol/ipc.md` §4・§5）。GUI 側クライアントは `lib/core/ipc/` |
-| キーマップ | 全レイヤーの読み出しと配列図の表示、1キー書き込み（書く前に読む → 書く → 読み直す。`QK_BOOT` は拒否）。下書き → ［適用］でまとめて書く（`Ctrl+S`）、適用済みの変更履歴（デーモンが `history.json` に直近 50 件）と Undo / Redo・履歴パネルまで実装 |
-| 診断 | HID / udev / 音声（Linux は `pactl info`）の確認と GUI の診断画面。Windows の Core Audio の確認は未実装（`not_applicable` を返す） |
+| キーマップ | 全レイヤーの読み出しと配列図の表示、1キー書き込み（書く前に読む → 書く → 読み直す。`QK_BOOT` は拒否）。下書き → ［適用］でまとめて書く（`Ctrl+S`）、適用済みの変更履歴（デーモンが `history.json` に直近 50 件）と Undo / Redo・履歴パネルまで実装。レイヤーのコピー・入れ替え（1操作として下書きに載せる。`MO(n)` などの番号は書き換えず、`QK_BOOT` は別の場所へ移さない）、CLI と同じ YAML の書き出し（実機の値だけ）・読み込み（書かれたキーだけを下書きに載せる。上限 1 MiB、`revision` は［適用］時に照合）。既定キーマップへのリセットは未実装 |
+| 診断 | HID / udev / 音声（Linux は `pactl info`）の確認と GUI の診断画面。Windows は Core Audio の既定の出力デバイスを開けるかを見る（実機は未確認） |
 | GUI | `lib/app/` のシェル（サイドバーは「キーマップ」「マクロ」「音量」「診断」「監査ログ」の5画面）、`material_ui` による M3E の部品、`detent_ui` のトークンに合わせた配色、Kosugi Maru。状態管理は Riverpod（`hooks_riverpod`） |
-| マクロ | `<設定>/macros/<id>.atmacro`・`<設定>/actions/<id>/action.atact`（JSON）、承認記録 `approvals.json`（ハッシュ照合）、`macro.*` / `action.*` の plan → apply（承認ダイアログは条件付き） と `macro.test`、アクション `send_keys` / `paste_text`（`expand` で `{date}` 等の差し込み） / `open_app` / `open_url` / `media` / `run_command` / `transform_paste` / `delay` / `notify` / `call_macro`（呼び先も承認が必要） / `custom`、ユーザー定義アクションのひな形づくり `action.create`（GUI の［新規］。未承認で作り、編集はアプリの外）、イベント `macro.changed` / `macro.executed` / `action.changed`、GUI の④マクロ画面。OS 差分は `atelier-daemon` の `platform/`（Linux 実装・Windows は `unsupported`）。キーボードからの起動・モジュール操作子への割り当ては未実装 |
-| アプリ別音量 | `audio.list` / `audio.set_volume` / `audio.set_mute`・イベント `audio.changed`（`protocol/ipc.md` §4.32〜§4.34）。Linux は `pactl`（外部の変化は `pactl subscribe`）、Windows は `unsupported`。GUI の「音量」画面。書き込みは GUI だけ。フェーダー・プロファイルとの接続は未実装 |
-| AI 連携 | CLI `atelier`（`daemon/crates/atelier-cli`。`status` / `keymap export・diff・apply` / `macro list・show・export・diff・apply・delete・test`（保存と削除は常に GUI の承認、非対話のテスト実行も毎回承認。ipc.md §4.35〜§4.37） / `undo` / `redo` / `history` / `watch` / `log` / `guide`、YAML、`--json`、終了コード）、ガードレール G2〜G5（revision の照合・全 `KC_NO`・`QK_BOOT` 等・25 キー以上）と承認（G7）・監査ログ（G8、`<設定>/audit.jsonl`）、承認キュー（`approval.*`、デスクトップ通知 `notify-send`、期限 既定 120 秒）。GUI は承認ダイアログ・タイトルバーの承認待ち件数・「AI が n 件変更」バナー［元に戻す］・AGENT 表示（`lib/app/agent_scope.dart`）・設定の監査ログ画面。アプリ内のチャットパネル（タイトルバーから開く。`claude -p` を stream-json で動かし、許可するのは `atelier` だけ。`lib/features/agent/chat/`）。CLI のユーザー定義アクション操作、`--trial` は未実装（組み込み端末は作らずチャットパネルにした） |
+| マクロ | `<設定>/macros/<id>.atmacro`・`<設定>/actions/<id>/action.atact`（JSON）、承認記録 `approvals.json`（ハッシュ照合）、`macro.*` / `action.*` の plan → apply（承認ダイアログは条件付き） と `macro.test`、アクション `send_keys` / `paste_text`（`expand` で `{date}` 等の差し込み） / `open_app` / `open_url` / `media` / `run_command` / `transform_paste` / `delay` / `notify` / `call_macro`（呼び先も承認が必要） / `custom`、ユーザー定義アクションのひな形づくり `action.create`（GUI の［新規］。未承認で作り、編集はアプリの外）、イベント `macro.changed` / `macro.executed` / `action.changed`、GUI の④マクロ画面。OS 差分は `atelier-daemon` の `platform/`（Linux・Windows。Windows は実機未確認で、コマンドは PowerShell、ユーザー定義アクションは `run.windows` の `.ps1`。クリップボードの復元は 1 形式だけ、管理者権限のウィンドウにはキーを送れない。`docs/windows-check.md`）。キーボードからの起動・モジュール操作子への割り当ては未実装 |
+| アプリ別音量 | `audio.list` / `audio.set_volume` / `audio.set_mute`・イベント `audio.changed`（`protocol/ipc.md` §4.32〜§4.34）。Linux は `pactl`（外部の変化は `pactl subscribe`）、Windows は Core Audio（外部の変化は、接続がある間だけ 1 秒ごとに読み直す。実機未確認）。GUI の「音量」画面。書き込みは GUI だけ。フェーダー・プロファイルとの接続は未実装 |
+| AI 連携 | CLI `atelier`（`daemon/crates/atelier-cli`。`status` / `diag` / `layout` / `keycodes` / `keymap show・export・diff・apply・set` / `vial-mode` / `audio sessions` / `macro list・show・export・diff・apply・delete・test`（保存と削除は常に GUI の承認、非対話のテスト実行も毎回承認。ipc.md §4.35〜§4.37） / `undo` / `redo` / `history` / `watch` / `log` / `guide`、YAML、`--json`、終了コード）、ガードレール G2〜G5（revision の照合・全 `KC_NO`・`QK_BOOT` 等・25 キー以上）と承認（G7）・監査ログ（G8、`<設定>/audit.jsonl`）、承認キュー（`approval.*`、デスクトップ通知 `notify-send`、期限 既定 120 秒）。GUI は承認ダイアログ・タイトルバーの承認待ち件数・「AI が n 件変更」バナー［元に戻す］・AGENT 表示（`lib/app/agent_scope.dart`）・設定の監査ログ画面。アプリ内のチャットパネル（タイトルバーから開く。`claude -p` を stream-json で動かし、許可するのは `atelier` だけ。`lib/features/agent/chat/`）。試し打ち `keymap apply --trial [秒]`（既定 60、5〜600。GUI かトレイで［維持］しなければ自動で戻る。CLI からは維持できず、試し打ち中は他の書き込みを断る。記録は `<設定>/trial.json` に書く前に保存し、抜き差しや再起動の後も同じキーボードが繋がれば戻す。ipc.md §4.38〜§4.40）。CLI のユーザー定義アクション操作は未実装（組み込み端末は作らずチャットパネルにした） |
 | ウィンドウ | 初期 1120 × 760・最小 880 × 640、中央配置、`bitsdojo_window` によるカスタムタイトルバー |
 | テスト | Rust: `atelier-core` / `atelier-ipc` / `atelier-daemon` の単体テスト、`atelier-hid`（プロトコル）/ `atelier-ipc`（fixtures・サーバ）の結合テスト、偽デバイスでのデーモン結合テスト。Flutter: `test/` 配下の IPC・キーコード・配列・アプリのテスト |
 | 配布準備 | udev ルール（Vial のシリアル番号で照合）、systemd user unit、deb 定義、同梱ビルドスクリプト |
-| トレイ | デーモンが別スレッドで出す（`atelier-daemon/src/tray/`。Linux は `ksni`、Windows は `tray-icon`。**Windows は動作未確認**）。メニューは状態の表示・ウィンドウを開く・Vialモード・直前の変更を戻す（GUI の即時の Undo と同じ経路。監査の `command` は `tray.undo`）・承認待ちの件数（開くだけで、トレイからは承認しない）。左クリックでもウィンドウを開く。レイヤー表示と挿抜の通知は未実装 |
-| 未実装 | Vialモードの自動検知（切り替えは GUI とトレイからの手動のみ）、GUI からのデーモン起動（`daemon_launcher.dart`）、プロファイル・モジュール割り当て（フェーダーから音量への接続を含む）・OLED、マクロのキーボードからの起動、自動起動、設定の永続化 |
+| トレイ | デーモンが別スレッドで出す（`atelier-daemon/src/tray/`。Linux は `ksni`、Windows は `tray-icon`。**Windows は動作未確認**）。メニューは状態の表示・ウィンドウを開く・Vialモード・直前の変更を戻す（GUI の即時の Undo と同じ経路。監査の `command` は `tray.undo`）・承認待ちの件数（開くだけで、トレイからは承認しない）・試し打ちの維持と取り消し。左クリックでもウィンドウを開く。レイヤー表示と挿抜の通知は未実装 |
+| 未実装 | Vialモードの自動検知（切り替えは GUI・トレイ・CLI からの手動のみ）、GUI からのデーモン起動（`daemon_launcher.dart`）、プロファイル・モジュール割り当て（フェーダーから音量への接続を含む）・OLED、マクロのキーボードからの起動、自動起動、設定の永続化 |
 
 `assets/keyboard/vial.json` と `assets/keyboard/keycodes.json` は置いていません。配列定義はデーモンがキーボードから読み、キーコード表は `lib/core/keyboard/keycodes.dart` に直接書いています。実機での動作は Vial ファームの市販キーボードでの手順（[Linux での準備と実機確認](linux-setup.md)）を用意した段階で、Windows での動作と Atelier Board 本体での動作は未確認です。
 
@@ -126,7 +126,7 @@ flowchart LR
 
 ### 5.4. Vialモード
 
-Vial 公式アプリをフォールバックとして使うため、手動で切り替えます。今は GUI のメニューと帯の［解除］、トレイのメニューから切り替えます。`0xD2` はファーム側の形式が未確定なので、今は送らず HID を閉じるだけです。
+Vial 公式アプリをフォールバックとして使うため、手動で切り替えます。今は GUI のメニューと帯の［解除］、トレイのメニュー、CLI の `atelier vial-mode on|off` から切り替えます。`0xD2` はファーム側の形式が未確定なので、今は送らず HID を閉じるだけです。
 
 | 状態 | 動作 |
 | --- | --- |
