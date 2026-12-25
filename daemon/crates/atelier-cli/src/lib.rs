@@ -5,14 +5,22 @@
 //! - [`yaml`] — キーマップの YAML（export / diff / apply の元）
 //! - [`commands`] — 各コマンド
 //! - [`macro_commands`] / [`macro_yaml`] — `atelier macro` とその YAML
+//! - [`layout_commands`] — `atelier layout` / `keymap show`（[`geometry`] で並べて [`ascii`] で描く）
+//! - [`keycode_commands`] — `atelier keycodes`
+//! - [`device_commands`] — `atelier diag` / `vial-mode` / `audio sessions`
 //! - [`error`] — エラーと終了コード
 //! - [`guide`] — `atelier guide`（エージェント向けの使い方。説明の本文はここに一本化）
 
+pub mod ascii;
 pub mod caller;
 pub mod client;
 pub mod commands;
+pub mod device_commands;
 pub mod error;
+pub mod geometry;
 pub mod guide;
+pub mod keycode_commands;
+pub mod layout_commands;
 pub mod macro_commands;
 pub mod macro_yaml;
 pub mod yaml;
@@ -29,6 +37,7 @@ use crate::error::exit;
 
 const EXAMPLES: &str = "\
 使い方の例（エージェント向けの詳しい説明は `atelier guide`）:
+  atelier keymap show --layer 0      配列図の形でキーマップを見る
   atelier keymap export -o km.yaml   実機を YAML に書き出す（revision つき）
   atelier keymap diff km.yaml        書いたらどうなるか・安全装置の結果を見る
   atelier keymap apply km.yaml       差分だけ書く（非対話ならデスクトップの承認を待つ）
@@ -67,6 +76,23 @@ enum Cmd {
         #[arg(long)]
         limit: Option<u32>,
     },
+    /// 診断（HID・udev・uinput・音声と、CLI / デーモンのバージョン）
+    Diag,
+    /// 配列図のキー一覧（座標・位置・左右の目安・レイヤー0 のキー）
+    Layout,
+    /// 名前で書けるキーコードの一覧（キーボードが無くても使える）
+    #[command(after_help = "例:\n  atelier keycodes --search 音量\n  atelier keycodes --search MO --json")]
+    Keycodes {
+        /// 名前・説明・番号に含まれる語で絞る
+        #[arg(long, value_name = "語")]
+        search: Option<String>,
+    },
+    /// Vialモードの切り替え（Vial を使う間、デーモンがキーボードを手放す）
+    #[command(subcommand, name = "vial-mode")]
+    VialMode(VialModeCmd),
+    /// 音声（読み取りだけ。音量の変更は設定 GUI から）
+    #[command(subcommand)]
+    Audio(AudioCmd),
     /// エージェント向けの使い方（Markdown）
     Guide,
     /// キーマップの操作
@@ -100,6 +126,20 @@ enum Cmd {
     /// 承認待ち（見るだけ。承認・却下はデスクトップの Atelier でする）
     #[command(subcommand)]
     Pending(PendingCmd),
+}
+
+#[derive(Subcommand)]
+enum VialModeCmd {
+    /// Vialモードに入る（試し打ち中なら先に元に戻す）
+    On,
+    /// Vialモードを抜けて、キーボードを開き直す
+    Off,
+}
+
+#[derive(Subcommand)]
+enum AudioCmd {
+    /// 再生中のアプリの一覧
+    Sessions,
 }
 
 #[derive(Subcommand)]
@@ -166,6 +206,13 @@ enum PendingCmd {
 
 #[derive(Subcommand)]
 enum KeymapCmd {
+    /// 配列図の形でキーマップを表示する
+    #[command(after_help = "例:\n  atelier keymap show\n  atelier keymap show --layer 1")]
+    Show {
+        /// このレイヤーだけ（省略したら全レイヤー）
+        #[arg(long)]
+        layer: Option<u8>,
+    },
     /// 実機のキーマップを YAML で書き出す（revision つき）
     #[command(after_help = "例:\n  atelier keymap export -o km.yaml")]
     Export {
@@ -280,6 +327,13 @@ pub fn run(
         Cmd::Watch => commands::watch(&mut ctx),
         Cmd::Log { since, limit } => commands::log(&mut ctx, since, limit),
         Cmd::Guide => commands::guide(&mut ctx),
+        Cmd::Diag => device_commands::diag(&mut ctx),
+        Cmd::Layout => layout_commands::layout(&mut ctx),
+        Cmd::Keycodes { search } => keycode_commands::keycodes(&mut ctx, search),
+        Cmd::VialMode(VialModeCmd::On) => device_commands::vial_mode(&mut ctx, true),
+        Cmd::VialMode(VialModeCmd::Off) => device_commands::vial_mode(&mut ctx, false),
+        Cmd::Audio(AudioCmd::Sessions) => device_commands::audio_sessions(&mut ctx),
+        Cmd::Keymap(KeymapCmd::Show { layer }) => layout_commands::keymap_show(&mut ctx, layer),
         Cmd::Keymap(KeymapCmd::Export { output }) => commands::keymap_export(&mut ctx, output),
         Cmd::Keymap(KeymapCmd::Diff { file }) => commands::keymap_diff(&mut ctx, file),
         Cmd::Keymap(KeymapCmd::Apply {

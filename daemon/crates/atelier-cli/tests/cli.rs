@@ -880,3 +880,250 @@ fn writes_during_a_trial_are_explained() {
         o.err
     );
 }
+
+// ---------------------------------------------------------------------------
+// diag / layout / keycodes / keymap show / vial-mode / audio sessions
+// ---------------------------------------------------------------------------
+
+fn parse_json(o: &Out) -> Value {
+    serde_json::from_str(o.out.trim()).unwrap_or_else(|e| panic!("{e}: {}{}", o.out, o.err))
+}
+
+fn no_daemon() -> Mock {
+    Mock {
+        dir: unique_dir(),
+        seen: Arc::default(),
+    }
+}
+
+fn keyboard_status(vial_protocol: Option<u32>) -> KeyboardStatus {
+    KeyboardStatus {
+        status: if vial_protocol.is_some() {
+            KeyboardState::Connected
+        } else {
+            KeyboardState::NotFound
+        },
+        message: None,
+        keyboard: vial_protocol.map(|vial_protocol| KeyboardInfo {
+            name: "k".into(),
+            manufacturer: None,
+            product: None,
+            vendor_id: 1,
+            product_id: 2,
+            path: "p".into(),
+            via_protocol: 9,
+            vial_protocol,
+            keyboard_uid: "00".into(),
+        }),
+    }
+}
+
+fn refusing(code: ErrorCode) -> Mock {
+    start(Box::new(move |_, _| Err(ErrorBody::new(code, "理由"))))
+}
+
+#[test]
+fn diag_shows_versions_and_remedies() {
+    let mock = start(Box::new(|req, _| match req {
+        Request::DiagnosticsGet => ok(&Diagnostics {
+            hid: Check::error("not_found", "見つかりません"),
+            audio: Check::ok(),
+            udev: Check::not_applicable(),
+            uinput: Some(Check::error("permission_denied", "書けません")),
+        }),
+        _ => unreachable!(),
+    }));
+    let o = atelier(&mock, &["diag"], true, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    for text in [
+        "デーモン: 0.1.0",
+        "NG    キーボード (HID)",
+        "対処: キーボードを接続",
+        "OK    音声",
+        "udev ルール（この OS では不要）",
+    ] {
+        assert!(o.out.contains(text), "{text}: {}", o.out);
+    }
+    let v = parse_json(&atelier(&mock, &["diag", "--json"], false, None, ""));
+    assert_eq!(v["daemon_version"], "0.1.0");
+    assert_eq!(v["cli_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(v["checks"]["hid"]["code"], "not_found");
+    assert!(v["checks"]["hid"]["hint"].as_str().unwrap().contains("接続"));
+    assert_eq!(v["checks"]["audio"]["status"], "ok");
+
+    assert_eq!(atelier(&no_daemon(), &["diag"], true, None, "").code, 3);
+}
+
+#[test]
+fn layout_and_show_print_the_keymap() {
+    let mock = start(plain_handler());
+    let o = atelier(&mock, &["layout"], true, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("R0C0") && o.out.contains("3 キー"), "{}", o.out);
+    let v = parse_json(&atelier(&mock, &["layout", "--json"], false, None, ""));
+    let sides: Vec<&str> = v["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k["side_by_x"].as_str().unwrap())
+        .collect();
+    assert_eq!(sides, ["left", "center", "right"]);
+    assert_eq!(v["keys"][0]["label"], "A");
+
+    let o = atelier(&mock, &["keymap", "show", "--layer", "0"], true, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("[ A  ][ B  ][ C  ]"), "{}", o.out);
+    assert!(!o.out.contains("レイヤー 1"));
+    let v = parse_json(&atelier(&mock, &["keymap", "show", "--json"], false, None, ""));
+    assert_eq!(v["layers"].as_array().unwrap().len(), 2);
+    assert_eq!(v["layers"][1]["ascii"], "[ __ ][ __ ][ __ ]\n");
+    assert_eq!(v["layers"][0]["keys"]["R0C2"], "KC_C");
+
+    let o = atelier(
+        &mock,
+        &["keymap", "show", "--layer", "2", "--json"],
+        false,
+        None,
+        "",
+    );
+    assert_eq!(o.code, 2);
+    assert_eq!(parse_json(&o)["error"]["code"], "INVALID_ARGS");
+}
+
+#[test]
+fn reading_commands_report_missing_keyboard_vial_mode_and_daemon() {
+    for args in [&["layout"][..], &["keymap", "show"]] {
+        for (code, exit, name) in [
+            (ErrorCode::NotConnected, 4, "NO_KEYBOARD"),
+            (ErrorCode::VialModeActive, 5, "VIAL_MODE"),
+        ] {
+            let mut args = args.to_vec();
+            args.push("--json");
+            let o = atelier(&refusing(code), &args, false, None, "");
+            assert_eq!(o.code, exit, "{args:?}");
+            let v = parse_json(&o);
+            assert_eq!(v["error"]["code"], name);
+            assert!(!v["error"]["hint"].as_str().unwrap().is_empty());
+        }
+        assert_eq!(atelier(&no_daemon(), args, true, None, "").code, 3);
+    }
+}
+
+#[test]
+fn keycodes_follow_the_keyboard_version_and_work_offline() {
+    let mo = |mock: &Mock| {
+        parse_json(&atelier(
+            mock,
+            &["keycodes", "--search", "MO(n)", "--json"],
+            false,
+            None,
+            "",
+        ))
+    };
+    let v5 = start(Box::new(|_, _| ok(&keyboard_status(Some(5)))));
+    let v = mo(&v5);
+    assert_eq!(v["keycode_version"], 5);
+    assert_eq!(v["keycodes"][0]["hex"], "0x5100");
+
+    for mock in [start(Box::new(|_, _| ok(&keyboard_status(None)))), no_daemon()] {
+        let v = mo(&mock);
+        assert_eq!(
+            (v["keycode_version"].clone(), v["from_keyboard"].clone()),
+            (json!(6), json!(false))
+        );
+        assert_eq!(v["keycodes"][0]["hex"], "0x5220");
+    }
+
+    let o = atelier(&no_daemon(), &["keycodes", "--search", "音量"], true, None, "");
+    assert_eq!(o.code, 0);
+    assert!(
+        o.out.contains("KC_VOLU") && o.out.contains("KC_VOLD"),
+        "{}",
+        o.out
+    );
+    assert!(!o.out.contains("KC_A "), "{}", o.out);
+}
+
+#[test]
+fn vial_mode_is_sent_as_is_and_errors_pass_through() {
+    let mock = start(Box::new(|req, _| match req {
+        Request::VialModeSet(p) => ok(p),
+        _ => unreachable!(),
+    }));
+    let o = atelier(&mock, &["vial-mode", "on"], true, None, "");
+    assert!(o.out.contains("オン"), "{}{}", o.out, o.err);
+    let v = parse_json(&atelier(&mock, &["vial-mode", "off", "--json"], false, None, ""));
+    assert_eq!(v["vial_mode"], false);
+    let sent: Vec<Request> = mock.seen.lock().unwrap().iter().map(|(r, _)| r.clone()).collect();
+    assert_eq!(
+        sent,
+        [
+            Request::VialModeSet(VialMode { active: true }),
+            Request::VialModeSet(VialMode { active: false })
+        ]
+    );
+
+    // 試し打ちを戻せないときのエラー文はそのまま出す
+    let failing = start(Box::new(|_, _| {
+        Err(ErrorBody::new(
+            ErrorCode::DeviceError,
+            "試し打ちを元に戻せないので、Vialモードに入りません: x",
+        ))
+    }));
+    let o = atelier(&failing, &["vial-mode", "on"], true, None, "");
+    assert_eq!(o.code, 1);
+    assert!(
+        o.err
+            .contains("試し打ちを元に戻せないので、Vialモードに入りません: x"),
+        "{}",
+        o.err
+    );
+
+    let old = refusing(ErrorCode::PermissionDenied);
+    let o = atelier(&old, &["vial-mode", "on"], true, None, "");
+    assert!(o.err.contains("デーモンが古い"), "{}", o.err);
+    assert_eq!(
+        atelier(&no_daemon(), &["vial-mode", "on"], true, None, "").code,
+        3
+    );
+}
+
+#[test]
+fn audio_sessions_lists_apps() {
+    let mock = start(Box::new(|req, _| match req {
+        Request::AudioList => ok(&AudioState {
+            apps: vec![AudioApp {
+                id: "firefox".into(),
+                name: "Firefox".into(),
+                volume: 80,
+                muted: true,
+                streams: 2,
+            }],
+            error: None,
+        }),
+        _ => unreachable!(),
+    }));
+    let o = atelier(&mock, &["audio", "sessions"], true, None, "");
+    assert!(
+        o.out.contains("firefox") && o.out.contains("80% ミュート"),
+        "{}{}",
+        o.out,
+        o.err
+    );
+    let v = parse_json(&atelier(&mock, &["audio", "sessions", "--json"], false, None, ""));
+    assert_eq!(v["apps"][0]["id"], "firefox");
+
+    let empty = start(Box::new(|_, _| ok(&AudioState::default())));
+    let o = atelier(&empty, &["audio", "sessions"], true, None, "");
+    assert!(o.out.contains("再生中のアプリはありません"), "{}", o.out);
+
+    let o = atelier(
+        &refusing(ErrorCode::Internal),
+        &["audio", "sessions"],
+        true,
+        None,
+        "",
+    );
+    assert_eq!(o.code, 1);
+    assert!(o.err.contains("atelier diag"), "{}", o.err);
+}

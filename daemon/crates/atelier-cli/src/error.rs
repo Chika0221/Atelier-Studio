@@ -89,7 +89,7 @@ impl From<ErrorBody> for CliError {
                 "VIAL_MODE",
                 exit::VIAL_MODE,
                 msg,
-                "Vial を閉じてから、もう一度実行してください",
+                "Vial を閉じてから `atelier vial-mode off` を実行してください",
             ),
             ErrorCode::ApprovalRejected => Self::new(
                 "APPROVAL_REJECTED",
