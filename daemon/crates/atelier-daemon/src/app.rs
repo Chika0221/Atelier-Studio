@@ -11,6 +11,7 @@
 
 mod agent;
 mod audio;
+mod macro_approval;
 mod tray;
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -464,6 +465,15 @@ impl App {
             | Request::BundleInspect(_)
             | Request::BundleImport(_)
             | Request::ActionCreate(_)) => {
+                // CLI は承認を経る口（§4.35）だけ。ここでも断っておく（`dispatch` と二重の柵）
+                if caller.kind == ClientKind::Cli
+                    && matches!(req, Request::MacroApply(_) | Request::MacroTest(_))
+                {
+                    return Err(ErrorBody::new(
+                        ErrorCode::PermissionDenied,
+                        "CLI からのマクロの保存・実行は承認が必要です",
+                    ));
+                }
                 let method = req.method();
                 let writes = matches!(
                     req,
@@ -509,6 +519,12 @@ impl App {
                     .as_ref()
                     .map_or_else(Vec::new, |a| a.list(p.limit, p.since.as_deref())),
             }),
+            Request::ApprovalApproveMacro(p) => self.approve_macro(p, caller),
+            // 応答を保留するので `dispatch` が受ける
+            Request::MacroRequestApply(_) | Request::MacroRequestTest(_) => Err(ErrorBody::new(
+                ErrorCode::Internal,
+                "承認待ちの要求は dispatch で受けます",
+            )),
             Request::KeymapSetKey(p) => {
                 if self.vial_mode {
                     return Err(ErrorBody::new(

@@ -2,7 +2,7 @@
 
 pub const GUIDE: &str = r#"# atelier CLI ガイド（AI エージェント向け）
 
-`atelier` はキーボード（Vial）のキーマップを、常駐デーモン経由で読み書きする CLI です。
+`atelier` はキーボード（Vial）のキーマップとマクロを、常駐デーモン経由で読み書きする CLI です。
 **書き込みは、必ずユーザーがデスクトップで承認するまで反映されません。** 勝手に承認を回避しようとしないでください。
 
 ## 推奨の手順（export → 編集 → diff → apply）
@@ -17,6 +17,36 @@ atelier keymap apply km.yaml       # 差分だけを書く。デスクトップ�
 - 1キーだけなら `atelier keymap set <layer> <row>,<col> <keycode>`（内部的には1件の apply）。
 - 失敗したら `--json` の `error.hint` に次の手が書いてあります。まず読んでください。
 - `diff` の段階で安全装置に引っかかるものは直せます。**承認を待つ前に `diff` を通してください。**
+
+## マクロ
+
+マクロは「名前付きのアクション列」で、**任意のコマンドを実行できます**。保存と削除は**対話的でも必ず**デスクトップの承認が要り、
+あなた（非対話）は**実行にも毎回**承認が要ります。`--yes` では飛ばせません。
+
+```bash
+atelier macro list                        # ID と承認の状態
+atelier macro show <id>                   # 中身を見る
+atelier macro export <id> -o m.yaml       # revision つきの YAML を書き出す（新規は自分で書く）
+atelier macro diff m.yaml                 # 何が変わるかを見る（何も書かない）
+atelier macro apply m.yaml                # 新規作成・更新（承認を待つ）
+atelier macro delete <id>                 # 削除（承認を待つ）
+atelier macro test <id>                   # 1回実行（承認を待つ。承認済みのマクロだけ）
+```
+
+新しいマクロの YAML（`revision` は書きません。更新のときは export の `revision` を消さないでください）:
+
+```yaml
+id: hello            # 英小文字・数字・_・-
+name: あいさつ
+actions:
+- type: notify       # send_keys(keys) / paste_text(text, expand) / open_app(app) / open_url(url)
+  text: こんにちは   # media(command) / run_command(command, timeout_ms) / transform_paste(command, timeout_ms)
+                     # delay(ms) / notify(text, title) / custom(action, params) / call_macro(macro)
+```
+
+- 承認の画面には全アクションの中身が出ます。**登録の前に、何をするマクロかをユーザーに説明してください。**
+- 承認待ちの間にマクロ（実行では呼び先とアクションも）が変わると、何もせず終了コード 9 で止まります。
+- ユーザー定義アクション（`custom` の呼び先）の登録・変更と、`.atpack` の取り込みは CLI からはできません。
 
 ## 座標とキーコード
 
@@ -70,7 +100,7 @@ atelier keymap apply km.yaml       # 差分だけを書く。デスクトップ�
 ## 作法
 
 - 変更を頼まれたら、**まず `diff` の結果をユーザーに説明**してから `apply` してください。
-- 却下（終了コード 6）されたら止まり、理由を聞いてください。同じ案を黙って再送しないでください。
+- 却下（終了コード 6）されたら止まり、理由を聞いてください。同じ案（マクロを含む）を黙って再送しないでください。
 - キーボードが打てなくなる変更（レイヤー0 の基本キーを消す・`QK_BOOT` など）は作らないでください。
 - 打鍵の中身はこの CLI から見えません（見ようとしないでください）。
 "#;

@@ -109,6 +109,9 @@ void main() {
         IpcMethods.actionCreate => ActionCreateResult.fromJson(result).toJson(),
         IpcMethods.audioList => AudioState.fromJson(result).toJson(),
         IpcMethods.audioSetVolume || IpcMethods.audioSetMute => AudioApp.fromJson(result).toJson(),
+        IpcMethods.macroRequestApply => MacroApplyResult.fromJson(result).toJson(),
+        IpcMethods.macroRequestTest => MacroTestResult.fromJson(result).toJson(),
+        IpcMethods.approvalApproveMacro => ApprovalResolved.fromJson(result).toJson(),
         final m => fail('id ${resp.id} の要求（$m）が requests.jsonl にありません'),
       };
       expect(_deepEq(_reencode(typed), result), isTrue, reason: '$line');

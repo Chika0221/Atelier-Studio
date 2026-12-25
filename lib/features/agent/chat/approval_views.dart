@@ -337,7 +337,12 @@ class ApprovalCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '承認待ち・${pending.changedCount} キー${others > 0 ? '（ほか $others 件）' : ''}',
+                    '承認待ち・${switch (pending.macro?.kind) {
+                      null => '${pending.changedCount} キー',
+                      MacroReviewKind.save => 'マクロの保存',
+                      MacroReviewKind.delete => 'マクロの削除',
+                      _ => 'マクロの実行',
+                    }}${others > 0 ? '（ほか $others 件）' : ''}',
                     style: theme.textTheme.titleSmall,
                   ),
                 ),

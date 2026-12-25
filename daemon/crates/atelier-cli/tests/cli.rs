@@ -320,6 +320,7 @@ fn agentic_apply_waits_for_approval_ignores_yes_and_sends_wait_secs() {
                 changed_count: 1,
                 changes: vec![],
                 findings: vec![],
+                macro_review: None,
             }));
             let mut r = applied(&[(0, 0, 0, 4, 5)], true);
             r.approval_id = Some("p1".into());
@@ -542,4 +543,204 @@ fn watch_never_forwards_text_from_macro_events() {
     let v = atelier_cli::commands::watch_line(&ev).unwrap().to_string();
     assert!(!v.contains("hunter2") && !v.contains("message"), "{v}");
     assert!(v.contains("m1") && v.contains("execution_failed"));
+}
+
+// ---------------------------------------------------------------------------
+// macro
+// ---------------------------------------------------------------------------
+
+fn macro_dto() -> MacroDto {
+    MacroDto {
+        id: "hello".into(),
+        name: "あいさつ".into(),
+        actions: vec![MacroActionDto::RunCommand {
+            command: "echo hello".into(),
+            timeout_ms: None,
+        }],
+    }
+}
+
+fn file_text(dto: &MacroDto) -> String {
+    serde_json::to_string_pretty(dto).unwrap()
+}
+
+/// `hello` が1つ保存されている偽デーモン。
+fn macro_handler() -> Handler {
+    Box::new(|req, _| match req {
+        Request::MacroList => ok(&MacroListResult {
+            macros: vec![MacroSummary {
+                id: "hello".into(),
+                name: "あいさつ".into(),
+                revision: "rev1".into(),
+                status: ApprovalStatus::Approved,
+                action_count: 1,
+                message: None,
+            }],
+        }),
+        Request::MacroGet(_) => ok(&MacroGetResult {
+            definition: macro_dto(),
+            revision: "rev1".into(),
+            status: ApprovalStatus::Approved,
+        }),
+        Request::MacroPlan(p) => {
+            let (op, id, after) = match p {
+                MacroPlanParams::Create { definition } => (MacroOp::Create, &definition.id, Some(definition)),
+                MacroPlanParams::Update { definition, .. } => {
+                    (MacroOp::Update, &definition.id, Some(definition))
+                }
+                MacroPlanParams::Delete { id, .. } => (MacroOp::Delete, id, None),
+            };
+            ok(&MacroPlanResult {
+                plan_id: "plan1".into(),
+                op,
+                id: id.clone(),
+                base_revision: None,
+                expires_in_ms: 600_000,
+                before: (op != MacroOp::Create).then(|| file_text(&macro_dto())),
+                after: after.map(file_text),
+                actions: vec![],
+                macros: vec![],
+                used_by: vec![],
+            })
+        }
+        Request::MacroRequestApply(p) => {
+            assert_eq!(p.plan_id, "plan1");
+            ok(&MacroApplyResult {
+                op: MacroOp::Update,
+                id: "hello".into(),
+                revision: Some("rev2".into()),
+            })
+        }
+        Request::MacroTest(p) => ok(&MacroTestResult {
+            id: p.id.clone(),
+            duration_ms: 1,
+        }),
+        Request::MacroRequestTest(p) => ok(&MacroTestResult {
+            id: p.id.clone(),
+            duration_ms: 1,
+        }),
+        _ => Err(ErrorBody::new(ErrorCode::Internal, "想定外の要求")),
+    })
+}
+
+fn methods(mock: &Mock) -> Vec<&'static str> {
+    mock.seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(r, _)| r.method())
+        .collect()
+}
+
+#[test]
+fn macro_export_round_trips_and_diff_shows_nothing_until_edited() {
+    let mock = start(macro_handler());
+    let o = atelier(&mock, &["macro", "export", "hello"], false, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("revision: rev1") && o.out.contains("command: echo hello"));
+    let f = write_yaml(&mock, "m.yaml", &o.out);
+    let o = atelier(&mock, &["macro", "diff", &f, "--json"], false, None, "");
+    let v: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(v["changed"], false, "{}", o.out);
+    let o = atelier(&mock, &["macro", "apply", &f], false, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(!methods(&mock).contains(&"macro.request_apply"));
+}
+
+#[test]
+fn macro_writes_always_go_through_approval_even_with_yes() {
+    for (tty, agent) in [(true, None), (false, None), (true, Some("1"))] {
+        let mock = start(macro_handler());
+        let text =
+            "revision: rev1\nid: hello\nname: あいさつ\nactions:\n- type: run_command\n  command: echo bye\n";
+        let f = write_yaml(&mock, "m.yaml", text);
+        for args in [
+            vec!["macro", "apply", &f, "--yes", "--timeout", "30"],
+            vec!["macro", "delete", "hello", "--yes"],
+        ] {
+            let o = atelier(&mock, &args, tty, agent, "y\n");
+            assert_eq!(o.code, 0, "{}", o.err);
+            assert!(o.err.contains("--yes では承認を飛ばせません"), "{}", o.err);
+            assert!(o.err.contains("承認を待っています"), "{}", o.err);
+        }
+        let m = methods(&mock);
+        assert_eq!(m.iter().filter(|m| **m == "macro.request_apply").count(), 2);
+        assert!(
+            !m.contains(&"macro.apply"),
+            "GUI 向けの書き込み口は使わない: {m:?}"
+        );
+    }
+}
+
+#[test]
+fn macro_test_asks_for_approval_only_when_agentic() {
+    let mock = start(macro_handler());
+    let o = atelier(&mock, &["macro", "test", "hello"], true, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert_eq!(methods(&mock).last(), Some(&"macro.test"));
+    for (tty, agent) in [(false, None), (true, Some("1"))] {
+        let o = atelier(&mock, &["macro", "test", "hello", "--yes"], tty, agent, "");
+        assert_eq!(o.code, 0, "{}", o.err);
+        assert_eq!(methods(&mock).last(), Some(&"macro.request_test"));
+    }
+}
+
+#[test]
+fn macro_apply_without_revision_does_not_overwrite_for_agents() {
+    let mock = start(macro_handler());
+    let text = "id: hello\nname: x\nactions:\n- type: delay\n  ms: 1\n";
+    let f = write_yaml(&mock, "m.yaml", text);
+    let o = atelier(&mock, &["macro", "apply", &f], false, None, "");
+    assert_eq!(o.code, 2, "{}", o.err);
+    assert!(!methods(&mock).contains(&"macro.plan"));
+}
+
+#[test]
+fn macro_errors_have_exit_codes_and_macro_hints() {
+    for (code, exit) in [
+        (ErrorCode::ApprovalRejected, 6),
+        (ErrorCode::ApprovalTimeout, 7),
+        (ErrorCode::Conflict, 9),
+        (ErrorCode::HashMismatch, 1),
+    ] {
+        let mock = start(Box::new(move |req, _| match req {
+            Request::MacroRequestTest(_) => Err(ErrorBody::new(code, "m")),
+            _ => unreachable!(),
+        }));
+        let o = atelier(&mock, &["macro", "test", "hello"], false, None, "");
+        assert_eq!(o.code, exit, "{code:?}: {}", o.err);
+        assert!(o.err.contains("ヒント") && !o.err.contains("keymap"), "{}", o.err);
+    }
+}
+
+#[test]
+fn watch_hides_the_contents_of_macro_approvals() {
+    let pending = PendingDto {
+        id: "p1".into(),
+        at: "t".into(),
+        expires_at: "t".into(),
+        expires_in_secs: 1,
+        source: HistorySource::Agent,
+        method: "macro.request_apply".into(),
+        command: "macro apply hello".into(),
+        summary: "s".into(),
+        keyboard_uid: String::new(),
+        changed_count: 0,
+        changes: vec![],
+        findings: vec![],
+        macro_review: Some(Box::new(MacroReview {
+            kind: MacroReviewKind::Save,
+            id: "hello".into(),
+            name: "あいさつ".into(),
+            before: None,
+            after: Some("SECRET".into()),
+            actions: vec![],
+            macros: vec![],
+            used_by: vec![],
+            digest: "d".into(),
+        })),
+    };
+    let line = atelier_cli::commands::watch_line(&Event::ApprovalCreated(pending)).unwrap();
+    assert!(!line.to_string().contains("SECRET"), "{line}");
+    assert_eq!(line["data"]["macro"]["id"], "hello");
 }

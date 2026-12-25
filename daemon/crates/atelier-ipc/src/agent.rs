@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::history::{HistorySource, KeyDiff};
+use crate::macro_approval::MacroReview;
 
 /// hello で申告するクライアントの種類（ipc.md §4.1）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -93,7 +94,7 @@ pub struct GuardReport {
 }
 
 /// 承認待ちの1件（ipc.md §4.23。`approval.created` の data も同じ）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingDto {
     pub id: String,
     /// 登録した時刻（RFC 3339、UTC）。
@@ -113,10 +114,14 @@ pub struct PendingDto {
     /// 変わるキー（全部。キーマップに重ねて見せる）。
     pub changes: Vec<KeyDiff>,
     pub findings: Vec<FindingDto>,
+    /// マクロの承認待ちのときだけ（§4.35）。`macro` は Rust の予約語なので JSON 上の名前だけ変える。
+    /// `Box` は、大きい中身を別の場所（ヒープ）に置いて `PendingDto` 自体を小さく保つため。
+    #[serde(default, rename = "macro", skip_serializing_if = "Option::is_none")]
+    pub macro_review: Option<Box<MacroReview>>,
 }
 
 /// §4.23 `approval.list` の result。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApprovalListResult {
     pub pending: Vec<PendingDto>,
 }

@@ -539,9 +539,10 @@ fn cli_set_key_goes_through_apply_and_approval() {
 #[test]
 fn macro_writes_from_the_cli_are_refused() {
     let mut env = Env::new();
+    // 非対話の `macro.test` は、承認を経る `macro.request_test` を使わせる
     let test = Request::MacroTest(IdParams { id: "x".into() });
     assert_eq!(
-        env.call(test, Caller::cli_interactive()).unwrap_err().code,
+        env.call(test, Caller::cli_agent()).unwrap_err().code,
         ErrorCode::PermissionDenied
     );
     // .atpack の取り込みも同じ（承認ダイアログを飛ばして未承認のものを置けてしまうため）

@@ -210,11 +210,16 @@ class AgentController extends Notifier<AgentState> {
     final api = _api;
     if (api == null) return false;
     final repo = AgentRepository(api);
+    final macro = state.pending.where((p) => p.pending.id == id).firstOrNull?.pending.macro;
     try {
-      final r = approve ? await repo.approve(id) : await repo.reject(id);
+      final r = !approve
+          ? await repo.reject(id)
+          : macro != null
+          ? await repo.approveMacro(id, macro.digest)
+          : await repo.approve(id);
       _remove(id);
       if (approve && r.outcome != ApprovalOutcome.approved) {
-        _notify(r.message ?? '承認しましたが、書き込めませんでした（${r.outcome}）');
+        _notify(r.message ?? '承認しましたが、実行できませんでした（${r.outcome}）');
         return false;
       }
       return true;
@@ -223,6 +228,7 @@ class AgentController extends Notifier<AgentState> {
       if (e.code == IpcError.notFound || e.code == IpcError.approvalTimeout) _remove(id);
       _notify(switch (e.code) {
         IpcError.notFound => 'この承認待ちは既に処理されたか、期限が切れました',
+        IpcError.conflict when macro != null => e.message,
         IpcError.conflict => 'キーボードが承認待ちの間に変わったため、書き込めませんでした',
         IpcError.vialModeActive => 'Vialモード中は書き込めません',
         IpcError.notConnected => 'キーボードが繋がっていません',
