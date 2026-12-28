@@ -92,3 +92,6 @@ flutter:
     - family: Black Ops One
       fonts:
         - asset: assets/fonts/Black_Ops_One/BlackOpsOne-Regular.ttf
+    - family: AppIcons
+      fonts:
+        - asset: assets/fonts/App_Icons/AppIcons.ttf
