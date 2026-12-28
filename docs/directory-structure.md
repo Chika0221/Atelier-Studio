@@ -101,6 +101,7 @@ daemon/crates/
 ├── atelier-daemon/
 │   └── src/
 │       ├── main.rs            # 引数解釈・ログ初期化・各スレッド起動
+│       ├── single_instance.rs # daemon.lock の排他ロックで二重起動を防ぐ
 │       ├── app.rs             # 状態機械の本体。各スレッドからのメッセージを受けて振り分ける
 │       ├── tray/              # トレイ（専用スレッド）。mod.rs は OS に依らない状態・操作・メニュー・アイコン、linux.rs（ksni）/ windows.rs（tray-icon）
 │       ├── notify.rs          # notify-rust による挿抜トースト
@@ -186,13 +187,13 @@ lib/
 │   ├── ipc/
 │   │   ├── connection_file.dart   # 接続ファイルからポート番号とトークンを読む
 │   │   ├── daemon_client.dart     # TCP + JSON Lines。要求IDで応答を突き合わせる
-│   │   ├── daemon_launcher.dart   # 繋がらなければデーモンを起動して繋ぎ直す
 │   │   └── messages.dart          # Request / Response / Event（protocol/ipc.md と対応）
 │   └── keyboard/
 │       ├── vial_layout.dart       # assets/keyboard/vial.json の配列図（KLE）を読む
 │       └── keycodes.dart          # キーコード ↔ 表示名（MODL/MODR 等を含む）
 │
 ├── data/                      # デーモンへの問い合わせをまとめる層（画面からは直接 IPC を叩かない）
+│   ├── daemon_launcher.dart       # 繋がらないときに起動するデーモンを探して起動する
 │   ├── keymap_repository.dart
 │   ├── profile_repository.dart
 │   ├── module_repository.dart     # ベイの装着状態・ライブ入力値（イベント購読）
@@ -276,7 +277,7 @@ Rust（serde）と Dart の **2か所に同じメッセージ型を書く**こ�
 | `linux/deb/` | `.deb` の control 等。`/usr/lib/atelier/` にデーモンと GUI のバンドルを入れる |
 | `windows/make_zip.ps1` | デーモンの exe と GUI の Release フォルダを1つの zip に |
 
-- GUI は**デーモンと同じディレクトリ**にデーモンのバイナリがある前提で起動する（`daemon_launcher.dart`）。開発中は環境変数（例: `ATELIER_DAEMON_PATH`）で `daemon/target/debug/atelier-daemon` を指す。
+- GUI は**デーモンと同じディレクトリ**にデーモンのバイナリがある前提で起動する（`daemon_launcher.dart`）。開発中は環境変数 `ATELIER_DAEMON_PATH` で `daemon/target/debug/atelier-daemon` を指す。
 
 ---
 
@@ -287,6 +288,7 @@ Rust（serde）と Dart の **2か所に同じメッセージ型を書く**こ�
 ```
 ~/.config/atelier/              # Linux（Windows は %APPDATA%\atelier\）
 ├── daemon.json                 # ポート番号 + 接続トークン（GUI が読む唯一のファイル）
+├── daemon.lock                 # 二重起動防止のロック用（中身は空。残っていても起動できる）
 ├── profiles/
 │   └── <bay>-<module_id>.json  # ベイ×モジュール単位
 ├── commands.json               # カスタムキーコード → スクリプト
@@ -337,6 +339,7 @@ daemon/
     ├── atelier-ipc/src/{message,auth,server}.rs      # DTO・トークン・JSON Lines サーバ
     └── atelier-daemon/src/
         ├── main.rs / app.rs                           # 起動・要求の処理ループ・再列挙
+        ├── single_instance.rs                         # 二重起動の防止（daemon.lock）
         ├── keyboard.rs                                # 候補の選び方・接続（probe）
         ├── keymap_service.rs                          # 読む / 1キー書く（読む→書く→読み直す）
         ├── diagnostics.rs                             # HID / udev / 音声の診断
@@ -358,7 +361,7 @@ lib/
 ├── app/{studio_app,shell,theme,motion}.dart
 ├── core/ipc/{messages,connection_file,daemon_client}.dart
 ├── core/keyboard/{keycodes,keyboard_geometry}.dart
-├── data/{daemon_connection,keyboard_repository,keymap_repository}.dart
+├── data/{daemon_connection,daemon_launcher,keyboard_repository,keymap_repository}.dart
 ├── features/home/connection_status.dart
 ├── features/keymap/{keymap_page,keymap_controller,keycode_picker}.dart, widgets/keyboard_view.dart
 ├── features/settings/diagnostics/diagnostics_page.dart
@@ -367,7 +370,7 @@ lib/
 
 - 状態管理は **Riverpod**（`hooks_riverpod` の Notifier。未決 B はこれで仮決め）
 - Material の部品は SDK の `flutter/material.dart` ではなく公式パッケージ **`material_ui`**（Flutter 3.47 以降 SDK 側が非推奨。M3E の `LoadingIndicator`・`Springs`・`MaterialShapes`・ボタンの Expressive variant がここにある）
-- `daemon_launcher.dart`（GUI からデーモンを起動）はまだ無い。今は手で起動する（`docs/linux-setup.md`）
+- `data/daemon_launcher.dart` が、デーモンが動いていないときに起動する（`ATELIER_DAEMON_PATH`、無ければ GUI と同じフォルダ）
 - テストは `test/core/ipc/{messages,daemon_client}_test.dart`・`test/core/keyboard/{keycodes,keyboard_geometry}_test.dart`・`test/features/app_test.dart`
 
 ---

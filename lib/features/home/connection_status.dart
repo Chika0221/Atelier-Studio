@@ -123,7 +123,7 @@ class ConnectionGate extends ConsumerWidget {
           icon: Icons.power_off_rounded,
           shape: MaterialShapes.clover4Leaf,
           title: 'デーモンが動いていません',
-          message: '${conn.message ?? ''}\n数秒ごとに自動で再接続します。',
+          message: '${conn.message ?? ''}\n数秒ごとに自動で再接続します。［再試行］はデーモンの起動も試します。',
           hints: const [
             '# 開発中はリポジトリで:',
             'cd daemon && cargo run -p atelier-daemon',

@@ -7,6 +7,7 @@ import 'package:atelier_studio/app/studio_app.dart';
 import 'package:atelier_studio/core/ipc/connection_file.dart';
 import 'package:atelier_studio/core/ipc/messages.dart';
 import 'package:atelier_studio/data/daemon_connection.dart';
+import 'package:atelier_studio/data/daemon_launcher.dart';
 import 'package:atelier_studio/features/keymap/keymap_history.dart';
 import 'package:atelier_studio/features/keymap/widgets/keyboard_view.dart';
 import 'package:flutter/services.dart';
@@ -279,13 +280,23 @@ KeymapData _layered(int layers) {
   );
 }
 
+class _NoLauncher implements DaemonLauncher {
+  const _NoLauncher();
+  @override
+  Future<void> launch() async => throw const DaemonLaunchException('テストでは起動しません');
+}
+
 Future<void> _pumpApp(WidgetTester tester, DaemonConnector connector) async {
   tester.view.physicalSize = const Size(1280, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [daemonConnectorProvider.overrideWithValue(connector)],
+      overrides: [
+        daemonConnectorProvider.overrideWithValue(connector),
+        // 本物のデーモンを起動しない
+        daemonLauncherProvider.overrideWithValue(const _NoLauncher()),
+      ],
       child: const StudioApp(showTitleBar: false),
     ),
   );

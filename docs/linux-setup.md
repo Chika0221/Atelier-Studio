@@ -61,6 +61,8 @@ INFO  atelier_daemon::app] キーボードの状態: Connected
 - `Unsupported` は「usage page 0xFF60 はあるが Vial のコマンドに応答しない」（素の VIA ファームなど）。
 - デーモンは約2秒ごとに HID を列挙し直すので、抜き挿しは自動で追従する。
 - 接続ファイルの場所を変えたいときは `ATELIER_CONFIG_DIR=/path` を付ける（GUI にも同じ値を付ける）。
+- 同じ設定ディレクトリのデーモンは1つだけ。動いている間に起動した2つ目は、ログを出してすぐ終了する。
+- 手で起動する代わりに、GUI に起動させることもできる。`cargo build -p atelier-daemon` のあと、リポジトリのルートで `ATELIER_DAEMON_PATH=daemon/target/debug/atelier-daemon flutter run -d linux`。この場合デーモンは GUI を閉じても残り、ログは見られない（ログを見たいときは手で起動する）。
 
 > デーモンが起動時にキーボードへ送るのは**読み取りのコマンドだけ**（Vial の ID・定義、VIA のプロトコル版・レイヤー数・キーマップ・レイアウトオプション）。書き込みは GUI から頼まれたときだけ。
 
