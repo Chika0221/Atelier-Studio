@@ -152,6 +152,56 @@ pub struct ApprovalResolved {
     pub message: Option<String>,
 }
 
+/// §4.41 `no_wait` の要求が承認待ちに入ったときの result（**まだ何も書いていない**）。
+///
+/// 通常の成功結果には `queued` というキーが無いので、これがあるかどうかで見分ける。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedResult {
+    pub queued: Queued,
+}
+
+/// [`QueuedResult`] の中身。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Queued {
+    pub approval_id: String,
+    /// 期限までの秒数。
+    pub expires_in_secs: u32,
+}
+
+/// §4.42 `approval.status` の `state`。`pending` 以外は [`ApprovalOutcome`] と同じ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalState {
+    Pending,
+    Approved,
+    Rejected,
+    Expired,
+    Failed,
+}
+
+impl From<ApprovalOutcome> for ApprovalState {
+    fn from(outcome: ApprovalOutcome) -> Self {
+        match outcome {
+            ApprovalOutcome::Approved => Self::Approved,
+            ApprovalOutcome::Rejected => Self::Rejected,
+            ApprovalOutcome::Expired => Self::Expired,
+            ApprovalOutcome::Failed => Self::Failed,
+        }
+    }
+}
+
+/// §4.42 `approval.status` の result。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalStatusResult {
+    pub id: String,
+    pub state: ApprovalState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// `pending` のときだけ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_secs: Option<u32>,
+}
+
 /// §4.26 `history.undo_now` / `history.redo_now` の result。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryWriteResult {

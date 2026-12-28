@@ -314,6 +314,9 @@ pub struct ApplyParams {
     /// 試し打ちにする秒数（5〜600。2026-12-25 追加。§4.38）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trial_secs: Option<u32>,
+    /// 承認を待たずに、承認待ちの ID だけを返してもらう（§4.41。2026-12-28 追加）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wait: bool,
 }
 
 /// §4.7 `keymap.apply` の result。各要素の形は §4.6 の result と同じ。
@@ -384,6 +387,9 @@ pub struct CommandParams {
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_secs: Option<u32>,
+    /// 承認を待たずに、承認待ちの ID だけを返してもらう（§4.41。2026-12-28 追加）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wait: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -417,6 +423,7 @@ pub const METHOD_HISTORY_REDO_NOW: &str = "history.redo_now";
 pub const METHOD_APPROVAL_LIST: &str = "approval.list";
 pub const METHOD_APPROVAL_APPROVE: &str = "approval.approve";
 pub const METHOD_APPROVAL_REJECT: &str = "approval.reject";
+pub const METHOD_APPROVAL_STATUS: &str = "approval.status";
 pub const METHOD_AUDIT_LIST: &str = "audit.list";
 pub const METHOD_BUNDLE_EXPORT: &str = "bundle.export";
 pub const METHOD_BUNDLE_INSPECT: &str = "bundle.inspect";
@@ -466,6 +473,7 @@ pub enum Request {
     ApprovalList,
     ApprovalApprove(ApprovalIdParams),
     ApprovalReject(ApprovalIdParams),
+    ApprovalStatus(ApprovalIdParams),
     AuditList(AuditListParams),
     BundleExport(BundleExportParams),
     BundleInspect(BundlePackParams),
@@ -515,6 +523,7 @@ impl Request {
             Self::ApprovalList => METHOD_APPROVAL_LIST,
             Self::ApprovalApprove(_) => METHOD_APPROVAL_APPROVE,
             Self::ApprovalReject(_) => METHOD_APPROVAL_REJECT,
+            Self::ApprovalStatus(_) => METHOD_APPROVAL_STATUS,
             Self::AuditList(_) => METHOD_AUDIT_LIST,
             Self::BundleExport(_) => METHOD_BUNDLE_EXPORT,
             Self::BundleInspect(_) => METHOD_BUNDLE_INSPECT,
@@ -546,7 +555,9 @@ impl Request {
             Self::ActionPlan(p) => serde_json::to_value(p).expect("serialize"),
             Self::HistoryGet(p) | Self::HistoryGoto(p) => serde_json::to_value(p).expect("serialize"),
             Self::HistoryUndoNow(p) | Self::HistoryRedoNow(p) => serde_json::to_value(p).expect("serialize"),
-            Self::ApprovalApprove(p) | Self::ApprovalReject(p) => serde_json::to_value(p).expect("serialize"),
+            Self::ApprovalApprove(p) | Self::ApprovalReject(p) | Self::ApprovalStatus(p) => {
+                serde_json::to_value(p).expect("serialize")
+            }
             Self::AuditList(p) => serde_json::to_value(p).expect("serialize"),
             Self::BundleExport(p) => serde_json::to_value(p).expect("serialize"),
             Self::BundleInspect(p) => serde_json::to_value(p).expect("serialize"),
@@ -595,6 +606,7 @@ impl Request {
             METHOD_APPROVAL_LIST => Self::ApprovalList,
             METHOD_APPROVAL_APPROVE => Self::ApprovalApprove(parse(params)?),
             METHOD_APPROVAL_REJECT => Self::ApprovalReject(parse(params)?),
+            METHOD_APPROVAL_STATUS => Self::ApprovalStatus(parse(params)?),
             METHOD_AUDIT_LIST => Self::AuditList(parse(params)?),
             METHOD_BUNDLE_EXPORT => Self::BundleExport(parse(params)?),
             METHOD_BUNDLE_INSPECT => Self::BundleInspect(parse(params)?),

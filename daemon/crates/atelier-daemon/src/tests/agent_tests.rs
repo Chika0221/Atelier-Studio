@@ -657,3 +657,136 @@ fn audit_list_request_returns_entries_oldest_first() {
     assert_eq!(list.entries.len(), 2);
     assert!(list.entries[0].at <= list.entries[1].at);
 }
+
+// ---------------------------------------------------------------------------
+// no_wait と approval.status（ipc.md §4.41・§4.42）
+// ---------------------------------------------------------------------------
+
+fn no_wait_apply() -> Request {
+    Request::KeymapApply(ApplyParams {
+        no_wait: true,
+        ..apply_params(vec![change(0, 1, 0, 0x2C, 0xE0)])
+    })
+}
+
+/// 応答は即時に1回だけ返る。接続の受け口も返す（二重に応答しないことを確かめるため）。
+fn queue(env: &mut Env, request: Request) -> (String, Receiver<String>, Connection) {
+    let (conn, rx) = Connection::pair();
+    env.app.dispatch(Incoming {
+        conn: conn.clone(),
+        id: 7,
+        request,
+        caller: Caller::cli_agent(),
+    });
+    let v = response_of(&rx).unwrap();
+    let q: QueuedResult = serde_json::from_value(v).unwrap();
+    (q.queued.approval_id, rx, conn)
+}
+
+fn status_of(env: &mut Env, id: &str) -> Result<ApprovalStatusResult, ErrorBody> {
+    env.call(
+        Request::ApprovalStatus(ApprovalIdParams { id: id.into() }),
+        Caller::cli_agent(),
+    )
+    .map(|v| serde_json::from_value(v).unwrap())
+}
+
+#[test]
+fn no_wait_survives_disconnect_and_approval_writes_without_a_second_response() {
+    let mut env = Env::new();
+    let (id, rx, conn) = queue(&mut env, no_wait_apply());
+    assert_eq!(env.st.lock().unwrap().set_keycode_count, 0);
+    let s = status_of(&mut env, &id).unwrap();
+    assert_eq!(s.state, ApprovalState::Pending);
+    assert!(s.expires_in_secs.is_some_and(|n| (1..=120).contains(&n)));
+
+    conn.close();
+    env.app.drop_dead_approvals();
+    assert_eq!(env.pending().len(), 1, "切れても残る");
+
+    env.app
+        .handle(Request::ApprovalApprove(ApprovalIdParams { id: id.clone() }))
+        .unwrap();
+    assert_eq!(env.keycode(0, 1, 0), 0x2C);
+    assert!(rx.try_recv().is_err(), "二重に応答しない");
+    let s = status_of(&mut env, &id).unwrap();
+    assert_eq!((s.state, s.expires_in_secs), (ApprovalState::Approved, None));
+}
+
+#[test]
+fn no_wait_rejected_expired_and_failed_are_recorded() {
+    let mut env = Env::new();
+    let (rejected, rx1, _c1) = queue(&mut env, no_wait_apply());
+    env.app
+        .handle(Request::ApprovalReject(ApprovalIdParams { id: rejected.clone() }))
+        .unwrap();
+    assert_eq!(
+        status_of(&mut env, &rejected).unwrap().state,
+        ApprovalState::Rejected
+    );
+
+    let (expired, rx2, _c2) = queue(&mut env, no_wait_apply());
+    env.app
+        .expire_approvals(Instant::now() + Duration::from_secs(121));
+    assert_eq!(
+        status_of(&mut env, &expired).unwrap().state,
+        ApprovalState::Expired
+    );
+
+    // 承認待ちの間に実機が変わっていたら、書かずに failed
+    let (failed, rx3, _c3) = queue(&mut env, no_wait_apply());
+    env.st.lock().unwrap().set(0, 1, 0, 0x08);
+    env.app
+        .handle(Request::ApprovalApprove(ApprovalIdParams { id: failed.clone() }))
+        .unwrap();
+    let s = status_of(&mut env, &failed).unwrap();
+    assert_eq!(s.state, ApprovalState::Failed);
+    assert!(s.message.is_some());
+    assert!([rx1, rx2, rx3].iter().all(|rx| rx.try_recv().is_err()));
+
+    assert_eq!(status_of(&mut env, "p99").unwrap_err().code, ErrorCode::NotFound);
+}
+
+#[test]
+fn normal_requests_are_still_cancelled_on_disconnect_and_recorded() {
+    let mut env = Env::new();
+    let (conn, rx) = Connection::pair();
+    env.app.dispatch(Incoming {
+        conn: conn.clone(),
+        id: 7,
+        request: apply_req(vec![change(0, 1, 0, 0x2C, 0xE0)]),
+        caller: Caller::cli_agent(),
+    });
+    assert!(rx.try_recv().is_err(), "応答は保留");
+    let id = env.pending()[0].id.clone();
+    conn.close();
+    env.app.drop_dead_approvals();
+    assert!(env.pending().is_empty());
+    assert_eq!(status_of(&mut env, &id).unwrap().state, ApprovalState::Failed);
+}
+
+#[test]
+fn only_the_last_50_results_are_kept() {
+    let mut env = Env::new();
+    let ids: Vec<String> = (0..51)
+        .map(|_| {
+            let (id, ..) = queue(&mut env, no_wait_apply());
+            env.app
+                .handle(Request::ApprovalReject(ApprovalIdParams { id: id.clone() }))
+                .unwrap();
+            id
+        })
+        .collect();
+    assert_eq!(
+        status_of(&mut env, &ids[0]).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        status_of(&mut env, &ids[1]).unwrap().state,
+        ApprovalState::Rejected
+    );
+    assert_eq!(
+        status_of(&mut env, &ids[50]).unwrap().state,
+        ApprovalState::Rejected
+    );
+}

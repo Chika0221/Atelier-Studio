@@ -57,6 +57,8 @@ atelier macro test hello             # 承認済みマクロを1回実行
 
 端末につながっていない呼び出し（エージェントなど）や環境変数 `ATELIER_AGENT_SESSION=1` のときは、書き込みを GUI の承認ダイアログとデスクトップ通知で待ちます（`--yes` は無効、期限は既定 120 秒で、過ぎると却下）。終了コード: 0 成功 / 2 使い方 / 3 デーモンに繋がらない / 4 キーボードなし / 5 Vialモード / 6 却下 / 7 期限切れ / 8 ガードレール・禁止キー / 9 競合。
 
+承認を待たずに進めたいときは `--no-wait` を付けます（例: `atelier keymap apply km.yaml --no-wait`）。承認待ちの ID だけを受け取って終わるので、後で `atelier pending status <id>` で結果を確かめます。承認は同じく GUI で行い、結果はデーモンを再起動すると消えます。
+
 ## 開発環境
 
 - Linux または Windows の Flutter desktop 開発環境。

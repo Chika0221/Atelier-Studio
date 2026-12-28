@@ -144,7 +144,8 @@ impl MacroService {
     }
 
     /// 承認されたテスト実行を、表示した内容に固定して実行スレッドに渡す。
-    pub fn run_approved(&self, shown: &MacroReview, conn: Connection, reply: Reply) {
+    /// `conn` が `None`（`no_wait`）なら、呼び出し元が切れていても実行する。
+    pub fn run_approved(&self, shown: &MacroReview, conn: Option<Connection>, reply: Reply) {
         let mut pin = Pin::default();
         if let Some(text) = &shown.before {
             pin.macros.insert(shown.id.clone(), sha256_hex(text.as_bytes()));
@@ -163,7 +164,7 @@ impl MacroService {
             id: shown.id.clone(),
             reply,
             pin: Some(pin),
-            caller_conn: Some(conn),
+            caller_conn: conn,
         });
     }
 

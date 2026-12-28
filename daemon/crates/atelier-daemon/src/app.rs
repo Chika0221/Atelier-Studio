@@ -26,7 +26,7 @@ use atelier_ipc::message::{
 use atelier_ipc::server::{Broadcaster, Incoming};
 use serde_json::Value;
 
-use crate::approval::ApprovalQueue;
+use crate::approval::{ApprovalQueue, ResolvedLog};
 use crate::audio::AudioService;
 use crate::audit::AuditLog;
 use crate::diagnostics;
@@ -75,6 +75,8 @@ pub struct App {
     audit: Option<AuditLog>,
     /// 非対話の書き込みの承認待ち（ipc.md §4.23〜§4.25）。
     approvals: ApprovalQueue,
+    /// 解決した承認の直近の分（ipc.md §4.42）。
+    resolved_log: ResolvedLog,
     /// 承認待ちのデスクトップ通知。
     notifier: Box<dyn Notifier>,
     /// アプリ別音量（ipc.md §4.32〜§4.34）。無ければ `audio.*` は `internal` を返す。
@@ -106,6 +108,7 @@ impl App {
             history: None,
             audit: None,
             approvals: ApprovalQueue::default(),
+            resolved_log: ResolvedLog::default(),
             notifier: Box::new(NoNotify),
             audio: None,
             trial: None,
@@ -567,6 +570,7 @@ impl App {
             }),
             Request::ApprovalApprove(p) => self.approve(&p.id, caller),
             Request::ApprovalReject(p) => self.reject(&p.id, caller),
+            Request::ApprovalStatus(p) => self.approval_status(&p.id),
             Request::AuditList(p) => to_value(&atelier_ipc::message::AuditListResult {
                 entries: self
                     .audit

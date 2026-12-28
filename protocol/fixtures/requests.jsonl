@@ -51,3 +51,8 @@
 {"id":705,"method":"trial.revert","params":{}}
 {"id":706,"method":"keymap.apply","params":{"changes":[{"layer":0,"row":0,"col":0,"keycode":5,"expected":4}],"command":"keymap apply km.yaml","trial_secs":60}}
 {"id":707,"method":"trial.get","params":{}}
+{"id":800,"method":"keymap.apply","params":{"changes":[{"layer":0,"row":1,"col":0,"keycode":44,"expected":224}],"command":"keymap apply km.yaml","wait_secs":120,"no_wait":true}}
+{"id":801,"method":"history.redo_now","params":{"command":"redo","wait_secs":60,"no_wait":true}}
+{"id":802,"method":"macro.request_apply","params":{"plan_id":"0123456789abcdef0123456789abcdef","wait_secs":120,"no_wait":true}}
+{"id":803,"method":"macro.request_test","params":{"id":"hello","wait_secs":120,"no_wait":true}}
+{"id":804,"method":"approval.status","params":{"id":"p1"}}

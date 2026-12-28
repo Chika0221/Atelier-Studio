@@ -38,6 +38,9 @@ pub struct MacroRequestApplyParams {
     pub plan_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_secs: Option<u32>,
+    /// 承認を待たずに、承認待ちの ID だけを返してもらう（§4.41。2026-12-28 追加）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wait: bool,
 }
 
 /// §4.36 `macro.request_test` の params。
@@ -46,6 +49,9 @@ pub struct MacroRequestTestParams {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_secs: Option<u32>,
+    /// 承認を待たずに、承認待ちの ID だけを返してもらう（§4.41。2026-12-28 追加）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wait: bool,
 }
 
 /// §4.37 `approval.approve_macro` の params。
