@@ -400,6 +400,31 @@ void main() {
     await _unmount(tester);
   });
 
+  testWidgets('CLI の書き込みの通知は、続けて来たら新しいものに替わり、放っておけば消える', (tester) async {
+    final fake = FakeAgentDaemon()..cursor = 1;
+    await _pumpApp(tester, fake);
+    for (final count in [2, 3]) {
+      fake.emit(
+        HistoryChangedEvent(
+          HistoryChanged(
+            keyboardUid: _kb.keyboardUid,
+            cursor: count,
+            source: HistorySource.cli,
+            entryId: count,
+            changedCount: count,
+          ),
+        ),
+      );
+      await _settle(tester, 8);
+    }
+    expect(find.text('CLI で 2 件変更しました'), findsNothing);
+    expect(find.text('CLI で 3 件変更しました'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await _settle(tester, 8);
+    expect(find.textContaining('CLI で'), findsNothing);
+    await _unmount(tester);
+  });
+
   testWidgets('下書きしたキーを CLI が先に変えたら「CLI で先に変更されました」と聞く', (tester) async {
     final fake = FakeAgentDaemon();
     await _pumpApp(tester, fake);

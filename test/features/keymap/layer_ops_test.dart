@@ -104,7 +104,7 @@ void main() {
   testWidgets('タブの上のボタンからコピーし、［元に戻す］1回で全部戻る。キーボードには書かない', (tester) async {
     final (fake, _) = await _pump(tester);
     await _tap(tester, find.byKey(const ValueKey('keymap-layer-menu')));
-    await _tap(tester, find.text('このレイヤーを別のレイヤーにコピー…'));
+    await _tap(tester, find.text('レイヤーをコピー…'));
     expect(find.textContaining('レイヤー番号は書き換えません'), findsOneWidget);
     await _tap(tester, find.byKey(const ValueKey('layer-target-1')));
     expect(find.text('レイヤー 0 をレイヤー 1 にコピーしました（2 キー）'), findsOneWidget);

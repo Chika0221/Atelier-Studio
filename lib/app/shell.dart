@@ -113,6 +113,7 @@ class _ShellState extends ConsumerState<Shell> {
       ..showSnackBar(
         SnackBar(
           content: Text('${pending.changedCount} キーを書き込みました'),
+          persist: false,
           action: SnackBarAction(label: '元に戻す', onPressed: () => _undoApproved(pending.id)),
         ),
       );
@@ -143,9 +144,12 @@ class _ShellState extends ConsumerState<Shell> {
     // 人間が CLI で書いたときは、AI 扱いにせず控えめな通知だけ出す
     ref.listen(agentControllerProvider.select((s) => s.cliWrite), (prev, n) {
       if (n == null || n.seq == prev?.seq) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      // CLI で続けて書いたときに、古い通知の後ろに並ばせない
+      final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+      messenger.showSnackBar(
         SnackBar(
           content: Text('CLI で ${n.count} 件変更しました'),
+          persist: false,
           action: SnackBarAction(label: '元に戻す', onPressed: () => _undoAgent(n.entryId, dismissBanner: false)),
         ),
       );
