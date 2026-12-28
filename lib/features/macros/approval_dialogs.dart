@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../app/theme.dart';
 import '../../core/ipc/messages.dart';
 import 'macro_draft.dart';
@@ -22,7 +23,7 @@ Future<bool> confirmMacroPlan(BuildContext context, MacroPlanResult plan) async 
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      icon: const Icon(Icons.verified_user_rounded),
+      icon: const Icon(AppIcons.shieldCheck),
       title: Text(title),
       content: _MacroPlanBody(plan: plan),
       actions: [
@@ -82,10 +83,7 @@ class _MacroPlanBodyState extends State<_MacroPlanBody> {
         if (plan.macros.any((m) => m.status != ApprovalStatus.approved))
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              'このマクロを承認しても、呼び出すマクロは承認されません。承認されていないものがあると実行されません。',
-              style: text.bodySmall,
-            ),
+            child: Text('このマクロを承認しても、呼び出すマクロは承認されません。承認されていないものがあると実行されません。', style: text.bodySmall),
           ),
         for (final a in plan.actions)
           Padding(
@@ -103,7 +101,7 @@ class _MacroPlanBodyState extends State<_MacroPlanBody> {
             padding: const EdgeInsets.only(top: 8),
             child: TextButton.icon(
               onPressed: () => setState(() => _open = !_open),
-              icon: Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded),
+              icon: Icon(_open ? AppIcons.chevronUp : AppIcons.chevronDown),
               label: Text(_open ? '詳細を隠す' : '詳細を見る'),
             ),
           ),
@@ -155,7 +153,7 @@ Future<bool> confirmActionPlan(BuildContext context, ActionPlanResult plan) asyn
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      icon: Icon(remove ? Icons.delete_forever_rounded : Icons.verified_user_rounded),
+      icon: Icon(remove ? AppIcons.trashX : AppIcons.shieldCheck),
       title: Text(remove ? 'ユーザー定義アクションを削除しますか？' : 'ユーザー定義アクションを承認しますか？'),
       content: _DialogBody(
         children: [

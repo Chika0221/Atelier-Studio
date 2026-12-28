@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/agent_scope.dart';
+import '../../../app/app_icons.dart';
 import '../../../app/motion.dart';
 import '../../../features/keymap/keymap_history.dart';
 import '../agent_controller.dart';
@@ -30,7 +31,7 @@ class PendingCountChip extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.smart_toy_rounded, size: 16, color: c.onAccent),
+                Icon(AppIcons.agentFilled, size: 16, color: c.onAccent),
                 const SizedBox(width: 6),
                 Text(
                   '承認待ち $count',
@@ -150,7 +151,7 @@ class AgentBannerBar extends StatelessWidget {
           padding: const EdgeInsets.only(left: 16, right: 4),
           child: Row(
             children: [
-              Icon(Icons.smart_toy_rounded, size: 20, color: c.onAccent),
+              Icon(AppIcons.agentFilled, size: 20, color: c.onAccent),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -163,16 +164,58 @@ class AgentBannerBar extends StatelessWidget {
                 style: TextButton.styleFrom(foregroundColor: c.onAccent),
                 child: const Text('元に戻す'),
               ),
-              IconButton(
-                tooltip: '閉じる',
-                onPressed: onDismiss,
-                color: c.onAccent,
-                icon: const Icon(Icons.close_rounded),
-              ),
+              IconButton(tooltip: '閉じる', onPressed: onDismiss, color: c.onAccent, icon: const Icon(AppIcons.close)),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+/// AI が動いている間のアイコン。目は正面を向いたまま、波打つ外側だけが回る。
+/// 「動きを減らす」設定では止めて、[AppIcons.agent] と同じ絵にする。
+class AgentSpinner extends StatefulWidget {
+  const AgentSpinner({super.key, required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  State<AgentSpinner> createState() => _AgentSpinnerState();
+}
+
+class _AgentSpinnerState extends State<AgentSpinner> with SingleTickerProviderStateMixin {
+  // 周回する枠と同じ速さで回す
+  late final AnimationController _controller = AnimationController(vsync: this, duration: AgentScope.orbitPeriod);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller
+        ..stop()
+        ..value = 0;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    alignment: Alignment.center,
+    children: [
+      RotationTransition(
+        turns: _controller,
+        child: Icon(AppIcons.agentRing, size: widget.size, color: widget.color),
+      ),
+      Icon(AppIcons.agentFace, size: widget.size, color: widget.color),
+    ],
+  );
 }

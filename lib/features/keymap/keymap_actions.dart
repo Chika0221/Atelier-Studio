@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../core/ipc/messages.dart';
 import '../../data/keymap_files.dart';
 import '../../shared/widgets/app_popup_menu_item.dart';
@@ -37,7 +38,7 @@ class LayerMenuButton extends ConsumerWidget {
       key: const ValueKey('keymap-layer-menu'),
       tooltip: editable ? 'レイヤーの操作' : '今は編集できません',
       enabled: editable,
-      icon: const Icon(Icons.more_vert_rounded),
+      icon: const Icon(AppIcons.moreVertical),
       padding: EdgeInsets.zero,
       onSelected: (value) async {
         await switch (value) {
@@ -73,7 +74,7 @@ Future<void> showLayerDialog(BuildContext context, WidgetRef ref, LayerOp op) as
   final to = await showDialog<int>(
     context: context,
     builder: (ctx) => AlertDialog(
-      icon: Icon(op == LayerOp.copy ? Icons.content_copy_rounded : Icons.swap_horiz_rounded),
+      icon: Icon(op == LayerOp.copy ? AppIcons.copy : AppIcons.swap),
       title: Text(op == LayerOp.copy ? 'レイヤー $from をコピー' : 'レイヤー $from を入れ替え'),
       content: SizedBox(
         width: 420,
@@ -205,7 +206,7 @@ void _putValues(
 Future<void> _showError(BuildContext context, String title, String message) => showDialog<void>(
   context: context,
   builder: (ctx) => AlertDialog(
-    icon: const Icon(Icons.error_outline_rounded),
+    icon: const Icon(AppIcons.alertCircle),
     title: Text(title),
     content: SizedBox(width: 420, child: SingleChildScrollView(child: Text(message))),
     actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('閉じる'))],

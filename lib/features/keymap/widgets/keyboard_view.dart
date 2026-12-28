@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/agent_scope.dart';
+import '../../../app/app_icons.dart';
 import '../../../app/motion.dart';
 import '../../../app/theme.dart';
 import '../../../core/ipc/messages.dart';
@@ -239,7 +240,7 @@ class _KeyCapState extends State<KeyCap> {
             ? SpringColor(
                 color: fg.withValues(alpha: 0.35),
                 motion: effects,
-                builder: (context, color) => Icon(Icons.block_rounded, size: widget.unit * 0.26, color: color),
+                builder: (context, color) => Icon(AppIcons.ban, size: widget.unit * 0.26, color: color),
               )
             : FittedBox(
                 fit: BoxFit.scaleDown,

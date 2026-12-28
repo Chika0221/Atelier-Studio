@@ -4,6 +4,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/agent_scope.dart';
+import '../../app/app_icons.dart';
 import '../../core/ipc/messages.dart';
 import '../../core/keyboard/keycodes.dart';
 import '../keymap/keymap_controller.dart';
@@ -114,7 +115,7 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
     };
 
     return AlertDialog(
-      icon: const Icon(Icons.smart_toy_rounded),
+      icon: const Icon(AppIcons.agent),
       title: Text(all.length > 1 ? '$question（${index + 1} / ${all.length}）' : question),
       content: SizedBox(
         width: (size.width * 0.7).clamp(320, 760),
@@ -131,7 +132,7 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Chip(
-                    avatar: const Icon(Icons.terminal_rounded, size: 18),
+                    avatar: const Icon(AppIcons.terminal, size: 18),
                     label: Text('呼び出し元: ${historySourceLabel(p.source)}'),
                   ),
                   Text(
@@ -145,7 +146,7 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  Icon(Icons.timer_outlined, size: 18, color: remaining <= 10 ? scheme.error : scheme.onSurfaceVariant),
+                  Icon(AppIcons.timer, size: 18, color: remaining <= 10 ? scheme.error : scheme.onSurfaceVariant),
                   const SizedBox(width: 6),
                   Text(
                     remaining == 0 ? '期限です（過ぎると却下として扱います）' : '期限まで ${_mmss(remaining)}（過ぎると却下として扱います）',
@@ -203,12 +204,12 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
           IconButton(
             tooltip: '前の承認待ち',
             onPressed: index > 0 ? () => setState(() => _index = index - 1) : null,
-            icon: const Icon(Icons.chevron_left_rounded),
+            icon: const Icon(AppIcons.chevronLeft),
           ),
           IconButton(
             tooltip: '次の承認待ち',
             onPressed: index < all.length - 1 ? () => setState(() => _index = index + 1) : null,
-            icon: const Icon(Icons.chevron_right_rounded),
+            icon: const Icon(AppIcons.chevronRight),
           ),
         ],
         TextButton(onPressed: _busy ? null : () => Navigator.of(context).maybePop(), child: const Text('あとで')),
@@ -258,7 +259,7 @@ class _FindingRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(blocking ? Icons.block_rounded : Icons.warning_amber_rounded, size: 18, color: color),
+          Icon(blocking ? AppIcons.ban : AppIcons.warning, size: 18, color: color),
           const SizedBox(width: 6),
           Expanded(
             child: Text(

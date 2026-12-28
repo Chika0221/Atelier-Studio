@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_icons.dart';
 import '../../../app/motion.dart';
 import '../../../app/theme.dart';
 import '../../../core/ipc/messages.dart';
@@ -54,11 +55,11 @@ class HistoryPanel extends StatelessWidget {
 
     final Widget body;
     if (!supported) {
-      body = _Message(icon: Icons.history_toggle_off_rounded, text: 'このデーモンは履歴に対応していません。デーモンを更新してください');
+      body = _Message(icon: AppIcons.historyOff, text: 'このデーモンは履歴に対応していません。デーモンを更新してください');
     } else if (t == null) {
-      body = const _Message(icon: Icons.hourglass_empty_rounded, text: '読み込んでいます…');
+      body = const _Message(icon: AppIcons.hourglass, text: '読み込んでいます…');
     } else if (t.isEmpty) {
-      body = const _Message(icon: Icons.history_rounded, text: 'まだ適用した変更はありません。［適用］するとここに残り、Ctrl+Z で戻せます');
+      body = const _Message(icon: AppIcons.history, text: 'まだ適用した変更はありません。［適用］するとここに残り、Ctrl+Z で戻せます');
     } else {
       body = _list(context, t);
     }
@@ -74,10 +75,10 @@ class HistoryPanel extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 8, 4, 4),
             child: Row(
               children: [
-                Icon(Icons.history_rounded, size: 20, color: scheme.primary),
+                Icon(AppIcons.history, size: 20, color: scheme.primary),
                 const SizedBox(width: 8),
                 Expanded(child: Text('履歴', style: text.titleMedium)),
-                IconButton(tooltip: '履歴パネルを閉じる', onPressed: onClose, icon: const Icon(Icons.close_rounded)),
+                IconButton(tooltip: '履歴パネルを閉じる', onPressed: onClose, icon: const Icon(AppIcons.close)),
               ],
             ),
           ),
@@ -93,7 +94,7 @@ class HistoryPanel extends StatelessWidget {
       _HistoryRow(
         key: const ValueKey('history-0'),
         time: '',
-        icon: Icons.flag_rounded,
+        icon: AppIcons.flag,
         iconTooltip: '最初の状態',
         label: '最初の状態',
         tooltip: '一番古い項目より前の状態',
@@ -140,12 +141,12 @@ class HistoryPanel extends StatelessWidget {
 
 /// 出どころのアイコン（🖱 GUI / ⌨ CLI / 🤖 エージェント / 🔌 外部 / ⏱ 試し打ち）。
 IconData sourceIcon(String source) => switch (source) {
-  HistorySource.gui => Icons.mouse_rounded,
-  HistorySource.cli => Icons.terminal_rounded,
-  HistorySource.agent => Icons.smart_toy_rounded,
-  HistorySource.external => Icons.power_rounded,
-  HistorySource.trial => Icons.timer_rounded,
-  _ => Icons.help_outline_rounded,
+  HistorySource.gui => AppIcons.mouse,
+  HistorySource.cli => AppIcons.terminal,
+  HistorySource.agent => AppIcons.agent,
+  HistorySource.external => AppIcons.plug,
+  HistorySource.trial => AppIcons.timer,
+  _ => AppIcons.helpCircle,
 };
 
 class _HistoryRow extends StatelessWidget {
@@ -203,7 +204,7 @@ class _HistoryRow extends StatelessWidget {
             child: current
                 ? Semantics(
                     label: '現在地',
-                    child: Icon(Icons.play_arrow_rounded, size: 18, color: fg),
+                    child: Icon(AppIcons.play, size: 18, color: fg),
                   )
                 : null,
           ),

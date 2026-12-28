@@ -1,6 +1,7 @@
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../core/ipc/messages.dart';
 import '../../core/keyboard/keycodes.dart';
 import '../../data/daemon_connection.dart';
@@ -31,7 +32,7 @@ class AuditPage extends ConsumerWidget {
               onPressed: conn.phase == DaemonPhase.connected
                   ? () => ref.read(auditLogProvider.notifier).refresh()
                   : () => ref.read(daemonConnectionProvider.notifier).retry(),
-              icon: const Icon(Icons.refresh_rounded),
+              icon: const Icon(AppIcons.refresh),
             ),
           ],
         ),
@@ -44,7 +45,7 @@ class AuditPage extends ConsumerWidget {
         if (conn.phase != DaemonPhase.connected)
           const SizedBox(
             height: 320,
-            child: StatusMessage(icon: Icons.power_off_rounded, title: 'デーモンに繋がっていません'),
+            child: StatusMessage(icon: AppIcons.plugOff, title: 'デーモンに繋がっていません'),
           )
         else
           log.when(
@@ -115,7 +116,7 @@ class AuditTile extends StatelessWidget {
               borderRadius: BorderRadius.circular(16),
             ),
             child: Icon(
-              ok ? Icons.check_rounded : Icons.close_rounded,
+              ok ? AppIcons.check : AppIcons.close,
               color: ok ? scheme.onPrimaryContainer : scheme.onErrorContainer,
             ),
           ),

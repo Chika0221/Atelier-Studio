@@ -17,6 +17,7 @@ import '../features/keymap/keymap_controller.dart';
 import '../features/keymap/keymap_panel.dart';
 import '../features/macros/macro_actions.dart';
 import '../features/macros/macros_controller.dart';
+import 'app_icons.dart';
 
 /// タイトルバーの文字のメニューバー（ファイル・編集・表示・AI）。
 ///
@@ -91,7 +92,7 @@ class AppMenuBar extends ConsumerWidget {
       return tooltip == null ? button : Tooltip(message: tooltip, child: button);
     }
 
-    Widget check(bool on) => SizedBox(width: 18, child: on ? const Icon(Icons.check_rounded, size: 18) : null);
+    Widget check(bool on) => SizedBox(width: 18, child: on ? const Icon(AppIcons.check, size: 18) : null);
 
     Widget menu(String key, String label, List<Widget> children) => SubmenuButton(
       key: ValueKey(key),

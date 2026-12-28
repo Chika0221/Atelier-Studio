@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_icons.dart';
 import '../../../app/motion.dart';
 import '../../../app/theme.dart';
 import '../../../core/keyboard/keycodes.dart';
@@ -114,7 +115,7 @@ class LayerApplyRow extends StatelessWidget {
       spacing: 2,
       leading: 20,
     );
-    const reference = _BarMessage(icon: Icons.check_rounded, full: _noChangeMessage, short: null);
+    const reference = _BarMessage(icon: AppIcons.check, full: _noChangeMessage, short: null);
 
     return LayoutBuilder(
       builder: (context, c) {
@@ -328,7 +329,7 @@ class _LayerSelectorState extends State<_LayerSelector> {
                           width: widget.metrics.leading,
                           child: Align(
                             alignment: Alignment.centerLeft,
-                            child: Icon(Icons.layers_rounded, size: 16, color: scheme.onSurfaceVariant),
+                            child: Icon(AppIcons.layers, size: 16, color: scheme.onSurfaceVariant),
                           ),
                         ),
                       for (var i = 0; i < widget.layers; i++)
@@ -426,14 +427,14 @@ class _BarMessage {
     final n = draft.count;
     final count = n > 0 ? '$n キー' : null;
     final (icon, full) = state.applying
-        ? (Icons.upload_rounded, '$n キーを書き込んでいます…')
+        ? (AppIcons.upload, '$n キーを書き込んでいます…')
         : state.vialMode
-        ? (Icons.lock_rounded, 'Vialモード中は読み取り専用です')
+        ? (AppIcons.lock, 'Vialモード中は読み取り専用です')
         : draft.isHistoryJump
-        ? (Icons.history_rounded, n == 0 ? '履歴の時点（今と同じ）' : '履歴の時点・未適用 $n キー')
+        ? (AppIcons.history, n == 0 ? '履歴の時点（今と同じ）' : '履歴の時点・未適用 $n キー')
         : n == 0
-        ? (Icons.check_rounded, _noChangeMessage)
-        : (Icons.edit_note_rounded, '未適用 $n キー');
+        ? (AppIcons.check, _noChangeMessage)
+        : (AppIcons.notePencil, '未適用 $n キー');
     return _BarMessage(icon: icon, full: full, short: count);
   }
 
@@ -546,21 +547,16 @@ class _ApplyBar extends StatelessWidget {
             style: iconStyle,
             tooltip: undoTip,
             onPressed: state.canUndo ? onUndo : null,
-            icon: const Icon(Icons.undo_rounded),
+            icon: const Icon(AppIcons.undo),
           ),
           IconButton(
             style: iconStyle,
             tooltip: redoTip,
             onPressed: state.canRedo ? onRedo : null,
-            icon: const Icon(Icons.redo_rounded),
+            icon: const Icon(AppIcons.redo),
           ),
           if (density.index >= _BarDensity.iconDiscard.index)
-            IconButton(
-              style: iconStyle,
-              tooltip: '破棄',
-              onPressed: onDiscardPressed,
-              icon: const Icon(Icons.delete_outline_rounded),
-            )
+            IconButton(style: iconStyle, tooltip: '破棄', onPressed: onDiscardPressed, icon: const Icon(AppIcons.trash))
           else
             TextButton(style: textButtonStyle, onPressed: onDiscardPressed, child: const Text('破棄')),
           const SizedBox(width: 4),
@@ -569,7 +565,7 @@ class _ApplyBar extends StatelessWidget {
               style: iconStyle,
               tooltip: '適用（Ctrl+S）',
               onPressed: onApplyPressed,
-              icon: const Icon(Icons.save_rounded),
+              icon: const Icon(AppIcons.save),
             )
           else
             Tooltip(
@@ -577,7 +573,7 @@ class _ApplyBar extends StatelessWidget {
               child: FilledButton.icon(
                 style: textButtonStyle,
                 onPressed: onApplyPressed,
-                icon: const Icon(Icons.save_rounded),
+                icon: const Icon(AppIcons.save),
                 label: const Text('適用'),
               ),
             ),

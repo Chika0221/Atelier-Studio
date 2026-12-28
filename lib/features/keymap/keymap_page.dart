@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../app/agent_scope.dart';
+import '../../app/app_icons.dart';
 import '../../app/motion.dart';
 import '../../core/ipc/messages.dart';
 import '../../core/keyboard/keycodes.dart';
@@ -210,17 +211,17 @@ class _KeymapBodyState extends ConsumerState<_KeymapBody> {
     if (draft == null || data == null) {
       if (st.error != null) {
         return StatusMessage(
-          icon: Icons.error_outline_rounded,
+          icon: AppIcons.alertCircle,
           title: 'キーマップを読めませんでした',
           message: st.error,
           action: FilledButton.tonalIcon(
             onPressed: ctrl.load,
-            icon: const Icon(Icons.refresh_rounded),
+            icon: const Icon(AppIcons.refresh),
             label: const Text('読み直す'),
           ),
         );
       }
-      return const StatusMessage(icon: Icons.download_rounded, title: 'キーマップを読み込んでいます…', loading: true);
+      return const StatusMessage(icon: AppIcons.download, title: 'キーマップを読み込んでいます…', loading: true);
     }
 
     final table = KeycodeTable(data.keycodeVersion);
@@ -571,10 +572,10 @@ class _RightPanel extends StatelessWidget {
               ButtonSegment(
                 value: KeymapRightTab.detail,
                 enabled: canShowDetail,
-                icon: const Icon(Icons.keyboard_rounded),
+                icon: const Icon(AppIcons.keyboard),
                 label: const Text('キーの詳細'),
               ),
-              const ButtonSegment(value: KeymapRightTab.history, icon: Icon(Icons.history_rounded), label: Text('履歴')),
+              const ButtonSegment(value: KeymapRightTab.history, icon: Icon(AppIcons.history), label: Text('履歴')),
             ],
             selected: {tab},
             onSelectionChanged: (s) => onTab(s.first),
@@ -642,11 +643,7 @@ class _KeyDetail extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: TextButton.icon(
-            onPressed: onClear,
-            icon: const Icon(Icons.close_rounded),
-            label: const Text('選択をやめる'),
-          ),
+          child: TextButton.icon(onPressed: onClear, icon: const Icon(AppIcons.close), label: const Text('選択をやめる')),
         ),
       ],
     );
