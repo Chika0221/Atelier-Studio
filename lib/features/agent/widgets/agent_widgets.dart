@@ -172,3 +172,50 @@ class AgentBannerBar extends StatelessWidget {
     );
   }
 }
+
+/// AI が動いている間のアイコン。目は正面を向いたまま、波打つ外側だけが回る。
+/// 「動きを減らす」設定では止めて、[AppIcons.agent] と同じ絵にする。
+class AgentSpinner extends StatefulWidget {
+  const AgentSpinner({super.key, required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  State<AgentSpinner> createState() => _AgentSpinnerState();
+}
+
+class _AgentSpinnerState extends State<AgentSpinner> with SingleTickerProviderStateMixin {
+  // 周回する枠と同じ速さで回す
+  late final AnimationController _controller = AnimationController(vsync: this, duration: AgentScope.orbitPeriod);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller
+        ..stop()
+        ..value = 0;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    alignment: Alignment.center,
+    children: [
+      RotationTransition(
+        turns: _controller,
+        child: Icon(AppIcons.agentRing, size: widget.size, color: widget.color),
+      ),
+      Icon(AppIcons.agentFace, size: widget.size, color: widget.color),
+    ],
+  );
+}

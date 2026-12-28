@@ -9,6 +9,7 @@ import '../../../app/agent_scope.dart';
 import '../../../app/app_icons.dart';
 import '../../../app/motion.dart';
 import '../../../app/theme.dart';
+import '../widgets/agent_widgets.dart';
 import 'chat_controller.dart';
 import 'claude_launch.dart';
 import 'markdown_lite.dart';
@@ -299,10 +300,7 @@ class _ThinkingRowState extends State<_ThinkingRow> {
             children: [
               Row(
                 children: [
-                  LoadingIndicator(
-                    color: AgentColors.of(scheme.brightness).accent,
-                    constraints: const BoxConstraints.tightFor(width: 22, height: 22),
-                  ),
+                  AgentSpinner(size: 22, color: AgentColors.of(scheme.brightness).accent),
                   const SizedBox(width: 10),
                   Expanded(child: Text(widget.status ?? '考えています… $seconds 秒', style: muted)),
                   if (canExpand) ...[
