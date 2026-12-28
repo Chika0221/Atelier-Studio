@@ -50,8 +50,8 @@ class LayerMenuButton extends ConsumerWidget {
       },
       itemBuilder: (_) => [
         if (layers > 1) ...const [
-          AppPopupMenuItem(value: _LayerMenu.copy, child: Text('このレイヤーを別のレイヤーにコピー…')),
-          AppPopupMenuItem(value: _LayerMenu.swap, child: Text('このレイヤーを別のレイヤーと入れ替え…')),
+          AppPopupMenuItem(value: _LayerMenu.copy, child: Text('レイヤーをコピー…')),
+          AppPopupMenuItem(value: _LayerMenu.swap, child: Text('レイヤーを入れ替え…')),
           PopupMenuDivider(),
         ],
         const AppPopupMenuItem(value: _LayerMenu.import, child: Text('キーマップを読み込む…')),
