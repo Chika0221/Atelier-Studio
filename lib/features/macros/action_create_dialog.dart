@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
+
 /// ユーザー定義アクションの ID の規則（ipc.md §4 共通事項。デーモンと同じ）。
 final RegExp actionIdPattern = RegExp(r'^[a-z0-9][a-z0-9_-]{0,63}$');
 
@@ -84,7 +86,7 @@ class _NewActionDialogState extends State<_NewActionDialog> {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     return AlertDialog(
-      icon: const Icon(Icons.extension_rounded),
+      icon: const Icon(AppIcons.puzzle),
       title: const Text('アクションを新規作成'),
       content: SizedBox(
         width: (size.width * 0.6).clamp(300, 480).toDouble(),

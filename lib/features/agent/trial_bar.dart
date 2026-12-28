@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../app/motion.dart';
 import '../../core/ipc/messages.dart';
 import '../../data/agent_repository.dart';
@@ -152,7 +153,7 @@ class _TrialBarState extends ConsumerState<TrialBar> {
                   padding: const EdgeInsets.only(left: 16, right: 4),
                   child: Row(
                     children: [
-                      Icon(Icons.timer_rounded, size: 18, color: scheme.onSecondaryContainer),
+                      Icon(AppIcons.timer, size: 18, color: scheme.onSecondaryContainer),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(

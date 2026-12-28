@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../../app/app_icons.dart';
 import '../../../app/theme.dart';
 import '../../../core/ipc/messages.dart';
 import '../../../data/daemon_connection.dart';
@@ -28,13 +29,13 @@ class DiagnosticsPage extends ConsumerWidget {
               onPressed: conn.phase == DaemonPhase.connected
                   ? () => ref.read(diagnosticsProvider.notifier).refresh()
                   : () => ref.read(daemonConnectionProvider.notifier).retry(),
-              icon: const Icon(Icons.refresh_rounded),
+              icon: const Icon(AppIcons.refresh),
             ),
           ],
         ),
         const SizedBox(height: 16),
         _Tile(
-          icon: Icons.hub_rounded,
+          icon: AppIcons.hub,
           title: 'デーモン',
           ok: conn.phase == DaemonPhase.connected,
           detail: switch (conn.phase) {
@@ -44,18 +45,13 @@ class DiagnosticsPage extends ConsumerWidget {
           },
         ),
         if (kb?.keyboard case final k?)
-          _Tile(
-            icon: Icons.keyboard_rounded,
-            title: 'キーボード',
-            ok: true,
-            detail: '${k.name}\n${k.path}・UID ${k.keyboardUid}',
-          ),
+          _Tile(icon: AppIcons.keyboard, title: 'キーボード', ok: true, detail: '${k.name}\n${k.path}・UID ${k.keyboardUid}'),
         if (diag != null) ...[
-          _CheckTile(icon: Icons.usb_rounded, title: 'HID（usage page 0xFF60）', check: diag.hid),
-          _CheckTile(icon: Icons.rule_rounded, title: 'udev ルール', check: diag.udev),
-          _CheckTile(icon: Icons.volume_up_rounded, title: '音声（pactl）', check: diag.audio),
+          _CheckTile(icon: AppIcons.usb, title: 'HID（usage page 0xFF60）', check: diag.hid),
+          _CheckTile(icon: AppIcons.rule, title: 'udev ルール', check: diag.udev),
+          _CheckTile(icon: AppIcons.volume, title: '音声（pactl）', check: diag.audio),
           if (diag.uinput != null)
-            _CheckTile(icon: Icons.keyboard_command_key_rounded, title: 'マクロのキー送信（/dev/uinput）', check: diag.uinput!),
+            _CheckTile(icon: AppIcons.command, title: 'マクロのキー送信（/dev/uinput）', check: diag.uinput!),
         ],
       ],
     );
@@ -126,10 +122,10 @@ class _Tile extends StatelessWidget {
           subtitle: SelectableText(detail),
           trailing: Icon(
             paused
-                ? Icons.pause_circle_rounded
+                ? AppIcons.pauseCircle
                 : ok
-                ? Icons.check_circle_rounded
-                : Icons.error_rounded,
+                ? AppIcons.checkCircle
+                : AppIcons.alertCircle,
             color: paused
                 ? scheme.secondary
                 : ok

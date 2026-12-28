@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:atelier_studio/app/app_icons.dart';
 import 'package:atelier_studio/app/studio_app.dart';
 import 'package:atelier_studio/core/ipc/messages.dart';
 import 'package:atelier_studio/data/daemon_connection.dart';
@@ -562,7 +563,7 @@ void main() {
     final first = h.claude;
     // 送信のボタンがそのまま［止める］になる
     expect(find.byTooltip('送信'), findsNothing);
-    expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+    expect(find.byIcon(AppIcons.stop), findsOneWidget);
     first.emit({'type': 'system', 'subtype': 'init', 'session_id': 's-1'});
     await tester.tap(find.byTooltip('止める'));
     await h.settle(2);

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../core/ipc/messages.dart';
 import 'macros_controller.dart';
 
@@ -52,7 +53,7 @@ class _ImportDialogState extends State<_ImportDialog> {
     final text = Theme.of(context).textTheme;
     final size = MediaQuery.sizeOf(context);
     return AlertDialog(
-      icon: const Icon(Icons.file_download_rounded),
+      icon: const Icon(AppIcons.download),
       title: const Text('インポートの確認'),
       content: SizedBox(
         width: (size.width * 0.7).clamp(320, 760).toDouble(),

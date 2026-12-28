@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../app/motion.dart';
 import '../../app/theme.dart';
 import '../../core/keyboard/keycodes.dart';
@@ -104,7 +105,7 @@ class _KeycodePickerState extends State<KeycodePicker> {
                 constraints: BoxConstraints.tightFor(height: searchHeight),
                 textStyle: WidgetStatePropertyAll(text.bodyMedium?.copyWith(color: scheme.onSurface)),
                 hintStyle: WidgetStatePropertyAll(text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
-                leading: const Icon(Icons.search_rounded, size: 18),
+                leading: const Icon(AppIcons.search, size: 18),
                 trailing: [
                   if (_query.isNotEmpty)
                     IconButton(
@@ -121,7 +122,7 @@ class _KeycodePickerState extends State<KeycodePicker> {
                         _search.clear();
                         _setQuery('');
                       },
-                      icon: const Icon(Icons.close_rounded),
+                      icon: const Icon(AppIcons.close),
                     ),
                 ],
                 onChanged: _setQuery,

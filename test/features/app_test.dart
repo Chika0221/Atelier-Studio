@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
+import 'package:atelier_studio/app/app_icons.dart';
 import 'package:atelier_studio/app/studio_app.dart';
 import 'package:atelier_studio/core/ipc/connection_file.dart';
 import 'package:atelier_studio/core/ipc/messages.dart';
@@ -745,7 +746,7 @@ void main() {
     await settle(tester);
     expect(find.text('L0 R0C0 KC_A → KC_ESCAPE'), findsOneWidget);
     expect(find.text('L0 R0C1 KC_B → KC_C'), findsOneWidget);
-    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget); // 現在地の印
+    expect(find.byIcon(AppIcons.play), findsOneWidget); // 現在地の印
 
     // 1つ目の項目の時点 = 現在地から1つ戻るので history.undo。下書きとして開くだけ
     await tester.tap(find.text('L0 R0C0 KC_A → KC_ESCAPE'));

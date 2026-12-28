@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../app/motion.dart';
 import '../../core/ipc/messages.dart';
 import '../../data/daemon_connection.dart';
@@ -48,7 +49,7 @@ class VialModeBar extends StatelessWidget {
                   padding: const EdgeInsets.only(left: 16, right: 4),
                   child: Row(
                     children: [
-                      Icon(Icons.swap_horiz_rounded, size: 18, color: scheme.onTertiaryContainer),
+                      Icon(AppIcons.swap, size: 18, color: scheme.onTertiaryContainer),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(

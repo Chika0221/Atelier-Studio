@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../data/bundle_files.dart';
 import 'bundle_dialogs.dart';
 import 'macros_controller.dart';
@@ -18,7 +19,7 @@ void showMacroOutcome(BuildContext context, MacroOutcome? o) {
     SnackBar(
       content: Row(
         children: [
-          Icon(o.ok ? Icons.check_circle_rounded : Icons.error_rounded, color: scheme.inversePrimary),
+          Icon(o.ok ? AppIcons.checkCircle : AppIcons.alertCircle, color: scheme.inversePrimary),
           const SizedBox(width: 12),
           Expanded(child: Text(o.message)),
         ],

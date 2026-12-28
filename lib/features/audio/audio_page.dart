@@ -1,6 +1,7 @@
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../app/theme.dart';
 import '../../core/ipc/messages.dart';
 import '../../data/audio_repository.dart';
@@ -21,7 +22,7 @@ class AudioPage extends ConsumerWidget {
     Widget message(Widget child) => SizedBox(height: 360, child: child);
     final retry = FilledButton.tonalIcon(
       onPressed: () => ref.read(audioProvider.notifier).refresh(),
-      icon: const Icon(Icons.refresh_rounded),
+      icon: const Icon(AppIcons.refresh),
       label: const Text('再試行'),
     );
 
@@ -36,7 +37,7 @@ class AudioPage extends ConsumerWidget {
               onPressed: conn.phase == DaemonPhase.connected
                   ? () => ref.read(audioProvider.notifier).refresh()
                   : () => ref.read(daemonConnectionProvider.notifier).retry(),
-              icon: const Icon(Icons.refresh_rounded),
+              icon: const Icon(AppIcons.refresh),
             ),
           ],
         ),
@@ -47,22 +48,20 @@ class AudioPage extends ConsumerWidget {
             child: Text('変更できませんでした: ${e.message}', style: TextStyle(color: scheme.error)),
           ),
         if (conn.phase != DaemonPhase.connected)
-          message(const StatusMessage(icon: Icons.power_off_rounded, title: 'デーモンに繋がっていません'))
+          message(const StatusMessage(icon: AppIcons.plugOff, title: 'デーモンに繋がっていません'))
         else if (audio.loading)
-          message(const StatusMessage(icon: Icons.volume_up_rounded, title: '再生中のアプリを調べています…', loading: true))
+          message(const StatusMessage(icon: AppIcons.volume, title: '再生中のアプリを調べています…', loading: true))
         else if (audio.error case final e?)
           message(
             StatusMessage(
-              icon: Icons.volume_off_rounded,
+              icon: AppIcons.volumeOff,
               title: '音量を操作できません',
               message: e.code == IpcError.unknownMethod ? 'デーモンが古いため使えません。デーモンを更新してください' : e.message,
               action: retry,
             ),
           )
         else if (audio.apps.isEmpty)
-          message(
-            const StatusMessage(icon: Icons.music_off_rounded, title: '再生中のアプリはありません', message: 'アプリで音を再生すると、ここに出ます。'),
-          )
+          message(const StatusMessage(icon: AppIcons.musicOff, title: '再生中のアプリはありません', message: 'アプリで音を再生すると、ここに出ます。'))
         else
           for (final app in audio.apps) _AppTile(key: ValueKey(app.id), app: app, volume: audio.volumeOf(app)),
       ],
@@ -100,7 +99,7 @@ class _AppTile extends ConsumerWidget {
                         foregroundColor: scheme.onErrorContainer,
                       )
                     : null,
-                icon: Icon(app.muted ? Icons.volume_off_rounded : Icons.volume_up_rounded),
+                icon: Icon(app.muted ? AppIcons.volumeOff : AppIcons.volume),
               ),
               const SizedBox(width: 16),
               Expanded(

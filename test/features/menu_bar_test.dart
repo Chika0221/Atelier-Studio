@@ -1,4 +1,5 @@
 // タイトルバーのメニューバー（ファイル・編集・表示・AI）と、中央の「キーボード名 ● 未適用 n」を確かめる。
+import 'package:atelier_studio/app/app_icons.dart';
 import 'package:atelier_studio/app/studio_app.dart';
 import 'package:atelier_studio/core/ipc/messages.dart';
 import 'package:atelier_studio/data/daemon_connection.dart';
@@ -128,7 +129,7 @@ Finder get _title => find.byKey(const ValueKey('window-title'));
 Finder _inTitle(String text) => find.descendant(of: _title, matching: find.textContaining(text, findRichText: true));
 
 bool _checked(WidgetTester tester, String item) =>
-    find.descendant(of: find.byKey(ValueKey(item)), matching: find.byIcon(Icons.check_rounded)).evaluate().isNotEmpty;
+    find.descendant(of: find.byKey(ValueKey(item)), matching: find.byIcon(AppIcons.check)).evaluate().isNotEmpty;
 
 void main() {
   testWidgets('下書きの有無で、ファイルと編集の有効・無効が変わる', (tester) async {

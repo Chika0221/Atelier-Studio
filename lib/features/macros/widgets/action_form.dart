@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_icons.dart';
 import '../../../app/theme.dart';
 import '../../../core/ipc/messages.dart';
 import '../approval_dialogs.dart';
@@ -62,7 +63,7 @@ class ActionCard extends StatelessWidget {
               enabled: enabled,
               child: Padding(
                 padding: const EdgeInsets.all(8),
-                child: Icon(Icons.drag_indicator_rounded, color: scheme.onSurfaceVariant),
+                child: Icon(AppIcons.grip, color: scheme.onSurfaceVariant),
               ),
             ),
             Container(
@@ -99,11 +100,7 @@ class ActionCard extends StatelessWidget {
                 ],
               ),
             ),
-            IconButton(
-              tooltip: 'このアクションを削除',
-              onPressed: enabled ? onRemove : null,
-              icon: const Icon(Icons.delete_outline_rounded),
-            ),
+            IconButton(tooltip: 'このアクションを削除', onPressed: enabled ? onRemove : null, icon: const Icon(AppIcons.trash)),
           ],
         ),
       ),
@@ -166,14 +163,14 @@ class ActionCard extends StatelessWidget {
         final command = a.str('command');
         return DropdownMenu<String>(
           key: ValueKey('media-$command'),
+          trailingIcon: const Icon(AppIcons.chevronDown),
+          selectedTrailingIcon: const Icon(AppIcons.chevronUp),
           initialSelection: command,
           enabled: enabled,
           label: const Text('操作'),
           helperText: 'キーボードのメディアキーと同じキーを送ります',
           expandedInsets: EdgeInsets.zero,
-          dropdownMenuEntries: [
-            for (final c in MediaCommand.all) DropdownMenuEntry(value: c, label: mediaLabel(c)),
-          ],
+          dropdownMenuEntries: [for (final c in MediaCommand.all) DropdownMenuEntry(value: c, label: mediaLabel(c))],
           onSelected: (v) {
             if (v != null) onChanged(a.withField('command', v));
           },
@@ -236,18 +233,18 @@ class ActionCard extends StatelessWidget {
 }
 
 IconData actionIcon(String type) => switch (type) {
-  MacroAction.sendKeys => Icons.keyboard_command_key_rounded,
-  MacroAction.pasteText => Icons.content_paste_rounded,
-  MacroAction.openApp => Icons.open_in_new_rounded,
-  MacroAction.runCommand => Icons.terminal_rounded,
-  MacroAction.transformPaste => Icons.auto_fix_high_rounded,
-  MacroAction.delay => Icons.hourglass_bottom_rounded,
-  MacroAction.notify => Icons.notifications_rounded,
-  MacroAction.custom => Icons.extension_rounded,
-  MacroAction.openUrl => Icons.link_rounded,
-  MacroAction.media => Icons.play_circle_outline_rounded,
-  MacroAction.callMacro => Icons.account_tree_rounded,
-  _ => Icons.help_outline_rounded,
+  MacroAction.sendKeys => AppIcons.command,
+  MacroAction.pasteText => AppIcons.clipboard,
+  MacroAction.openApp => AppIcons.externalLink,
+  MacroAction.runCommand => AppIcons.terminal,
+  MacroAction.transformPaste => AppIcons.wand,
+  MacroAction.delay => AppIcons.hourglass,
+  MacroAction.notify => AppIcons.bell,
+  MacroAction.custom => AppIcons.puzzle,
+  MacroAction.openUrl => AppIcons.link,
+  MacroAction.media => AppIcons.playCircle,
+  MacroAction.callMacro => AppIcons.tree,
+  _ => AppIcons.helpCircle,
 };
 
 /// paste_text: 本文と、差し込み（`{date}` など）の切り替え。
@@ -353,6 +350,8 @@ class _CallMacroForm extends StatelessWidget {
       children: [
         DropdownMenu<String>(
           key: ValueKey('call-$id-${macros.length}'),
+          trailingIcon: const Icon(AppIcons.chevronDown),
+          selectedTrailingIcon: const Icon(AppIcons.chevronUp),
           initialSelection: id.isEmpty ? null : id,
           enabled: enabled,
           label: const Text('呼び出すマクロ'),
@@ -375,10 +374,7 @@ class _CallMacroForm extends StatelessWidget {
                 StatusChip(status: selected.status),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    '呼び出し先が承認されていないと、このマクロは実行されません',
-                    style: text.bodySmall?.copyWith(color: scheme.tertiary),
-                  ),
+                  child: Text('呼び出し先が承認されていないと、このマクロは実行されません', style: text.bodySmall?.copyWith(color: scheme.tertiary)),
                 ),
               ],
             ),
@@ -430,6 +426,8 @@ class _CustomForm extends StatelessWidget {
       children: [
         DropdownMenu<String>(
           key: ValueKey('custom-$id'),
+          trailingIcon: const Icon(AppIcons.chevronDown),
+          selectedTrailingIcon: const Icon(AppIcons.chevronUp),
           initialSelection: id.isEmpty ? null : id,
           enabled: enabled,
           label: const Text('ユーザー定義アクション'),
@@ -494,6 +492,8 @@ class _CustomForm extends StatelessWidget {
       case ParamType.choice:
         return DropdownMenu<String>(
           key: ValueKey('choice-${p.name}-$value'),
+          trailingIcon: const Icon(AppIcons.chevronDown),
+          selectedTrailingIcon: const Icon(AppIcons.chevronUp),
           initialSelection: value as String?,
           enabled: enabled,
           label: Text(label),

@@ -23,6 +23,7 @@ import '../features/macros/macros_page.dart';
 import '../features/settings/diagnostics/diagnostics_page.dart';
 import '../shared/widgets/window_title_bar.dart';
 import 'agent_scope.dart';
+import 'app_icons.dart';
 import 'app_menu_bar.dart';
 import 'motion.dart';
 import 'studio_app.dart';
@@ -182,8 +183,8 @@ class _ShellState extends ConsumerState<Shell> {
               visualDensity: VisualDensity.compact,
             ),
             iconSize: 18,
-            icon: const Icon(Icons.chat_bubble_outline_rounded),
-            selectedIcon: const Icon(Icons.chat_bubble_rounded),
+            icon: const Icon(AppIcons.chat),
+            selectedIcon: const Icon(AppIcons.chatFilled),
           ),
           const SizedBox(width: 8),
           Flexible(
@@ -242,28 +243,28 @@ class _ShellState extends ConsumerState<Shell> {
                       groupAlignment: -0.9,
                       destinations: const [
                         NavigationRailDestination(
-                          icon: Icon(Icons.keyboard_outlined),
-                          selectedIcon: Icon(Icons.keyboard_rounded),
+                          icon: Icon(AppIcons.keyboard),
+                          selectedIcon: Icon(AppIcons.keyboardFilled),
                           label: Text('キーマップ'),
                         ),
                         NavigationRailDestination(
-                          icon: Icon(Icons.bolt_outlined),
-                          selectedIcon: Icon(Icons.bolt_rounded),
+                          icon: Icon(AppIcons.bolt),
+                          selectedIcon: Icon(AppIcons.boltFilled),
                           label: Text('マクロ'),
                         ),
                         NavigationRailDestination(
-                          icon: Icon(Icons.volume_up_outlined),
-                          selectedIcon: Icon(Icons.volume_up_rounded),
+                          icon: Icon(AppIcons.volume),
+                          selectedIcon: Icon(AppIcons.volumeFilled),
                           label: Text('音量'),
                         ),
                         NavigationRailDestination(
-                          icon: Icon(Icons.monitor_heart_outlined),
-                          selectedIcon: Icon(Icons.monitor_heart_rounded),
+                          icon: Icon(AppIcons.pulse),
+                          selectedIcon: Icon(AppIcons.pulseFilled),
                           label: Text('診断'),
                         ),
                         NavigationRailDestination(
-                          icon: Icon(Icons.fact_check_outlined),
-                          selectedIcon: Icon(Icons.fact_check_rounded),
+                          icon: Icon(AppIcons.checklist),
+                          selectedIcon: Icon(AppIcons.checklistFilled),
                           label: Text('監査ログ'),
                         ),
                       ],

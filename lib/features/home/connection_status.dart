@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../app/app_icons.dart';
 import '../../app/theme.dart';
 import '../../core/ipc/messages.dart';
 import '../../data/daemon_connection.dart';
@@ -111,16 +112,16 @@ class ConnectionGate extends ConsumerWidget {
     final kb = ref.watch(keyboardStatusProvider);
     final retry = FilledButton.tonalIcon(
       onPressed: () => ref.read(daemonConnectionProvider.notifier).retry(),
-      icon: const Icon(Icons.refresh_rounded),
+      icon: const Icon(AppIcons.refresh),
       label: const Text('再試行'),
     );
 
     switch (conn.phase) {
       case DaemonPhase.connecting:
-        return const StatusMessage(icon: Icons.hub_rounded, title: 'デーモンに接続しています…', loading: true);
+        return const StatusMessage(icon: AppIcons.hub, title: 'デーモンに接続しています…', loading: true);
       case DaemonPhase.unavailable:
         return StatusMessage(
-          icon: Icons.power_off_rounded,
+          icon: AppIcons.plugOff,
           shape: MaterialShapes.clover4Leaf,
           title: 'デーモンが動いていません',
           message: '${conn.message ?? ''}\n数秒ごとに自動で再接続します。［再試行］はデーモンの起動も試します。',
@@ -133,35 +134,30 @@ class ConnectionGate extends ConsumerWidget {
           action: retry,
         );
       case DaemonPhase.incompatible:
-        return StatusMessage(
-          icon: Icons.sync_problem_rounded,
-          title: 'デーモンと話せません',
-          message: conn.message,
-          action: retry,
-        );
+        return StatusMessage(icon: AppIcons.syncAlert, title: 'デーモンと話せません', message: conn.message, action: retry);
       case DaemonPhase.connected:
         break;
     }
 
     if (kb == null) {
-      return const StatusMessage(icon: Icons.keyboard_rounded, title: 'キーボードを確認しています…', loading: true);
+      return const StatusMessage(icon: AppIcons.keyboard, title: 'キーボードを確認しています…', loading: true);
     }
     return switch (kb.state) {
       KeyboardState.connected => child,
       KeyboardState.closedByVialMode when showInVialMode => child,
       KeyboardState.closedByVialMode => const StatusMessage(
-        icon: Icons.swap_horiz_rounded,
+        icon: AppIcons.swap,
         title: 'Vialモード中です',
         message: 'Vial アプリに譲るため、キーボードを手放しています。解除すると読み直します。',
       ),
       KeyboardState.notFound => StatusMessage(
-        icon: Icons.keyboard_alt_outlined,
+        icon: AppIcons.keyboard,
         shape: MaterialShapes.pill,
         title: 'Vial キーボードが見つかりません',
         message: 'Vial ファームのキーボードを USB で繋いでください。挿すと自動で見つけます。\n${kb.message ?? ''}',
       ),
       KeyboardState.permissionDenied => StatusMessage(
-        icon: Icons.lock_rounded,
+        icon: AppIcons.lock,
         shape: MaterialShapes.softBurst,
         title: 'キーボードを開く権限がありません',
         message: '${kb.message ?? ''}\nudev ルールを入れると、root なしで開けるようになります。',
@@ -173,12 +169,12 @@ class ConnectionGate extends ConsumerWidget {
         ],
       ),
       KeyboardState.unsupported => StatusMessage(
-        icon: Icons.help_outline_rounded,
+        icon: AppIcons.helpCircle,
         title: 'Vial に対応していないキーボードです',
         message: kb.message,
       ),
       KeyboardState.error || KeyboardState.unknown => StatusMessage(
-        icon: Icons.error_outline_rounded,
+        icon: AppIcons.alertCircle,
         title: 'キーボードと通信できません',
         message: '${kb.message ?? ''}\n挿し直すと繋ぎ直します。',
       ),

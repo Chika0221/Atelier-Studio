@@ -1,6 +1,7 @@
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../core/keyboard/keycodes.dart';
 import 'keymap_controller.dart';
 import 'keymap_draft.dart';
@@ -11,7 +12,7 @@ void showApplyOutcome(ScaffoldMessengerState messenger, ApplyOutcome outcome, Co
     SnackBar(
       content: Row(
         children: [
-          Icon(outcome.ok ? Icons.check_circle_rounded : Icons.error_rounded, color: iconColor),
+          Icon(outcome.ok ? AppIcons.checkCircle : AppIcons.alertCircle, color: iconColor),
           const SizedBox(width: 12),
           Expanded(child: Text(outcome.message)),
         ],
@@ -62,7 +63,7 @@ Future<bool> guardKeymapDraft(BuildContext context, WidgetRef ref) async {
   final choice = await showDialog<_LeaveChoice>(
     context: context,
     builder: (ctx) => AlertDialog(
-      icon: const Icon(Icons.edit_note_rounded),
+      icon: const Icon(AppIcons.notePencil),
       title: const Text('未適用の変更があります'),
       content: Text('${draft.count} キーの変更をまだキーボードに書き込んでいません。'),
       actions: [
@@ -106,7 +107,7 @@ Future<bool> askConflictChoice(
     context: context,
     barrierDismissible: false,
     builder: (ctx) => AlertDialog(
-      icon: const Icon(Icons.sync_problem_rounded),
+      icon: const Icon(AppIcons.syncAlert),
       title: Text(switch (source) {
         ConflictSource.agent => 'AI が先に変更しました',
         ConflictSource.cli => 'CLI で先に変更されました',

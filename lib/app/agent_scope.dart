@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app_icons.dart';
 import 'motion.dart';
 
 /// AI が操作しているときのアクセント色（`agentAccent`）。
@@ -264,7 +265,7 @@ class _AgentLabel extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.smart_toy_rounded, size: 16, color: colors.onContainer),
+            Icon(AppIcons.agentFilled, size: 16, color: colors.onContainer),
             const SizedBox(width: 6),
             Text(label, style: style),
           ],

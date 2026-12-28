@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_icons.dart';
 import '../../core/ipc/messages.dart';
 import '../../data/daemon_connection.dart';
 import '../../shared/widgets/app_popup_menu_item.dart';
@@ -27,14 +28,14 @@ class MacrosPage extends ConsumerWidget {
     final conn = ref.watch(daemonConnectionProvider);
     return switch (conn.phase) {
       DaemonPhase.connected => const _MacrosBody(),
-      DaemonPhase.connecting => const StatusMessage(icon: Icons.hub_rounded, title: 'デーモンに接続しています…', loading: true),
+      DaemonPhase.connecting => const StatusMessage(icon: AppIcons.hub, title: 'デーモンに接続しています…', loading: true),
       _ => StatusMessage(
-        icon: Icons.power_off_rounded,
+        icon: AppIcons.plugOff,
         title: 'デーモンに繋がっていません',
         message: conn.message,
         action: FilledButton.tonalIcon(
           onPressed: () => ref.read(daemonConnectionProvider.notifier).retry(),
-          icon: const Icon(Icons.refresh_rounded),
+          icon: const Icon(AppIcons.refresh),
           label: const Text('再試行'),
         ),
       ),
@@ -184,9 +185,10 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
                 Text('マクロ', style: text.headlineSmall),
                 const SizedBox(height: 12),
                 SegmentedButton<_Tab>(
+                  showSelectedIcon: false,
                   segments: const [
-                    ButtonSegment(value: _Tab.macros, label: Text('マクロ'), icon: Icon(Icons.bolt_rounded)),
-                    ButtonSegment(value: _Tab.actions, label: Text('アクション'), icon: Icon(Icons.extension_rounded)),
+                    ButtonSegment(value: _Tab.macros, label: Text('マクロ'), icon: Icon(AppIcons.bolt)),
+                    ButtonSegment(value: _Tab.actions, label: Text('アクション'), icon: Icon(AppIcons.puzzle)),
                   ],
                   selected: {_tab},
                   onSelectionChanged: (s) {
@@ -215,7 +217,7 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
             child: _tab == _Tab.macros
                 ? (st.draft == null
                       ? _Hint(
-                          icon: Icons.bolt_rounded,
+                          icon: AppIcons.bolt,
                           title: 'マクロを選ぶか、［追加］で作ってください',
                           message:
                               'キーやモジュールの操作子から、PC 側で一連の操作（アクション列）を実行します。\n'
@@ -231,7 +233,7 @@ class _MacrosBodyState extends ConsumerState<_MacrosBody> {
                         ))
                 : (st.selectedAction == null
                       ? const _Hint(
-                          icon: Icons.extension_rounded,
+                          icon: AppIcons.puzzle,
                           title: 'ユーザー定義アクションを選んでください',
                           message:
                               '［新規］でひな形を作るか、<設定>/actions/<id>/ に action.atact とスクリプトを置くと、ここに出ます。\n'
@@ -308,7 +310,7 @@ class _MacroList extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-          child: FilledButton.tonalIcon(onPressed: onNew, icon: const Icon(Icons.add_rounded), label: const Text('追加')),
+          child: FilledButton.tonalIcon(onPressed: onNew, icon: const Icon(AppIcons.plus), label: const Text('追加')),
         ),
         if (state.loading && state.macros.isEmpty) const LinearProgressIndicator(),
         Expanded(
@@ -355,7 +357,7 @@ class _ActionList extends StatelessWidget {
           child: FilledButton.tonalIcon(
             key: const ValueKey('action-new'),
             onPressed: state.busy ? null : onNew,
-            icon: const Icon(Icons.add_rounded),
+            icon: const Icon(AppIcons.plus),
             label: const Text('新規'),
           ),
         ),
@@ -444,7 +446,7 @@ class _MacroEditor extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                IconButton(tooltip: '閉じる', onPressed: ctrl.closeEditor, icon: const Icon(Icons.close_rounded)),
+                IconButton(tooltip: '閉じる', onPressed: ctrl.closeEditor, icon: const Icon(AppIcons.close)),
               ],
             ),
             if (state.originalStatus != null && state.originalStatus != ApprovalStatus.approved)
@@ -490,7 +492,7 @@ class _MacroEditor extends ConsumerWidget {
                   child: IgnorePointer(
                     child: FilledButton.tonalIcon(
                       onPressed: enabled ? () {} : null,
-                      icon: const Icon(Icons.add_rounded),
+                      icon: const Icon(AppIcons.plus),
                       label: const Text('アクションを追加'),
                     ),
                   ),
@@ -535,24 +537,20 @@ class _MacroEditor extends ConsumerWidget {
                     ? IconButton(
                         tooltip: '複製',
                         onPressed: enabled ? onDuplicate : null,
-                        icon: const Icon(Icons.copy_rounded),
+                        icon: const Icon(AppIcons.copy),
                       )
                     : TextButton.icon(
                         onPressed: enabled ? onDuplicate : null,
-                        icon: const Icon(Icons.copy_rounded),
+                        icon: const Icon(AppIcons.copy),
                         label: const Text('複製'),
                       );
                 final delete = d.isNew
                     ? null
                     : compact
-                    ? IconButton(
-                        tooltip: '削除',
-                        onPressed: enabled ? onDelete : null,
-                        icon: const Icon(Icons.delete_outline_rounded),
-                      )
+                    ? IconButton(tooltip: '削除', onPressed: enabled ? onDelete : null, icon: const Icon(AppIcons.trash))
                     : TextButton.icon(
                         onPressed: enabled ? onDelete : null,
-                        icon: const Icon(Icons.delete_outline_rounded),
+                        icon: const Icon(AppIcons.trash),
                         label: const Text('削除'),
                       );
                 final main = <Widget>[
@@ -562,7 +560,7 @@ class _MacroEditor extends ConsumerWidget {
                       onPressed: canTest ? () => onTest(d.id) : null,
                       icon: testing
                           ? const LoadingIndicator(constraints: BoxConstraints.tightFor(width: 18, height: 18))
-                          : const Icon(Icons.play_arrow_rounded),
+                          : const Icon(AppIcons.play),
                       label: const Text('テスト実行'),
                     ),
                   ),
@@ -571,7 +569,7 @@ class _MacroEditor extends ConsumerWidget {
                     onPressed: enabled && (dirty || state.originalStatus != ApprovalStatus.approved) && problems.isEmpty
                         ? onSave
                         : null,
-                    icon: const Icon(Icons.save_rounded),
+                    icon: const Icon(AppIcons.save),
                     label: const Text('保存'),
                   ),
                 ];
@@ -678,7 +676,7 @@ class _ActionPanel extends StatelessWidget {
               children: [
                 TextButton.icon(
                   onPressed: busy ? null : onRemove,
-                  icon: const Icon(Icons.delete_outline_rounded),
+                  icon: const Icon(AppIcons.trash),
                   label: const Text('削除'),
                 ),
                 Expanded(
@@ -691,12 +689,12 @@ class _ActionPanel extends StatelessWidget {
                       OutlinedButton.icon(
                         key: const ValueKey('action-open-folder'),
                         onPressed: onOpenFolder,
-                        icon: const Icon(Icons.folder_open_rounded),
+                        icon: const Icon(AppIcons.folderOpen),
                         label: const Text('フォルダを開く'),
                       ),
                       FilledButton.icon(
                         onPressed: canApprove ? onApprove : null,
-                        icon: const Icon(Icons.verified_user_rounded),
+                        icon: const Icon(AppIcons.shieldCheck),
                         label: Text(a.status == ApprovalStatus.modified ? '再承認' : '承認'),
                       ),
                     ],

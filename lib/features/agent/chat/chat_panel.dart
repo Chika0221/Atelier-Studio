@@ -6,6 +6,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/agent_scope.dart';
+import '../../../app/app_icons.dart';
 import '../../../app/motion.dart';
 import '../../../app/theme.dart';
 import 'chat_controller.dart';
@@ -106,14 +107,14 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
           tooltip: '新しい会話',
           style: headerButton,
           onPressed: _controller.newConversation,
-          icon: const Icon(Icons.add_rounded),
+          icon: const Icon(AppIcons.plus),
         ),
         const SizedBox(width: 4),
         IconButton(
           tooltip: 'チャットを閉じる',
           style: headerButton,
           onPressed: ref.read(chatPanelOpenProvider.notifier).close,
-          icon: const Icon(Icons.close_rounded),
+          icon: const Icon(AppIcons.close),
         ),
       ],
     );
@@ -237,7 +238,7 @@ class _SendButton extends StatelessWidget {
               switchInCurve: spring.curve,
               switchOutCurve: spring.curve.flipped,
               transitionBuilder: _iconTransition,
-              child: Icon(running ? Icons.stop_rounded : Icons.arrow_upward_rounded, key: ValueKey(running), color: fg),
+              child: Icon(running ? AppIcons.stop : AppIcons.arrowUp, key: ValueKey(running), color: fg),
             ),
           ),
         ),
@@ -307,7 +308,7 @@ class _ThinkingRowState extends State<_ThinkingRow> {
                   if (canExpand) ...[
                     Text(_expanded ? 'たたむ' : '思考を表示', style: muted),
                     Icon(
-                      _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                      _expanded ? AppIcons.chevronUp : AppIcons.chevronDown,
                       size: 18,
                       color: scheme.onSurfaceVariant,
                     ),
@@ -377,10 +378,10 @@ class _CommandCardState extends State<_CommandCard> {
     final item = widget.item;
     final mono = theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace');
     final (icon, color, label) = switch (item.status) {
-      CommandStatus.running => (Icons.hourglass_top_rounded, scheme.onSurfaceVariant, '実行中'),
-      CommandStatus.success => (Icons.check_circle_rounded, scheme.onSurface, '成功'),
-      CommandStatus.failure => (Icons.error_rounded, scheme.error, '失敗'),
-      CommandStatus.stopped => (Icons.stop_circle_rounded, scheme.onSurfaceVariant, '中止'),
+      CommandStatus.running => (AppIcons.hourglass, scheme.onSurfaceVariant, '実行中'),
+      CommandStatus.success => (AppIcons.checkCircle, scheme.onSurface, '成功'),
+      CommandStatus.failure => (AppIcons.alertCircle, scheme.error, '失敗'),
+      CommandStatus.stopped => (AppIcons.stopCircle, scheme.onSurfaceVariant, '中止'),
     };
     final lines = item.command.split('\n');
     final command = lines.length > 1 ? '${lines.first} …' : lines.first;
@@ -403,7 +404,7 @@ class _CommandCardState extends State<_CommandCard> {
                   ),
                   const SizedBox(width: 8),
                   Text(label, style: theme.textTheme.labelSmall?.copyWith(color: color)),
-                  Icon(_expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+                  Icon(_expanded ? AppIcons.chevronUp : AppIcons.chevronDown, size: 18),
                 ],
               ),
               if (_expanded) ...[

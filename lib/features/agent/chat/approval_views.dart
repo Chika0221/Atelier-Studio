@@ -6,6 +6,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/agent_scope.dart';
+import '../../../app/app_icons.dart';
 import '../../../app/motion.dart';
 import '../../../app/theme.dart';
 import '../../../core/ipc/messages.dart';
@@ -217,7 +218,7 @@ class _ConnectedButtons extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               spacing: 8,
               children: [
-                Icon(Icons.check_rounded, size: 20),
+                Icon(AppIcons.check, size: 20),
                 Flexible(child: Text('適用する', overflow: TextOverflow.ellipsis)),
               ],
             ),
@@ -358,7 +359,7 @@ class ApprovalCard extends StatelessWidget {
               FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
                 onPressed: onExpand,
-                icon: const Icon(Icons.open_in_full_rounded),
+                icon: const Icon(AppIcons.expand),
                 label: const Text('広げて確かめる'),
               )
             else
@@ -606,7 +607,7 @@ class _ChangeRow extends ConsumerWidget {
                     spacing: 12,
                     children: [
                       chip(change.before, 60),
-                      Icon(Icons.arrow_forward_rounded, size: 20, color: scheme.onSurfaceVariant, semanticLabel: 'から'),
+                      Icon(AppIcons.arrowRight, size: 20, color: scheme.onSurfaceVariant, semanticLabel: 'から'),
                       chip(change.after, 96, proposed: true),
                       Expanded(
                         child: Text(
@@ -665,7 +666,7 @@ class _RemainingState extends State<_Remaining> {
         mainAxisSize: MainAxisSize.min,
         spacing: 8,
         children: [
-          Icon(Icons.schedule_rounded, size: 16, color: scheme.onSurface),
+          Icon(AppIcons.clock, size: 16, color: scheme.onSurface),
           Text('期限まで ${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}', style: theme.textTheme.labelMedium),
         ],
       ),
