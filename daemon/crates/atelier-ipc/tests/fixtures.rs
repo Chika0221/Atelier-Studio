@@ -56,6 +56,8 @@ fn responses_round_trip_and_match_request_types() {
         );
 
         match &resp.outcome {
+            // `no_wait` で承認待ちに入った応答は、要求の method に関係なく同じ形（§4.41）
+            Ok(result) if result.get("queued").is_some() => typed_round_trip::<QueuedResult>(result),
             Ok(result) => {
                 let method = methods
                     .get(&resp.id)
@@ -89,6 +91,7 @@ fn responses_round_trip_and_match_request_types() {
                     METHOD_APPROVAL_APPROVE | METHOD_APPROVAL_REJECT => {
                         typed_round_trip::<ApprovalResolved>(result)
                     }
+                    METHOD_APPROVAL_STATUS => typed_round_trip::<ApprovalStatusResult>(result),
                     METHOD_AUDIT_LIST => typed_round_trip::<AuditListResult>(result),
                     METHOD_BUNDLE_EXPORT => typed_round_trip::<BundleExportResult>(result),
                     METHOD_BUNDLE_INSPECT => typed_round_trip::<BundleInspectResult>(result),

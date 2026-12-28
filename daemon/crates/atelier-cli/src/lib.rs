@@ -44,6 +44,8 @@ const EXAMPLES: &str = "\
   atelier undo                       直前の書き込みを戻す
   atelier macro export hello -o m.yaml  マクロを YAML に書き出す
   atelier macro apply m.yaml         保存する（対話的でもデスクトップの承認を待つ）
+  atelier keymap apply km.yaml --no-wait  承認を待たず、承認待ちの ID だけ返す
+  atelier pending status p1          承認待ちの結果を見る
 
 終了コード: 0 成功 / 1 その他 / 2 引数の誤り / 3 デーモンに繋がらない / 4 キーボードが無い /
 5 Vialモード中 / 6 承認が却下された / 7 承認待ちがタイムアウト / 8 安全装置に止められた / 9 競合";
@@ -116,6 +118,9 @@ enum Cmd {
         /// 承認を待つ最大秒数（既定 120）
         #[arg(long)]
         timeout: Option<u32>,
+        /// 承認を待たず、承認待ちの ID だけを返して終わる（結果は `atelier pending status <id>`）
+        #[arg(long)]
+        no_wait: bool,
     },
     /// 変更履歴の一覧
     History {
@@ -173,6 +178,9 @@ enum MacroCmd {
         /// 承認を待つ最大秒数（既定 120）
         #[arg(long)]
         timeout: Option<u32>,
+        /// 承認を待たず、承認待ちの ID だけを返して終わる（結果は `atelier pending status <id>`）
+        #[arg(long)]
+        no_wait: bool,
     },
     /// マクロを削除する（対話的でもデスクトップでの承認を待つ）
     #[command(after_help = "例:\n  atelier macro delete hello")]
@@ -184,6 +192,9 @@ enum MacroCmd {
         /// 承認を待つ最大秒数（既定 120）
         #[arg(long)]
         timeout: Option<u32>,
+        /// 承認を待たず、承認待ちの ID だけを返して終わる（結果は `atelier pending status <id>`）
+        #[arg(long)]
+        no_wait: bool,
     },
     /// 承認済みのマクロを1回実行する（非対話なら毎回デスクトップでの承認を待つ）
     #[command(after_help = "例:\n  atelier macro test hello")]
@@ -195,6 +206,9 @@ enum MacroCmd {
         /// 承認を待つ最大秒数（既定 120。非対話のときだけ）
         #[arg(long)]
         timeout: Option<u32>,
+        /// 承認を待たず、承認待ちの ID だけを返して終わる（結果は `atelier pending status <id>`）
+        #[arg(long)]
+        no_wait: bool,
     },
 }
 
@@ -202,6 +216,9 @@ enum MacroCmd {
 enum PendingCmd {
     /// 承認待ちの一覧
     List,
+    /// `--no-wait` などで入れた承認待ちの結果（pending / approved は 0、却下 6、期限切れ 7、失敗 1）
+    #[command(after_help = "例:\n  atelier pending status p1\n  atelier pending status p1 --json")]
+    Status { id: String },
 }
 
 #[derive(Subcommand)]
@@ -235,6 +252,9 @@ enum KeymapCmd {
         /// 承認を待つ最大秒数（既定 120）
         #[arg(long)]
         timeout: Option<u32>,
+        /// 承認を待たず、承認待ちの ID だけを返して終わる（結果は `atelier pending status <id>`）
+        #[arg(long)]
+        no_wait: bool,
         /// 試し打ち。この秒数（5〜600、省略時 60）のうちに GUI かトレイで［維持］されなければ元に戻す
         #[arg(
             long,
@@ -257,6 +277,9 @@ enum KeymapCmd {
         yes: bool,
         #[arg(long)]
         timeout: Option<u32>,
+        /// 承認を待たず、承認待ちの ID だけを返して終わる（結果は `atelier pending status <id>`）
+        #[arg(long)]
+        no_wait: bool,
     },
 }
 
@@ -340,30 +363,52 @@ pub fn run(
             file,
             yes,
             timeout,
+            no_wait,
             trial,
-        }) => commands::keymap_apply(&mut ctx, file, yes, timeout, trial),
+        }) => commands::keymap_apply(&mut ctx, file, yes, timeout, no_wait, trial),
         Cmd::Keymap(KeymapCmd::Set {
             layer,
             pos,
             keycode,
             yes,
             timeout,
-        }) => commands::keymap_set(&mut ctx, layer, pos, keycode, yes, timeout),
+            no_wait,
+        }) => commands::keymap_set(&mut ctx, layer, pos, keycode, yes, timeout, no_wait),
         Cmd::Macro(MacroCmd::List) => macro_commands::list(&mut ctx),
         Cmd::Macro(MacroCmd::Show { id }) => macro_commands::show(&mut ctx, id),
         Cmd::Macro(MacroCmd::Export { id, output }) => macro_commands::export(&mut ctx, id, output),
         Cmd::Macro(MacroCmd::Diff { file }) => macro_commands::diff(&mut ctx, file),
-        Cmd::Macro(MacroCmd::Apply { file, yes, timeout }) => {
-            macro_commands::apply(&mut ctx, file, yes, timeout)
-        }
-        Cmd::Macro(MacroCmd::Delete { id, yes, timeout }) => {
-            macro_commands::delete(&mut ctx, id, yes, timeout)
-        }
-        Cmd::Macro(MacroCmd::Test { id, yes, timeout }) => macro_commands::test(&mut ctx, id, yes, timeout),
-        Cmd::Undo { yes } => commands::undo_redo(&mut ctx, false, yes, None),
-        Cmd::Redo { yes, timeout } => commands::undo_redo(&mut ctx, true, yes, timeout),
+        Cmd::Macro(MacroCmd::Apply {
+            file,
+            yes,
+            timeout,
+            no_wait,
+        }) => macro_commands::apply(&mut ctx, file, yes, timeout, no_wait),
+        Cmd::Macro(MacroCmd::Delete {
+            id,
+            yes,
+            timeout,
+            no_wait,
+        }) => macro_commands::delete(&mut ctx, id, yes, timeout, no_wait),
+        Cmd::Macro(MacroCmd::Test {
+            id,
+            yes,
+            timeout,
+            no_wait,
+        }) => macro_commands::test(&mut ctx, id, yes, timeout, no_wait),
+        Cmd::Undo { yes } => commands::undo_redo(&mut ctx, false, yes, None, false),
+        Cmd::Redo {
+            yes,
+            timeout,
+            no_wait,
+        } => commands::undo_redo(&mut ctx, true, yes, timeout, no_wait),
         Cmd::History { limit } => commands::history(&mut ctx, limit),
         Cmd::Pending(PendingCmd::List) => commands::pending_list(&mut ctx),
+        // 状態を出したうえで、状態に応じた終了コードを返す
+        Cmd::Pending(PendingCmd::Status { id }) => match commands::pending_status(&mut ctx, id) {
+            Ok(code) => return code,
+            Err(e) => Err(e),
+        },
     };
     match result {
         Ok(()) => exit::OK,

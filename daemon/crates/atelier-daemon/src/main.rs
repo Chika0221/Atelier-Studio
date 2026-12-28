@@ -1,6 +1,7 @@
 //! Atelier 常駐デーモン。
 //!
 //! 起動すると:
+//! 0. 設定ディレクトリのロックを取る。別のデーモンが動いていれば何もせず終わる（[`single_instance`]）
 //! 1. `127.0.0.1` の空きポートで listen し、ポート・トークン・PID を `daemon.json` に書く（ipc.md §1.1）
 //! 2. IPC スレッドを起動する（GUI からの接続を待つ）
 //! 3. トレイのスレッドを起動する（[`tray`]）
@@ -28,6 +29,7 @@ mod keymap_service;
 mod macros;
 mod notify;
 mod platform;
+mod single_instance;
 mod tray;
 mod trial;
 mod virtual_keyboard;
@@ -63,6 +65,14 @@ fn run() -> Result<(), String> {
     // 値がおかしいときは、接続ファイルを書く前に起動をやめる
     let use_virtual = virtual_keyboard::is_enabled(std::env::var_os(virtual_keyboard::ENV_VAR).as_deref())?;
     let dir = config_dir().ok_or("設定ディレクトリが分かりません")?;
+    // listen・接続ファイル・HID より前にロックを取る。`_lock` はこの関数の終わり（＝終了）まで持つ
+    let Some(_lock) =
+        single_instance::acquire(&dir).map_err(|e| format!("ロックファイルを使えません: {e}"))?
+    else {
+        // 正常終了にする（systemd の Restart=on-failure で起動を繰り返さないように）
+        log::info!("デーモンはすでに動いているので終了します（{}）", dir.display());
+        return Ok(());
+    };
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("listen できません: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let token = generate_token().map_err(|e| format!("トークンを作れません: {e}"))?;

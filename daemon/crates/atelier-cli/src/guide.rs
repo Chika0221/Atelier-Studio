@@ -43,6 +43,24 @@ atelier keymap apply km.yaml --trial 120    # 秒数は 5〜600
 - 試し打ち中は、ほかの書き込み（`apply`・`set`・`redo`）はできません（終了コード 9、`TRIAL_ACTIVE`）。すぐ戻すなら `atelier undo`。
 - 実行したら「試し打ち中なので、残すなら［維持］を押してください」とユーザーに伝えてください。
 
+## 承認を待たない（`--no-wait`）
+
+```bash
+atelier keymap apply km.yaml --no-wait      # 承認待ちの ID だけ返して、終了コード 0 で終わる
+atelier pending status p1                   # 後で結果を見る
+```
+
+- `keymap apply` / `keymap set` / `redo` / `macro apply` / `macro delete` / `macro test` に付けられます。
+- **終了コード 0 でも、まだ何も反映していません。** `--json` では `"queued":true,"applied":false` と `approval_id` が返ります。
+  承認が要らないとき（変更が無いなど）は、`--no-wait` が無いときと同じ結果になります。
+- 期限（`--timeout`、既定 120 秒、最大 600 秒）は同じです。期限内にユーザーが承認しなければ何も反映しません。
+- `pending status` の `state` は `pending` / `approved`（終了コード 0）、`rejected`（6）、`expired`（7）、`failed`（1）。
+  このコマンドは状態を読めていれば `"ok":true` です。`state` を見てください。
+- `macro test` は、承認された時点で `approved` になります。実行に失敗すると後から `failed` に変わります。
+- `--trial` と一緒に使うと、承認された時点で試し打ちが始まります。
+- 結果はデーモンのメモリに直近 50 件だけです。デーモンを再起動すると消え、ID は `p1` から振り直されます。
+- **承認は CLI からはできません。** ユーザーにデスクトップで承認してもらってください。
+
 ## Vialモード
 
 ```bash

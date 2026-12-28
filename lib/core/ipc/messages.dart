@@ -565,6 +565,7 @@ class ApplyParams {
     this.command,
     this.waitSecs,
     this.trialSecs,
+    this.noWait = false,
   });
   final List<ApplyChange> changes;
 
@@ -580,6 +581,9 @@ class ApplyParams {
   /// 試し打ちにする秒数（CLI 用。§4.38）。
   final int? trialSecs;
 
+  /// 承認を待たずに ID だけ返してもらう（CLI 用。§4.41）。
+  final bool noWait;
+
   factory ApplyParams.fromJson(Map<String, Object?> j) => ApplyParams(
     changes: [for (final c in j['changes'] as List) ApplyChange.fromJson(_map(c))],
     historyGoto: j['history_goto'] as int?,
@@ -588,6 +592,7 @@ class ApplyParams {
     command: j['command'] as String?,
     waitSecs: j['wait_secs'] as int?,
     trialSecs: j['trial_secs'] as int?,
+    noWait: j['no_wait'] as bool? ?? false,
   );
   Map<String, Object?> toJson() => {
     'changes': [for (final c in changes) c.toJson()],
@@ -597,6 +602,7 @@ class ApplyParams {
     if (command != null) 'command': command,
     if (waitSecs != null) 'wait_secs': waitSecs,
     if (trialSecs != null) 'trial_secs': trialSecs,
+    if (noWait) 'no_wait': noWait,
   };
 }
 
@@ -2035,6 +2041,43 @@ class ApprovalResolved {
   Map<String, Object?> toJson() => {'id': id, 'outcome': outcome, if (message != null) 'message': message};
 }
 
+/// §4.41 `no_wait` の要求が承認待ちに入ったときの result（まだ何も書いていない。GUI は使わない）。
+class QueuedResult {
+  const QueuedResult({required this.approvalId, required this.expiresInSecs});
+  final String approvalId;
+  final int expiresInSecs;
+  factory QueuedResult.fromJson(Map<String, Object?> j) {
+    final q = _map(j['queued']);
+    return QueuedResult(approvalId: q['approval_id'] as String, expiresInSecs: q['expires_in_secs'] as int);
+  }
+  Map<String, Object?> toJson() => {
+    'queued': {'approval_id': approvalId, 'expires_in_secs': expiresInSecs},
+  };
+}
+
+/// §4.42 `approval.status` の result（GUI は使わない）。`state` は `pending` か [ApprovalOutcome] の値。
+class ApprovalStatusResult {
+  const ApprovalStatusResult({required this.id, required this.state, this.message, this.expiresInSecs});
+  final String id;
+  final String state;
+  final String? message;
+
+  /// `pending` のときだけ。
+  final int? expiresInSecs;
+  factory ApprovalStatusResult.fromJson(Map<String, Object?> j) => ApprovalStatusResult(
+    id: j['id'] as String,
+    state: j['state'] as String,
+    message: j['message'] as String?,
+    expiresInSecs: j['expires_in_secs'] as int?,
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'state': state,
+    if (message != null) 'message': message,
+    if (expiresInSecs != null) 'expires_in_secs': expiresInSecs,
+  };
+}
+
 /// §4.26 `history.undo_now` / `history.redo_now` の result。
 class HistoryWriteResult {
   const HistoryWriteResult({required this.cursor, required this.changes, this.approvalId});
@@ -2360,6 +2403,7 @@ abstract final class IpcMethods {
   static const approvalList = 'approval.list';
   static const approvalApprove = 'approval.approve';
   static const approvalReject = 'approval.reject';
+  static const approvalStatus = 'approval.status';
   static const auditList = 'audit.list';
   static const bundleExport = 'bundle.export';
   static const bundleInspect = 'bundle.inspect';

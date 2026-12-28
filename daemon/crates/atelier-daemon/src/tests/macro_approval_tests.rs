@@ -519,3 +519,66 @@ fn audit_log_and_notifications_have_no_contents() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// no_wait（ipc.md §4.41・§4.42）
+// ---------------------------------------------------------------------------
+
+impl Env {
+    fn queue(&mut self, method: &str, params: Value) -> (String, Receiver<String>, Connection) {
+        let (conn, rx) = Connection::pair();
+        self.send_on(conn.clone(), method, params, Caller::cli_agent());
+        let id = outcome(&rx).unwrap()["queued"]["approval_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (id, rx, conn)
+    }
+
+    fn approve_queued(&mut self, id: &str) {
+        let digest = self
+            .pending()
+            .into_iter()
+            .find(|p| p.id == id)
+            .and_then(|p| p.macro_review)
+            .unwrap()
+            .digest;
+        self.gui("approval.approve_macro", json!({"id": id, "digest": digest}))
+            .unwrap();
+    }
+
+    fn state_of(&mut self, id: &str) -> Value {
+        self.call("approval.status", json!({"id": id}), Caller::cli_agent())
+            .unwrap()
+    }
+}
+
+#[test]
+fn no_wait_macro_save_and_test_run_after_the_caller_is_gone() {
+    let mut env = Env::new();
+    let plan = env.plan(
+        json!({"op": "create", "macro": definition("m")}),
+        Caller::cli_agent(),
+    );
+    let (id, rx, conn) = env.queue("macro.request_apply", json!({"plan_id": plan, "no_wait": true}));
+    conn.close();
+    env.app.drop_dead_approvals();
+    env.approve_queued(&id);
+    assert_eq!(env.state_of(&id), json!({"id": id, "state": "approved"}));
+    assert!(rx.try_recv().is_err(), "二重に応答しない");
+    env.gui("macro.get", json!({"id": "m"})).unwrap();
+
+    let (id, rx, conn) = env.queue("macro.request_test", json!({"id": "m", "no_wait": true}));
+    conn.close();
+    env.app.drop_dead_approvals();
+    env.approve_queued(&id);
+    let started = Instant::now();
+    while env.fake.state().calls.is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(5), "実行されるはず");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(env.state_of(&id)["state"], "approved");
+    assert!(rx.try_recv().is_err());
+    let status = env.state_of(&id).to_string();
+    assert!(!status.contains("SECRET"), "{status}");
+}

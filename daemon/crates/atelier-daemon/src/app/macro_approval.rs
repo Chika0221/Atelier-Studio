@@ -7,14 +7,15 @@
 use std::time::{Duration, Instant};
 
 use atelier_ipc::message::{
-    ApprovalOutcome, ApproveMacroParams, AuditApproval, AuditEntry, AuditResult, Caller, ClientKind,
-    ErrorBody, ErrorCode, Event, MacroReview, MacroReviewKind, PendingDto, Response,
+    ApprovalOutcome, ApprovalResolved, ApproveMacroParams, AuditApproval, AuditEntry, AuditResult, Caller,
+    ClientKind, ErrorBody, ErrorCode, Event, MacroReview, MacroReviewKind, PendingDto, Response,
 };
 use atelier_ipc::server::Connection;
 use serde_json::Value;
 
 use super::App;
-use crate::approval::{ApprovalQueue, Pending, PendingKind};
+use super::agent::{code_str, waiter_or_queued};
+use crate::approval::{ApprovalQueue, Pending, PendingKind, Waiter};
 use crate::audit::AuditLog;
 use crate::history::rfc3339_utc;
 use crate::macros::exec::Reply;
@@ -81,11 +82,12 @@ fn append_audit(
 }
 
 impl App {
-    /// `macro.request_apply`。承認待ちに入れたら `None`（応答は後で返す）。
+    /// `macro.request_apply`。承認待ちに入れたら `None`（応答は後で返す。`no_wait` なら ID を `Some` で返す）。
     pub(super) fn enqueue_macro_apply(
         &mut self,
         plan_id: &str,
         wait_secs: Option<u32>,
+        no_wait: bool,
         caller: Caller,
         conn: Connection,
         req_id: u64,
@@ -96,8 +98,7 @@ impl App {
         };
         match prepared {
             Ok((ticket, review)) => {
-                self.push_macro_pending(ticket, review, wait_secs, caller, conn, req_id);
-                None
+                self.push_macro_pending(ticket, review, wait_secs, no_wait, caller, conn, req_id)
             }
             Err(e) => Some(Err(e)),
         }
@@ -108,6 +109,7 @@ impl App {
         &mut self,
         id: &str,
         wait_secs: Option<u32>,
+        no_wait: bool,
         caller: Caller,
         conn: Connection,
         req_id: u64,
@@ -118,22 +120,23 @@ impl App {
         };
         match prepared {
             Ok((ticket, review)) => {
-                self.push_macro_pending(ticket, review, wait_secs, caller, conn, req_id);
-                None
+                self.push_macro_pending(ticket, review, wait_secs, no_wait, caller, conn, req_id)
             }
             Err(e) => Some(Err(e)),
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn push_macro_pending(
         &mut self,
         ticket: MacroTicket,
         review: MacroReview,
         wait_secs: Option<u32>,
+        no_wait: bool,
         caller: Caller,
         conn: Connection,
         req_id: u64,
-    ) {
+    ) -> Option<Result<Value, ErrorBody>> {
         let wait: Duration = ApprovalQueue::wait_for(wait_secs);
         let who = if caller.is_agentic() { "AI" } else { "CLI" };
         let verb = match review.kind {
@@ -174,14 +177,15 @@ impl App {
                 wait.as_secs()
             ),
         );
+        let (waiter, reply) = waiter_or_queued(no_wait, &dto, conn, req_id);
         self.approvals.push(Pending {
             dto,
             kind: PendingKind::Macro(ticket),
             caller,
-            conn,
-            req_id,
+            waiter,
             expires: Instant::now() + wait,
         });
+        reply
     }
 
     /// `approval.approve_macro`。GUI だけ。表示した内容と今の内容が同じときだけ実行する。
@@ -219,7 +223,13 @@ impl App {
         }
         // `take` で queue から抜き、中身（所有権）をここに移す。同じ承認を2回実行できない
         let p = self.approvals.take(&id).ok_or_else(not_found)?;
+        let finish = |app: &mut App, outcome: ApprovalOutcome, message: Option<String>| {
+            let r = app.finish_approval(&id, outcome, message);
+            serde_json::to_value(&r).map_err(|e| ErrorBody::new(ErrorCode::Internal, e.to_string()))
+        };
+        let gone = p.caller_gone();
         let (PendingKind::Macro(ticket), Some(review)) = (p.kind, p.dto.macro_review) else {
+            finish(self, ApprovalOutcome::Failed, None)?;
             return Err(ErrorBody::new(
                 ErrorCode::Internal,
                 "承認待ちの中身が壊れています",
@@ -227,12 +237,16 @@ impl App {
         };
         let command = p.dto.command;
         let summary = p.dto.summary;
-        let finish = |app: &mut App, outcome: ApprovalOutcome, message: Option<String>| {
-            let r = Self::resolved(&id, outcome, message);
-            app.broadcaster.send(&Event::ApprovalResolved(r.clone()));
-            serde_json::to_value(&r).map_err(|e| ErrorBody::new(ErrorCode::Internal, e.to_string()))
+        let waiter = p.waiter;
+        let respond = |outcome: Result<Value, ErrorBody>| {
+            if let Some(w) = &waiter {
+                w.conn.respond(Response {
+                    id: w.req_id,
+                    outcome,
+                });
+            }
         };
-        if !p.conn.is_alive() {
+        if gone {
             return finish(
                 self,
                 ApprovalOutcome::Failed,
@@ -264,56 +278,65 @@ impl App {
                 if let Some(log) = &self.audit {
                     append_audit(log, p.caller, &command, &summary, Some(id.clone()), None);
                 }
-                p.conn.respond(Response {
-                    id: p.req_id,
-                    outcome: Ok(value),
-                });
+                respond(Ok(value));
                 finish(self, ApprovalOutcome::Approved, None)
             }
             Ok(None) => {
-                let reply = self.test_reply(
-                    p.caller,
-                    command,
-                    summary,
-                    Some(id.clone()),
-                    p.conn.clone(),
-                    p.req_id,
-                );
+                let conn = waiter.as_ref().map(|w| w.conn.clone());
+                let reply = self.test_reply(p.caller, command, summary, Some(id.clone()), waiter);
+                // 実行がすぐ失敗しても `failed` に直せるように、先に `approved` を記録する
+                let resolved = finish(self, ApprovalOutcome::Approved, None);
                 match self.macros.as_ref() {
-                    Some(m) => m.run_approved(&review, p.conn, reply),
+                    Some(m) => m.run_approved(&review, conn, reply),
                     None => reply(Err(unavailable())),
                 }
-                finish(self, ApprovalOutcome::Approved, None)
+                resolved
             }
             Err(e) => {
                 if let Some(log) = &self.audit {
                     append_audit(log, p.caller, &command, &summary, Some(id.clone()), Some(e.code));
                 }
                 let message = e.message.clone();
-                p.conn.respond(Response::err(p.req_id, e));
+                respond(Err(e));
                 finish(self, ApprovalOutcome::Failed, Some(message))
             }
         }
     }
 
-    /// 実行が終わったら監査ログに残して、待っている接続に応答するクロージャ。
+    /// 実行が終わったら監査ログに残して、待っている接続があれば応答するクロージャ。
     fn test_reply(
         &self,
         caller: Caller,
         command: String,
         summary: String,
         approval_id: Option<String>,
-        conn: Connection,
-        req_id: u64,
+        waiter: Option<Waiter>,
     ) -> Reply {
         // 実行スレッドで呼ばれるので、`App` を借りずにログの写し（パスだけ）を持たせる
         let log = self.audit.clone();
+        let resolved_log = self.resolved_log.clone();
         Box::new(move |outcome| {
+            // 承認した後で実行に失敗したら `failed` に直す。出力が混ざらないようにコードだけを残す
+            if let (Some(id), Err(e)) = (&approval_id, &outcome) {
+                resolved_log.amend(ApprovalResolved {
+                    id: id.clone(),
+                    outcome: ApprovalOutcome::Failed,
+                    message: Some(format!(
+                        "承認されましたが、実行に失敗しました（{}）",
+                        code_str(e.code)
+                    )),
+                });
+            }
             if let Some(log) = &log {
                 let error = outcome.as_ref().err().map(|e| e.code);
                 append_audit(log, caller, &command, &summary, approval_id, error);
             }
-            conn.respond(Response { id: req_id, outcome });
+            if let Some(w) = &waiter {
+                w.conn.respond(Response {
+                    id: w.req_id,
+                    outcome,
+                });
+            }
         })
     }
 
@@ -322,7 +345,11 @@ impl App {
         debug_assert!(caller.kind == ClientKind::Cli && !caller.is_agentic());
         let command = format!("macro test {id}");
         let summary = format!("マクロ {id} を実行");
-        let reply = self.test_reply(caller, command, summary, None, conn.clone(), req_id);
+        let waiter = Waiter {
+            conn: conn.clone(),
+            req_id,
+        };
+        let reply = self.test_reply(caller, command, summary, None, Some(waiter));
         match &self.macros {
             Some(m) => m.run_for_cli(id, conn, reply),
             None => reply(Err(unavailable())),

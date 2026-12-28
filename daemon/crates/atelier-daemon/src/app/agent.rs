@@ -11,17 +11,18 @@
 use std::time::{Duration, Instant};
 
 use atelier_ipc::message::{
-    ApplyChange, ApplyParams, ApplyResult, ApprovalOutcome, ApprovalResolved, AuditApproval, AuditEntry,
-    AuditResult, Caller, ClientKind, ErrorBody, ErrorCode, Event, FindingDto, GuardReport, GuardrailData,
-    HistoryMoveResult, HistorySource, HistoryWriteResult, KeyChanged, KeyDiff, KeymapState, PendingDto,
-    Request, Response, SetKeyResult,
+    ApplyChange, ApplyParams, ApplyResult, ApprovalOutcome, ApprovalResolved, ApprovalState,
+    ApprovalStatusResult, AuditApproval, AuditEntry, AuditResult, Caller, ClientKind, CommandParams,
+    ErrorBody, ErrorCode, Event, FindingDto, GuardReport, GuardrailData, HistoryMoveResult, HistorySource,
+    HistoryWriteResult, KeyChanged, KeyDiff, KeymapState, PendingDto, Queued, QueuedResult, Request,
+    Response, SetKeyResult,
 };
 use atelier_ipc::server::{Connection, Incoming};
 use serde_json::{Value, json};
 
 use super::App;
 use super::trial::RevertCause;
-use crate::approval::{ApprovalQueue, Pending, PendingKind};
+use crate::approval::{ApprovalQueue, Pending, PendingKind, Waiter};
 use crate::history::{Move, rfc3339_utc, summarize};
 use crate::keymap_service;
 use crate::macros::store::now_unix;
@@ -35,6 +36,27 @@ struct Plan {
 
 fn to_value<T: serde::Serialize>(v: &T) -> Result<Value, ErrorBody> {
     serde_json::to_value(v).map_err(|e| ErrorBody::new(ErrorCode::Internal, e.to_string()))
+}
+
+/// 承認待ちに入れた後の扱い。`no_wait` なら接続を手放して ID を返す（`Some`）。そうでなければ
+/// 接続を持ったまま応答を保留する（`None`）。
+pub(super) fn waiter_or_queued(
+    no_wait: bool,
+    dto: &PendingDto,
+    conn: Connection,
+    req_id: u64,
+) -> (Option<Waiter>, Option<Result<Value, ErrorBody>>) {
+    if no_wait {
+        let queued = QueuedResult {
+            queued: Queued {
+                approval_id: dto.id.clone(),
+                expires_in_secs: dto.expires_in_secs,
+            },
+        };
+        (None, Some(to_value(&queued)))
+    } else {
+        (Some(Waiter { conn, req_id }), None)
+    }
 }
 
 fn diff_of(r: &SetKeyResult) -> KeyDiff {
@@ -131,13 +153,15 @@ impl App {
             }
             Request::MacroRequestApply(p) => {
                 if let Some(outcome) =
-                    self.enqueue_macro_apply(&p.plan_id, p.wait_secs, caller, conn.clone(), id)
+                    self.enqueue_macro_apply(&p.plan_id, p.wait_secs, p.no_wait, caller, conn.clone(), id)
                 {
                     conn.respond(Response { id, outcome });
                 }
             }
             Request::MacroRequestTest(p) => {
-                if let Some(outcome) = self.enqueue_macro_test(&p.id, p.wait_secs, caller, conn.clone(), id) {
+                if let Some(outcome) =
+                    self.enqueue_macro_test(&p.id, p.wait_secs, p.no_wait, caller, conn.clone(), id)
+                {
                     conn.respond(Response { id, outcome });
                 }
             }
@@ -152,7 +176,7 @@ impl App {
                 }
             }
             Request::HistoryRedoNow(p) if caller.is_agentic() => {
-                if let Some(outcome) = self.enqueue_redo(p.command, p.wait_secs, caller, conn.clone(), id) {
+                if let Some(outcome) = self.enqueue_redo(p, caller, conn.clone(), id) {
                     conn.respond(Response { id, outcome });
                 }
             }
@@ -343,8 +367,8 @@ impl App {
         }
     }
 
-    /// 非対話の `keymap.apply` を承認待ちに入れる。その場で答えるもの（拒否・変更なし・エラー）は `Some`、
-    /// 待たせるものは `None`。
+    /// 非対話の `keymap.apply` を承認待ちに入れる。その場で答えるもの（拒否・変更なし・エラー・`no_wait`）は
+    /// `Some`、待たせるものは `None`。
     fn enqueue_apply(
         &mut self,
         p: ApplyParams,
@@ -391,6 +415,7 @@ impl App {
         if let Some(secs) = p.trial_secs {
             summary.push_str(&format!("（{secs} 秒の試し打ち）"));
         }
+        let no_wait = p.no_wait;
         self.push_pending(
             PendingKind::Apply(p.clone()),
             "keymap.apply",
@@ -400,22 +425,26 @@ impl App {
             diffs,
             guard.findings,
             ApprovalQueue::wait_for(p.wait_secs),
+            no_wait,
             caller,
             conn,
             req_id,
-        );
-        None
+        )
     }
 
     /// 非対話の `history.redo_now` を承認待ちに入れる。
     fn enqueue_redo(
         &mut self,
-        command: Option<String>,
-        wait_secs: Option<u32>,
+        params: CommandParams,
         caller: Caller,
         conn: Connection,
         req_id: u64,
     ) -> Option<Result<Value, ErrorBody>> {
+        let CommandParams {
+            command,
+            wait_secs,
+            no_wait,
+        } = params;
         let command = command.unwrap_or_else(|| "history.redo_now".into());
         if let Err(e) = self.check_trial_free() {
             return Some(Err(e));
@@ -438,11 +467,11 @@ impl App {
             diffs,
             Vec::new(),
             ApprovalQueue::wait_for(wait_secs),
+            no_wait,
             caller,
             conn,
             req_id,
-        );
-        None
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -456,10 +485,11 @@ impl App {
         diffs: Vec<KeyDiff>,
         findings: Vec<FindingDto>,
         wait: Duration,
+        no_wait: bool,
         caller: Caller,
         conn: Connection,
         req_id: u64,
-    ) {
+    ) -> Option<Result<Value, ErrorBody>> {
         let id = self.approvals.next_id();
         let now_i = Instant::now();
         let dto = PendingDto {
@@ -486,14 +516,15 @@ impl App {
                 wait.as_secs()
             ),
         );
+        let (waiter, reply) = waiter_or_queued(no_wait, &dto, conn, req_id);
         self.approvals.push(Pending {
             dto,
             kind,
             caller,
-            conn,
-            req_id,
+            waiter,
             expires: now_i + wait,
         });
+        reply
     }
 
     // -----------------------------------------------------------------------
@@ -511,12 +542,51 @@ impl App {
         }
     }
 
-    pub(super) fn resolved(id: &str, outcome: ApprovalOutcome, message: Option<String>) -> ApprovalResolved {
-        ApprovalResolved {
+    /// 承認待ちの結末を記録して全接続に知らせる。承認待ちを片付ける経路は必ずここを通る
+    /// （`approval.status` の記録漏れを防ぐ）。
+    pub(super) fn finish_approval(
+        &mut self,
+        id: &str,
+        outcome: ApprovalOutcome,
+        message: Option<String>,
+    ) -> ApprovalResolved {
+        let r = ApprovalResolved {
             id: id.to_owned(),
             outcome,
             message,
+        };
+        self.resolved_log.record(r.clone());
+        self.broadcaster.send(&Event::ApprovalResolved(r.clone()));
+        r
+    }
+
+    /// `approval.status`。読むだけなので呼び出し元は問わない。
+    pub(super) fn approval_status(&mut self, id: &str) -> Result<Value, ErrorBody> {
+        // 期限を過ぎていたら `expired` にしてから答える
+        let now_i = Instant::now();
+        self.expire_approvals(now_i);
+        if let Some(secs) = self.approvals.remaining_secs(id, now_i) {
+            return to_value(&ApprovalStatusResult {
+                id: id.to_owned(),
+                state: ApprovalState::Pending,
+                message: None,
+                expires_in_secs: Some(secs),
+            });
         }
+        let Some(r) = self.resolved_log.get(id) else {
+            return Err(ErrorBody::new(
+                ErrorCode::NotFound,
+                format!(
+                    "承認待ち {id} の記録はありません（ID の誤り、デーモンの再起動、または古くて捨てられた）"
+                ),
+            ));
+        };
+        to_value(&ApprovalStatusResult {
+            id: r.id,
+            state: r.outcome.into(),
+            message: r.message,
+            expires_in_secs: None,
+        })
     }
 
     /// 承認する。待っていた CLI へ書き込みの結果を返し、GUI にも結末を返す。
@@ -535,16 +605,15 @@ impl App {
                 format!("承認待ち {id} はありません（期限切れか、処理済みかもしれません）"),
             ));
         };
-        if !p.conn.is_alive() {
-            let r = Self::resolved(
+        if p.caller_gone() {
+            let r = self.finish_approval(
                 id,
                 ApprovalOutcome::Failed,
                 Some("呼び出し元の CLI が切れていたので書きませんでした".into()),
             );
-            self.broadcaster.send(&Event::ApprovalResolved(r.clone()));
             return to_value(&r);
         }
-        let outcome = match p.kind {
+        let outcome = match p.kind.clone() {
             PendingKind::Apply(params) => self.keymap_apply(params, p.caller, Some(id.to_owned())),
             PendingKind::Redo => self.history_write(
                 Move::Redo,
@@ -558,12 +627,8 @@ impl App {
             Ok(_) => (ApprovalOutcome::Approved, None),
             Err(e) => (ApprovalOutcome::Failed, Some(e.message.clone())),
         };
-        p.conn.respond(Response {
-            id: p.req_id,
-            outcome,
-        });
-        let r = Self::resolved(id, oc, message);
-        self.broadcaster.send(&Event::ApprovalResolved(r.clone()));
+        p.respond(outcome);
+        let r = self.finish_approval(id, oc, message);
         to_value(&r)
     }
 
@@ -582,15 +647,11 @@ impl App {
             AuditApproval::Rejected,
             "approval_rejected",
         );
-        p.conn.respond(Response::err(
-            p.req_id,
-            ErrorBody::new(
-                ErrorCode::ApprovalRejected,
-                "ユーザーが却下しました。何も書いていません。勝手にやり直さず、理由をユーザーに確認してください",
-            ),
-        ));
-        let r = Self::resolved(id, ApprovalOutcome::Rejected, None);
-        self.broadcaster.send(&Event::ApprovalResolved(r.clone()));
+        p.respond(Err(ErrorBody::new(
+            ErrorCode::ApprovalRejected,
+            "ユーザーが却下しました。何も書いていません。勝手にやり直さず、理由をユーザーに確認してください",
+        )));
+        let r = self.finish_approval(id, ApprovalOutcome::Rejected, None);
         to_value(&r)
     }
 
@@ -603,29 +664,22 @@ impl App {
                 AuditApproval::Expired,
                 "approval_timeout",
             );
-            p.conn.respond(Response::err(
-                p.req_id,
-                ErrorBody::new(
-                    ErrorCode::ApprovalTimeout,
-                    "承認が期限内に行われませんでした。何も書いていません",
-                ),
-            ));
-            self.broadcaster.send(&Event::ApprovalResolved(Self::resolved(
-                &p.dto.id,
-                ApprovalOutcome::Expired,
-                None,
+            p.respond(Err(ErrorBody::new(
+                ErrorCode::ApprovalTimeout,
+                "承認が期限内に行われませんでした。何も書いていません",
             )));
+            self.finish_approval(&p.dto.id, ApprovalOutcome::Expired, None);
         }
     }
 
     /// 待っていた CLI が切れた承認待ちを片付ける（Ctrl+C などで消えたもの）。
     pub fn drop_dead_approvals(&mut self) {
         for p in self.approvals.take_dead() {
-            self.broadcaster.send(&Event::ApprovalResolved(Self::resolved(
+            self.finish_approval(
                 &p.dto.id,
                 ApprovalOutcome::Failed,
                 Some("呼び出し元の CLI が切れました".into()),
-            )));
+            );
         }
     }
 

@@ -77,6 +77,11 @@ void main() {
       }
 
       final result = (resp.result as Map).cast<String, Object?>();
+      // `no_wait` で承認待ちに入った応答は、要求の method に関係なく同じ形（§4.41）
+      if (result.containsKey('queued')) {
+        expect(_deepEq(_reencode(QueuedResult.fromJson(result).toJson()), result), isTrue, reason: '$line');
+        continue;
+      }
       final typed = switch (methodById[resp.id]) {
         IpcMethods.hello => HelloResult.fromJson(result).toJson(),
         IpcMethods.diagnosticsGet => Diagnostics.fromJson(result).toJson(),
@@ -102,6 +107,7 @@ void main() {
         IpcMethods.historyUndoNow || IpcMethods.historyRedoNow => HistoryWriteResult.fromJson(result).toJson(),
         IpcMethods.approvalList => ApprovalListResult.fromJson(result).toJson(),
         IpcMethods.approvalApprove || IpcMethods.approvalReject => ApprovalResolved.fromJson(result).toJson(),
+        IpcMethods.approvalStatus => ApprovalStatusResult.fromJson(result).toJson(),
         IpcMethods.auditList => AuditListResult.fromJson(result).toJson(),
         IpcMethods.bundleExport => BundleExportResult.fromJson(result).toJson(),
         IpcMethods.bundleInspect => BundleInspectResult.fromJson(result).toJson(),

@@ -9,9 +9,10 @@ use std::path::PathBuf;
 use atelier_core::keycode::KeycodeVersion;
 use atelier_core::keycode_names::{format_keycode, parse_keycode};
 use atelier_ipc::message::{
-    ApplyChange, ApplyParams, ApplyResult, ApprovalListResult, AuditListParams, AuditListResult,
-    CommandParams, Event, FindingDto, GuardReport, HistoryListResult, HistoryMoveResult, HistoryWriteResult,
-    KeyboardStatus, KeymapResult, Request, TrialGetResult, TrialStatus, VialMode,
+    ApplyChange, ApplyParams, ApplyResult, ApprovalIdParams, ApprovalListResult, ApprovalState,
+    ApprovalStatusResult, AuditListParams, AuditListResult, CommandParams, Event, FindingDto, GuardReport,
+    HistoryListResult, HistoryMoveResult, HistoryWriteResult, KeyboardStatus, KeymapResult, QueuedResult,
+    Request, TrialGetResult, TrialStatus, VialMode,
 };
 use serde_json::{Value, json};
 
@@ -283,6 +284,89 @@ pub fn guide(ctx: &mut Ctx) -> CmdResult {
         let _ = write!(ctx.out, "{}", crate::guide::GUIDE);
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// --no-wait と pending status
+// ---------------------------------------------------------------------------
+
+/// `--no-wait` を使う前に、デーモンが対応しているかを確かめる。古いデーモンは `no_wait` を無視して
+/// 承認まで応答を返さないので、`approval.status` が通ること（知らない ID は `not_found`）で判別する。
+pub(crate) fn ensure_no_wait(c: &mut Client) -> Result<(), CliError> {
+    let probe = Request::ApprovalStatus(ApprovalIdParams { id: "p0".into() });
+    match c.call(&probe, &mut |_| {}) {
+        Err(e) if e.code != "NOT_FOUND" => Err(CliError::new(
+            "ERROR",
+            exit::OTHER,
+            format!("--no-wait を使えないので、何も頼んでいません: {}", e.message),
+            "デーモンを更新してください",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// `no_wait` の要求が承認待ちに入っていたら、その案内を出して `true`。
+pub(crate) fn emit_queued(ctx: &mut Ctx, name: &str, value: &Value, not_yet: &str) -> Result<bool, CliError> {
+    if value.get("queued").is_none() {
+        return Ok(false);
+    }
+    let q = to_typed::<QueuedResult>(value.clone())?.queued;
+    ctx.emit(
+        name,
+        json!({
+            "queued": true,
+            "applied": false,
+            "state": "pending",
+            "approval_id": q.approval_id,
+            "expires_in_secs": q.expires_in_secs,
+        }),
+        &format!(
+            "承認待ちに入れました（ID {id}、期限 {secs} 秒）。{not_yet}。\n結果は `atelier pending status {id}` で確かめてください",
+            id = q.approval_id,
+            secs = q.expires_in_secs
+        ),
+    );
+    Ok(true)
+}
+
+/// `pending status`。見られたら状態を出して、状態に応じた終了コードを返す。
+pub fn pending_status(ctx: &mut Ctx, id: String) -> Result<i32, CliError> {
+    let mut c = ctx.connect()?;
+    let req = Request::ApprovalStatus(ApprovalIdParams { id });
+    let r: ApprovalStatusResult = call(&mut c, req).map_err(|mut e| {
+        if e.code == "NOT_FOUND" {
+            e.hint = "ID を確かめてください。結果はデーモンのメモリに直近 50 件だけで、再起動すると消えます（`atelier log` でも確かめられます）".into();
+        }
+        e
+    })?;
+    let (mut human, code) = match r.state {
+        ApprovalState::Pending => (
+            format!(
+                "{}: 承認待ちです（残り {} 秒）。まだ反映していません",
+                r.id,
+                r.expires_in_secs.unwrap_or(0)
+            ),
+            exit::OK,
+        ),
+        ApprovalState::Approved => (format!("{}: 承認されました", r.id), exit::OK),
+        ApprovalState::Rejected => (
+            format!(
+                "{}: 却下されました。勝手にやり直さず、理由をユーザーに確認してください",
+                r.id
+            ),
+            exit::REJECTED,
+        ),
+        ApprovalState::Expired => (
+            format!("{}: 期限が切れました。何も反映していません", r.id),
+            exit::TIMEOUT,
+        ),
+        ApprovalState::Failed => (format!("{}: 失敗しました", r.id), exit::OTHER),
+    };
+    if let Some(m) = &r.message {
+        human.push_str(&format!("\n{m}"));
+    }
+    ctx.emit("pending status", json!(r), &human);
+    Ok(code)
 }
 
 // ---------------------------------------------------------------------------
@@ -565,6 +649,7 @@ struct WriteArgs {
     command: String,
     yes: bool,
     timeout: Option<u32>,
+    no_wait: bool,
     /// 試し打ちの秒数。
     trial: Option<u32>,
     name: &'static str,
@@ -578,6 +663,7 @@ fn write_changes(ctx: &mut Ctx, c: &mut Client, km: &KeymapResult, args: WriteAr
         command,
         yes,
         timeout,
+        no_wait,
         trial,
         name,
     } = args;
@@ -638,7 +724,11 @@ fn write_changes(ctx: &mut Ctx, c: &mut Client, km: &KeymapResult, args: WriteAr
         confirm(ctx, "書き込みますか？", false)?;
     }
     let wait = timeout.unwrap_or(120);
-    if agentic {
+    // 対話的な CLI は承認が要らないので、`--no-wait` があってもその場で書く
+    let no_wait = no_wait && agentic;
+    if no_wait {
+        ensure_no_wait(c)?;
+    } else if agentic {
         ctx.note(&format!(
             "デスクトップでの承認を待っています（最大 {wait} 秒）。Atelier の画面か通知から承認してください"
         ));
@@ -649,16 +739,23 @@ fn write_changes(ctx: &mut Ctx, c: &mut Client, km: &KeymapResult, args: WriteAr
         command: Some(command),
         wait_secs: agentic.then_some(wait),
         trial_secs: trial,
+        no_wait,
         ..Default::default()
     };
     let mut notes: Vec<String> = Vec::new();
     let value = c.call(&Request::KeymapApply(params), &mut |ev| {
-        if let Event::ApprovalCreated(p) = ev {
+        // `--no-wait` は ID を結果として出すので、案内は重ねない
+        if let Event::ApprovalCreated(p) = ev
+            && !no_wait
+        {
             notes.push(format!("承認待ち ID: {}（{}）", p.id, p.summary));
         }
     })?;
     for n in &notes {
         ctx.note(n);
+    }
+    if emit_queued(ctx, name, &value, "まだ書いていません")? {
+        return Ok(());
     }
     let r: ApplyResult = to_typed(value)?;
     let written = r.changes.iter().filter(|c| c.written).count();
@@ -696,6 +793,7 @@ pub fn keymap_apply(
     file: PathBuf,
     yes: bool,
     timeout: Option<u32>,
+    no_wait: bool,
     trial: Option<u32>,
 ) -> CmdResult {
     let mut c = ctx.connect()?;
@@ -707,6 +805,7 @@ pub fn keymap_apply(
         command,
         yes,
         timeout,
+        no_wait,
         trial,
         name: "keymap apply",
     };
@@ -720,6 +819,7 @@ pub fn keymap_set(
     keycode: String,
     yes: bool,
     timeout: Option<u32>,
+    no_wait: bool,
 ) -> CmdResult {
     let (row, col) = pos
         .split_once(',')
@@ -765,6 +865,7 @@ pub fn keymap_set(
         command,
         yes,
         timeout,
+        no_wait,
         trial: None,
         name: "keymap set",
     };
@@ -775,7 +876,7 @@ pub fn keymap_set(
 // undo / redo
 // ---------------------------------------------------------------------------
 
-pub fn undo_redo(ctx: &mut Ctx, redo: bool, yes: bool, timeout: Option<u32>) -> CmdResult {
+pub fn undo_redo(ctx: &mut Ctx, redo: bool, yes: bool, timeout: Option<u32>, no_wait: bool) -> CmdResult {
     let name = if redo { "redo" } else { "undo" };
     let mut c = ctx.connect()?;
     let agentic = ctx.caller.is_agentic();
@@ -811,8 +912,11 @@ pub fn undo_redo(ctx: &mut Ctx, redo: bool, yes: bool, timeout: Option<u32>) -> 
     let params = CommandParams {
         command: Some(name.to_owned()),
         wait_secs: (agentic && redo).then_some(wait),
+        no_wait: no_wait && agentic && redo,
     };
-    if agentic && redo {
+    if params.no_wait {
+        ensure_no_wait(&mut c)?;
+    } else if agentic && redo {
         ctx.note(&format!("デスクトップでの承認を待っています（最大 {wait} 秒）"));
     }
     let req = if redo {
@@ -820,7 +924,11 @@ pub fn undo_redo(ctx: &mut Ctx, redo: bool, yes: bool, timeout: Option<u32>) -> 
     } else {
         Request::HistoryUndoNow(params)
     };
-    let r: HistoryWriteResult = to_typed(c.call(&req, &mut |_| {})?)?;
+    let value = c.call(&req, &mut |_| {})?;
+    if emit_queued(ctx, name, &value, "まだ書いていません")? {
+        return Ok(());
+    }
+    let r: HistoryWriteResult = to_typed(value)?;
     let written = r.changes.iter().filter(|c| c.written).count();
     ctx.emit(
         name,

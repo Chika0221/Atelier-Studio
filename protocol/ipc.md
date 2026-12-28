@@ -15,6 +15,7 @@
 - 2026-12-24: アプリ別音量（`audio.list` / `audio.set_volume` / `audio.set_mute`、§4.32〜§4.34）とイベント `audio.changed`（§5.11）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-24: CLI・エージェントからのマクロの保存・削除・実行（§4.35〜§4.37。`macro.request_apply` / `macro.request_test` / `approval.approve_macro`、`Pending` の任意フィールド `macro`）を追加。あわせて CLI からの `macro.plan` と、対話的な CLI からの `macro.test` を通すようにした。追加だけなのでプロトコルバージョンは 1 のまま。
 - 2026-12-25: 試し打ち（`keymap.apply` の任意の params `trial_secs` と result `trial`、§4.38〜§4.40 `trial.get` / `trial.keep` / `trial.revert`、§5.12〜§5.14 のイベント）を追加。追加だけなのでプロトコルバージョンは 1 のまま（エラーコードは増やさず `conflict` を使う）。
+- 2026-12-28: 承認を待たない要求（`keymap.apply` / `history.redo_now` / `macro.request_apply` / `macro.request_test` の任意の params `no_wait`。§4.41）と `approval.status`（§4.42）を追加。追加だけなのでプロトコルバージョンは 1 のまま。
 
 ---
 
@@ -313,6 +314,7 @@ params: なし
 | `command` | string? | CLI が付ける説明（`keymap apply km.yaml`）。承認ダイアログ・監査ログに出る。2026-12-19 追加 |
 | `wait_secs` | int? | 非対話のときの承認待ちの上限秒数（既定 120、1〜600）。2026-12-19 追加 |
 | `trial_secs` | int? | **試し打ち**にする秒数（5〜600。§4.38）。範囲外は `invalid_params`。`dry_run` では無視する。2026-12-25 追加。**古いデーモンはこのキーを無視して普通に書く**ので、CLI は先に `trial.get` が通ることを確かめる |
+| `no_wait` | bool? | 承認待ちに入ったら、待たずに ID を返してもらう（§4.41。既定 `false`、`false` なら送らない）。2026-12-28 追加 |
 
 **Change**
 
@@ -845,7 +847,7 @@ params: なし
 | `findings` | Finding[] | ガードレールの警告（拒否のものは承認待ちに入らないので、通常は警告だけ） |
 | `macro`? | MacroReview | マクロの承認待ちのときだけ（§4.35。2026-12-24 追加） |
 
-**承認待ちの流れ**: 非対話の書き込みが来る → デーモンが検査して承認待ちに入れる → §5.9 を全接続に送り、`notify-send`（Linux）でデスクトップ通知を出す → **GUI が §4.24 / §4.25 で答える**か、**期限（既定 120 秒。GUI が閉じていれば開かれるまで待つ）が過ぎる**まで、**待っている CLI の要求は応答を保留する** → 結末のとき同じ `id` で応答する（承認 = 書き込みの結果、却下 = `approval_rejected`、期限切れ = `approval_timeout`）→ §5.10 を送る。待っていた CLI の接続が切れたら承認待ちは捨てる（`outcome: "failed"`）。
+**承認待ちの流れ**: 非対話の書き込みが来る → デーモンが検査して承認待ちに入れる → §5.9 を全接続に送り、`notify-send`（Linux）でデスクトップ通知を出す → **GUI が §4.24 / §4.25 で答える**か、**期限（既定 120 秒。GUI が閉じていれば開かれるまで待つ）が過ぎる**まで、**待っている CLI の要求は応答を保留する** → 結末のとき同じ `id` で応答する（承認 = 書き込みの結果、却下 = `approval_rejected`、期限切れ = `approval_timeout`）→ §5.10 を送る。待っていた CLI の接続が切れたら承認待ちは捨てる（`outcome: "failed"`）。`no_wait` の要求は別（§4.41）。
 
 承認のとき、デーモンは**書く直前にもう一度**全部検査・照合する（`expected`・`base_revision`・ガードレール）。承認待ちの間に実機が変わっていたら、書かずに待っていた CLI へ `conflict` を返し、§4.24 の結末は `failed`。
 
@@ -871,6 +873,7 @@ CLI・トレイ用の「デーモンがその場で書く」Undo / Redo（§4.19
 | --- | --- | --- |
 | `command` | string? | CLI の説明（承認ダイアログ・監査ログ用） |
 | `wait_secs` | int? | 承認待ちの上限秒数（`history.redo_now` が非対話のときだけ） |
+| `no_wait` | bool? | §4.41（`history.redo_now` が非対話のときだけ効く）。2026-12-28 追加 |
 
 | 呼び出し元 | `history.undo_now` | `history.redo_now` |
 | --- | --- | --- |
@@ -1144,6 +1147,7 @@ result は書いた後の AudioApp。エラーは §4.33 と同じ（`volume` �
 | --- | --- | --- |
 | `plan_id` | string | `macro.plan` の result |
 | `wait_secs` | int? | 承認待ちの上限秒数（既定 120、最大 600） |
+| `no_wait` | bool? | §4.41。このときは応答がすぐ返る。2026-12-28 追加 |
 
 result は §4.11 と同じ。エラー: `plan_expired` / `conflict` / `approval_rejected` / `approval_timeout` / `internal`
 
@@ -1155,6 +1159,7 @@ result は §4.11 と同じ。エラー: `plan_expired` / `conflict` / `approval
 | --- | --- | --- |
 | `id` | string | マクロ ID |
 | `wait_secs` | int? | 同上 |
+| `no_wait` | bool? | §4.41。このときは応答がすぐ返る。2026-12-28 追加 |
 
 result は §4.12 と同じ。エラー: §4.12 のもの / `conflict` / `approval_rejected` / `approval_timeout`
 
@@ -1214,6 +1219,41 @@ params: なし。result は `{"trial": TrialStatus?}`（試し打ちが無けれ
 試し打ちを今すぐ戻して終える。params: なし。result は TrialEnded。
 
 エラー: `not_found`（試し打ちが無い）/ `not_connected`（試し打ちをしたキーボードが繋がっていない）/ `vial_mode_active` / `device_error` / `verify_failed` / `conflict`（失敗したら復帰待ちのまま残る）
+
+### 4.41. 承認を待たない要求（`no_wait`。2026-12-28 追加）
+
+`keymap.apply`・`history.redo_now`・`macro.request_apply`・`macro.request_test` は、params に `no_wait: true` を付けられる（CLI の `--no-wait`。`keymap set` は `keymap.apply` を使う）。**承認待ちに入ったときだけ**、応答を保留せずに次の result をすぐ返す（**まだ何も書いていない・実行していない**）。
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `queued` | Queued | `approval_id`（承認 ID）と `expires_in_secs`（期限までの秒数） |
+
+- 通常の成功結果には `queued` というキーが無いので、これの有無で見分ける。
+- 承認が要らずその場で終わる場合（GUI・対話的な CLI の書き込み、値が変わらない）や、ガードレールなどで止まる場合は、`no_wait` が無いときと同じ応答。
+- `no_wait` の承認待ちは、**呼び出し元の接続が切れても取り消さない**。期限（`wait_secs`。既定 120 秒、上限 600 秒）は同じように効く。承認のときの検査・照合も同じ。結末が出ても元の要求には二度と応答しない（§5.10 は送る）。
+- `trial_secs` と併用すると、承認された時点で試し打ちが始まる。
+- **古いデーモンは `no_wait` を無視して承認まで待たせる**ので、CLI は先に `approval.status` が通る（知らない ID に `not_found` が返る）ことを確かめる。
+
+### 4.42. `approval.status`（2026-12-28 追加）
+
+承認 ID の今の状態を読む。どの呼び出し元からも使える（読むだけ。承認・却下は §4.24・§4.25 のまま `gui` だけ）。
+
+| params | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | 承認 ID |
+
+| result | 型 | 内容 |
+| --- | --- | --- |
+| `id` | string | 承認 ID |
+| `state` | string | `pending` / `approved` / `rejected` / `expired` / `failed`（`pending` 以外は §4.24 の `outcome` と同じ） |
+| `message` | string? | `failed` の理由 |
+| `expires_in_secs` | int? | `pending` のときだけ。残り秒数 |
+
+- 解決した承認の結果は、`no_wait` かどうかによらず、**デーモンのメモリに直近 50 件だけ**持つ（古いものから捨てる）。承認 ID はデーモンの再起動で `p1` から振り直されるので、**再起動すると結果は失われる**（再起動の前の ID が、後の別の要求を指すこともある）。後から確かめるには §4.27 の監査ログを使う。
+- マクロのテスト実行は、承認された時点で `approved`。実行に失敗すると後から `failed` に変わり、`message` にはエラーコードだけが入る。
+- マクロの中身（コマンド・入力テキスト）は結果に含めない。
+
+エラー: `not_found`（知らない ID・再起動前の ID・古くて捨てられた ID）
 
 ## 5. イベント一覧
 
@@ -1357,7 +1397,8 @@ Linux のデーモンは定期的な問い合わせをせず、`pactl subscribe`
 - [x] キーマップ: 履歴の CLI 向けの即時 Undo / Redo（デーモンが書く。2026-12-19。§4.26）
 - [ ] キーマップ: プロファイル・マクロの履歴
 - [x] CLI・AI エージェント連携（2026-12-19。上位 7.7）: hello の呼び出し元の申告・ガードレール G2〜G5・承認キュー（G7）・監査ログ（G8）・`approval.*`・`audit.list`（§4.22〜§4.27・§5.9〜§5.10）
-- [ ] CLI・AI エージェント: `--no-wait`、ユーザー定義アクション・プロファイルの CLI、承認のトレイメニュー、`atelier stats`、`hello` の `subscribe`
+- [x] CLI・AI エージェント: `--no-wait` と `pending status`（2026-12-28。§4.41・§4.42）
+- [ ] CLI・AI エージェント: ユーザー定義アクション・プロファイルの CLI、承認のトレイメニュー、`atelier stats`、`hello` の `subscribe`
 - [ ] キーマップ: リセット / エンコーダ / レイアウトオプションの変更
 - [ ] モジュール: 4ベイの装着状態取得、挿抜イベント、入力値のライブイベント（購読制にするか）
 - [ ] レイヤー状態イベント（`0xC3` 由来）
@@ -1390,4 +1431,4 @@ Linux のデーモンは定期的な問い合わせをせず、`pactl subscribe`
 >
 > `responses.jsonl` の `id` は `requests.jsonl` の同じ `id` の要求への応答として書く（Rust のテストは `id` から method を引いて result の型を確かめる）。`requests.jsonl` に無い `id` はエラー応答だけに使う。
 >
-> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台、履歴（§4.17〜§4.21）の例は `id` 200 番台、CLI・AI エージェント連携（§4.22〜§4.27）の例は `id` 300 番台、インポート・エクスポート（§4.28〜§4.30）の例は `id` 400 番台、ひな形づくり（§4.31）の例は `id` 500 番台、アプリ別音量（§4.32〜§4.34）の例は `id` 600 番台、承認を待つマクロ（§4.35〜§4.37）の例は `id` 700 番台を使う（他の節の例と番号がぶつからないように）。
+> マクロ・ユーザー定義アクション（§4.8〜§4.16）の例は `id` 100 番台、履歴（§4.17〜§4.21）の例は `id` 200 番台、CLI・AI エージェント連携（§4.22〜§4.27）の例は `id` 300 番台、インポート・エクスポート（§4.28〜§4.30）の例は `id` 400 番台、ひな形づくり（§4.31）の例は `id` 500 番台、アプリ別音量（§4.32〜§4.34）の例は `id` 600 番台、承認を待つマクロ（§4.35〜§4.37）の例は `id` 700 番台、承認を待たない要求（§4.41・§4.42）の例は `id` 800 番台を使う（他の節の例と番号がぶつからないように）。

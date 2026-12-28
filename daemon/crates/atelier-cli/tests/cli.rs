@@ -1127,3 +1127,122 @@ fn audio_sessions_lists_apps() {
     assert_eq!(o.code, 1);
     assert!(o.err.contains("atelier diag"), "{}", o.err);
 }
+
+// ---------------------------------------------------------------------------
+// --no-wait と pending status（ipc.md §4.41・§4.42）
+// ---------------------------------------------------------------------------
+
+/// `no_wait` を知っているデーモン。`approval.status` は ID ごとに違う状態を返す。
+fn no_wait_handler() -> Handler {
+    Box::new(|req, _| match req {
+        Request::KeymapGet => ok(&keymap()),
+        Request::KeymapApply(_) | Request::HistoryRedoNow(_) | Request::MacroRequestTest(_) => {
+            ok(&QueuedResult {
+                queued: Queued {
+                    approval_id: "p1".into(),
+                    expires_in_secs: 30,
+                },
+            })
+        }
+        Request::ApprovalStatus(p) => {
+            let state = match p.id.as_str() {
+                "p1" => ApprovalState::Pending,
+                "p2" => ApprovalState::Approved,
+                "p3" => ApprovalState::Rejected,
+                "p4" => ApprovalState::Expired,
+                "p5" => ApprovalState::Failed,
+                _ => return Err(ErrorBody::new(ErrorCode::NotFound, "記録はありません")),
+            };
+            ok(&ApprovalStatusResult {
+                id: p.id.clone(),
+                state,
+                message: None,
+                expires_in_secs: (state == ApprovalState::Pending).then_some(12),
+            })
+        }
+        _ => Err(ErrorBody::new(ErrorCode::Internal, "想定外の要求")),
+    })
+}
+
+#[test]
+fn no_wait_returns_the_pending_id_and_says_nothing_is_written() {
+    let mock = start(no_wait_handler());
+    let args = [
+        "keymap",
+        "set",
+        "0",
+        "0,0",
+        "KC_B",
+        "--no-wait",
+        "--timeout",
+        "30",
+    ];
+    let o = atelier(&mock, &args, false, None, "");
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(
+        o.out.contains("まだ書いていません") && o.out.contains("atelier pending status p1"),
+        "{}",
+        o.out
+    );
+    assert!(!o.err.contains("承認を待っています"), "{}", o.err);
+    let seen = mock.seen.lock().unwrap();
+    assert!(seen.iter().any(|(r, _)| matches!(r,
+        Request::KeymapApply(p) if p.no_wait && p.wait_secs == Some(30))));
+    drop(seen);
+
+    for args in [
+        ["redo", "--no-wait", "--json"].as_slice(),
+        ["macro", "test", "hello", "--no-wait", "--json"].as_slice(),
+    ] {
+        let o = atelier(&mock, args, false, None, "");
+        assert_eq!(o.code, 0, "{}", o.out);
+        let v = parse_json(&o);
+        assert_eq!(
+            (&v["queued"], &v["applied"], &v["approval_id"]),
+            (&json!(true), &json!(false), &json!("p1"))
+        );
+    }
+}
+
+#[test]
+fn no_wait_is_not_requested_from_an_old_daemon() {
+    let mock = start(Box::new(|req, _| match req {
+        Request::KeymapGet => ok(&keymap()),
+        _ => Err(ErrorBody::new(ErrorCode::UnknownMethod, "unknown method")),
+    }));
+    let o = atelier(
+        &mock,
+        &["keymap", "set", "0", "0,0", "KC_B", "--no-wait"],
+        false,
+        None,
+        "",
+    );
+    assert_eq!(o.code, 1);
+    assert!(!methods(&mock).contains(&"keymap.apply"));
+}
+
+#[test]
+fn pending_status_exit_codes_follow_the_state() {
+    let mock = start(no_wait_handler());
+    for (id, state, code) in [
+        ("p1", "pending", 0),
+        ("p2", "approved", 0),
+        ("p3", "rejected", 6),
+        ("p4", "expired", 7),
+        ("p5", "failed", 1),
+    ] {
+        let o = atelier(&mock, &["pending", "status", id, "--json"], false, None, "");
+        assert_eq!(o.code, code, "{}", o.out);
+        let v = parse_json(&o);
+        assert_eq!((&v["ok"], &v["state"]), (&json!(true), &json!(state)));
+    }
+    let o = atelier(&mock, &["pending", "status", "p1"], false, None, "");
+    assert!(o.out.contains("残り 12 秒"), "{}", o.out);
+    let o = atelier(&mock, &["pending", "status", "p9"], false, None, "");
+    assert_eq!(o.code, 1);
+    assert!(
+        o.err.contains("NOT_FOUND") && o.err.contains("再起動"),
+        "{}",
+        o.err
+    );
+}

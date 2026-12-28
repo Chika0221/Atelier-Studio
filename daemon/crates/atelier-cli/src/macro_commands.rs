@@ -11,7 +11,7 @@ use atelier_ipc::message::{
 use serde_json::{Value, json};
 
 use crate::client::Client;
-use crate::commands::{CmdResult, Ctx, call, to_typed};
+use crate::commands::{CmdResult, Ctx, call, emit_queued, ensure_no_wait, to_typed};
 use crate::error::{CliError, exit};
 use crate::macro_yaml;
 
@@ -242,25 +242,25 @@ pub fn diff(ctx: &mut Ctx, file: PathBuf) -> CmdResult {
 }
 
 /// 承認を頼んで待つ前の案内。
-fn announce_wait(ctx: &mut Ctx, wait: u32, yes: bool) {
+fn announce_wait(ctx: &mut Ctx, wait: u32, yes: bool, no_wait: bool) {
     if yes {
         ctx.note("注意: --yes では承認を飛ばせません（デスクトップでの承認が要ります）");
+    }
+    if no_wait {
+        return;
     }
     ctx.note(&format!(
         "デスクトップでの承認を待っています（最大 {wait} 秒）。Atelier の画面か通知から承認してください"
     ));
 }
 
-/// 承認待ちに入る要求を送って、結末まで待つ。
-fn wait_for_approval<T: serde::de::DeserializeOwned>(
-    ctx: &mut Ctx,
-    c: &mut Client,
-    req: Request,
-) -> Result<T, CliError> {
+/// 承認待ちに入る要求を送って、結末まで待つ。`no_wait` なら返るのは承認待ちの ID（[`emit_queued`]）。
+fn wait_for_approval(ctx: &mut Ctx, c: &mut Client, req: Request, no_wait: bool) -> Result<Value, CliError> {
     let mut notes = Vec::new();
     let value = c.call(&req, &mut |ev| {
         if let Event::ApprovalCreated(p) = ev
             && p.macro_review.is_some()
+            && !no_wait
         {
             notes.push(format!("承認待ち ID: {}（{}）", p.id, p.summary));
         }
@@ -268,7 +268,7 @@ fn wait_for_approval<T: serde::de::DeserializeOwned>(
     for n in &notes {
         ctx.note(n);
     }
-    to_typed(value.map_err(hinted)?)
+    value.map_err(hinted)
 }
 
 /// 計画を承認待ちに入れ、書けたら結果を出す。
@@ -279,15 +279,29 @@ fn submit(
     plan: MacroPlanResult,
     yes: bool,
     timeout: Option<u32>,
+    no_wait: bool,
 ) -> CmdResult {
     let wait = timeout.unwrap_or(DEFAULT_WAIT);
+    if no_wait {
+        ensure_no_wait(c)?;
+    }
     let _ = writeln!(ctx.err, "{}", diff_of(&plan).join("\n"));
-    announce_wait(ctx, wait, yes);
+    announce_wait(ctx, wait, yes, no_wait);
     let req = Request::MacroRequestApply(MacroRequestApplyParams {
         plan_id: plan.plan_id,
         wait_secs: Some(wait),
+        no_wait,
     });
-    let r: MacroApplyResult = wait_for_approval(ctx, c, req)?;
+    let value = wait_for_approval(ctx, c, req, no_wait)?;
+    let not_yet = if name == "macro delete" {
+        "まだ削除していません"
+    } else {
+        "まだ保存していません"
+    };
+    if emit_queued(ctx, name, &value, not_yet)? {
+        return Ok(());
+    }
+    let r: MacroApplyResult = to_typed(value)?;
     let verb = if r.revision.is_some() { "保存" } else { "削除" };
     ctx.emit(
         name,
@@ -297,7 +311,7 @@ fn submit(
     Ok(())
 }
 
-pub fn apply(ctx: &mut Ctx, file: PathBuf, yes: bool, timeout: Option<u32>) -> CmdResult {
+pub fn apply(ctx: &mut Ctx, file: PathBuf, yes: bool, timeout: Option<u32>, no_wait: bool) -> CmdResult {
     let mut c = ctx.connect()?;
     let (plan, current) = plan_file(ctx, &mut c, &file)?;
     if unchanged(&plan, &current) {
@@ -308,10 +322,10 @@ pub fn apply(ctx: &mut Ctx, file: PathBuf, yes: bool, timeout: Option<u32>) -> C
         );
         return Ok(());
     }
-    submit(ctx, &mut c, "macro apply", plan, yes, timeout)
+    submit(ctx, &mut c, "macro apply", plan, yes, timeout, no_wait)
 }
 
-pub fn delete(ctx: &mut Ctx, id: String, yes: bool, timeout: Option<u32>) -> CmdResult {
+pub fn delete(ctx: &mut Ctx, id: String, yes: bool, timeout: Option<u32>, no_wait: bool) -> CmdResult {
     let mut c = ctx.connect()?;
     let current = find(&mut c, &id)?.ok_or_else(|| not_found(&id))?;
     let plan = request(
@@ -321,19 +335,27 @@ pub fn delete(ctx: &mut Ctx, id: String, yes: bool, timeout: Option<u32>) -> Cmd
             base_revision: current.revision,
         }),
     )?;
-    submit(ctx, &mut c, "macro delete", plan, yes, timeout)
+    submit(ctx, &mut c, "macro delete", plan, yes, timeout, no_wait)
 }
 
-pub fn test(ctx: &mut Ctx, id: String, yes: bool, timeout: Option<u32>) -> CmdResult {
+pub fn test(ctx: &mut Ctx, id: String, yes: bool, timeout: Option<u32>, no_wait: bool) -> CmdResult {
     let mut c = ctx.connect()?;
     let r: MacroTestResult = if ctx.caller.is_agentic() {
         let wait = timeout.unwrap_or(DEFAULT_WAIT);
-        announce_wait(ctx, wait, yes);
+        if no_wait {
+            ensure_no_wait(&mut c)?;
+        }
+        announce_wait(ctx, wait, yes, no_wait);
         let req = Request::MacroRequestTest(MacroRequestTestParams {
             id,
             wait_secs: Some(wait),
+            no_wait,
         });
-        wait_for_approval(ctx, &mut c, req)?
+        let value = wait_for_approval(ctx, &mut c, req, no_wait)?;
+        if emit_queued(ctx, "macro test", &value, "まだ実行していません")? {
+            return Ok(());
+        }
+        to_typed(value)?
     } else {
         request(&mut c, Request::MacroTest(IdParams { id }))?
     };

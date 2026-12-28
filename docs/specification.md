@@ -51,7 +51,7 @@ Atelier Board は、4つのベイにモジュールを挿し替えて操作を�
 | テスト | Rust: `atelier-core` / `atelier-ipc` / `atelier-daemon` の単体テスト、`atelier-hid`（プロトコル）/ `atelier-ipc`（fixtures・サーバ）の結合テスト、偽デバイスでのデーモン結合テスト。Flutter: `test/` 配下の IPC・キーコード・配列・アプリのテスト |
 | 配布準備 | udev ルール（Vial のシリアル番号で照合）、systemd user unit、deb 定義、同梱ビルドスクリプト |
 | トレイ | デーモンが別スレッドで出す（`atelier-daemon/src/tray/`。Linux は `ksni`、Windows は `tray-icon`。**Windows は動作未確認**）。メニューは状態の表示・ウィンドウを開く・Vialモード・直前の変更を戻す（GUI の即時の Undo と同じ経路。監査の `command` は `tray.undo`）・承認待ちの件数（開くだけで、トレイからは承認しない）・試し打ちの維持と取り消し。左クリックでもウィンドウを開く。レイヤー表示と挿抜の通知は未実装 |
-| 未実装 | Vialモードの自動検知（切り替えは GUI・トレイ・CLI からの手動のみ）、GUI からのデーモン起動（`daemon_launcher.dart`）、プロファイル・モジュール割り当て（フェーダーから音量への接続を含む）・OLED、マクロのキーボードからの起動、自動起動、設定の永続化 |
+| 未実装 | Vialモードの自動検知（切り替えは GUI・トレイ・CLI からの手動のみ）、プロファイル・モジュール割り当て（フェーダーから音量への接続を含む）・OLED、マクロのキーボードからの起動、自動起動、設定の永続化 |
 
 `assets/keyboard/vial.json` と `assets/keyboard/keycodes.json` は置いていません。配列定義はデーモンがキーボードから読み、キーコード表は `lib/core/keyboard/keycodes.dart` に直接書いています。実機での動作は Vial ファームの市販キーボードでの手順（[Linux での準備と実機確認](linux-setup.md)）を用意した段階で、Windows での動作と Atelier Board 本体での動作は未確認です。
 
@@ -69,7 +69,8 @@ flowchart LR
 - デーモンはログイン中に常駐し、HID を開く唯一のプロセスです。VIA/Vial、イベント受信、割り当て解決、音量・コマンド、OLED、トレイ・通知を担当します。
 - GUI は設定時だけ起動し、閉じれば終了します。IPC で依頼し、HID を直接扱いません。音声制御等の OS 差分を画面・業務ロジックに持ち込みません。
 - OS 差分はデーモン内の `PlatformAdapter` に閉じ込めます。ネイティブランナーのウィンドウ設定は各プラットフォーム側に置きます。
-- GUI は接続できなければデーモンを起動して再接続し、失敗が続けば診断の案内を表示する設計です。この起動処理は未実装です。
+- GUI は接続ファイルが無いか接続できなければデーモンを起動して再接続し、繋がらなければ起動方法の案内を表示します（`lib/data/daemon_launcher.dart`）。実行ファイルは環境変数 `ATELIER_DAEMON_PATH`、無ければ GUI と同じフォルダから探します。自動で起動するのは GUI の1回の実行につき1回で（一度繋がった後の切断では起動しない）、［再試行］でも起動します。バージョン・トークンの不一致では起動しません。
+- デーモンは設定ディレクトリの `daemon.lock` を排他ロックして二重起動を防ぎます。2つ目は `daemon.json` に触れず、終了コード 0 で終了します。
 
 ### コードの境界（予定）
 
@@ -228,7 +229,7 @@ GUI が直接読む設定ファイルは `daemon.json` のみです。永続化�
 | Linux | GUI とデーモンを同じ場所に置き、deb に udev・systemd user unit を同梱 | `daemon/` 不在、VID/PID 仮値 `feed:0000`、Maintainer 未設定 |
 | Windows | GUI Release 一式と `atelier-daemon.exe` を zip に同梱 | `daemon/` 不在、ローカル `box_ui` パスの変更が必要 |
 
-自動起動登録はデーモンだけです。構成設計の `ATELIER_DAEMON_PATH` は案であり、現行 GUI に対応処理はありません。
+自動起動登録はデーモンだけです。GUI は `ATELIER_DAEMON_PATH` があればそのデーモンを、無ければ同じ場所のデーモンを起動します。
 
 ## 11. 受け入れ条件・検証方針
 

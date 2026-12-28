@@ -105,3 +105,8 @@
 {"id":705,"result":{"keyboard_uid":"1122334455667788","changed_count":2,"skipped_count":1}}
 {"id":706,"result":{"changes":[{"layer":0,"row":0,"col":0,"before":4,"after":5,"written":true}],"history_id":3,"trial":{"keyboard_uid":"1122334455667788","seconds":60,"remaining_secs":60,"changed_count":1}}}
 {"id":707,"result":{}}
+{"id":800,"result":{"queued":{"approval_id":"p1","expires_in_secs":120}}}
+{"id":804,"result":{"id":"p1","state":"pending","expires_in_secs":87}}
+{"id":804,"result":{"id":"p1","state":"approved"}}
+{"id":804,"result":{"id":"p1","state":"failed","message":"呼び出し元の CLI が切れました"}}
+{"id":804,"error":{"code":"not_found","message":"承認待ち p9 の記録はありません（ID の誤り、デーモンの再起動、または古くて捨てられた）"}}
