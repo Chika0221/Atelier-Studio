@@ -188,6 +188,7 @@ void _putValues(
   messenger.showSnackBar(
     SnackBar(
       content: Text(message(result.changed)),
+      persist: false,
       action: result.changed == 0
           ? null
           : SnackBarAction(

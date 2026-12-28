@@ -23,6 +23,7 @@ void showMacroOutcome(BuildContext context, MacroOutcome? o) {
           Expanded(child: Text(o.message)),
         ],
       ),
+      persist: false,
       // 作ったアクションなど、結果から開くフォルダがあるときは、トーストからそのまま開ける
       action: o.folder == null
           ? null
