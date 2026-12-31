@@ -8,6 +8,15 @@ members = [
     "crates/atelier-ipc",
     "crates/atelier-daemon",
     "crates/atelier-cli",
+    "crates/atelier-popup",
+]
+# atelier-popup は GTK が要るので、引数なしの cargo build / test の対象から外す（-p atelier-popup で指定する）
+default-members = [
+    "crates/atelier-core",
+    "crates/atelier-hid",
+    "crates/atelier-ipc",
+    "crates/atelier-daemon",
+    "crates/atelier-cli",
 ]
 
 [workspace.package]
