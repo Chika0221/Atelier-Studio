@@ -18,6 +18,7 @@
 | AI 連携 | CLI `atelier`（状態・キーマップの書き出し / 差分 / 適用・Undo / Redo・履歴・監視・監査ログ・マクロの一覧 / 書き出し / 差分 / 保存 / 削除 / テスト実行・診断・配列図・キーコード一覧・Vialモードの切り替え）と、デーモン側のガードレール・承認キュー・監査ログ、GUI の承認ダイアログ・変更バナー・監査ログ画面を実装。エージェント（非対話）からの書き込みは GUI とデスクトップ通知で承認する。時間が来ると自動で戻る試し打ち（`--trial`）も実装。CLI のユーザー定義アクション操作・組み込み端末は未実装 |
 | Vialモード | 手動の切り替えのみ。GUI のメニュー「ファイル」・トレイ・`atelier vial-mode on` から入り、帯の［解除］・トレイ・`atelier vial-mode off` で抜ける（CLI の切り替えは承認不要で、監査ログに残る）。この間デーモンはキーボードを閉じ、キーマップは最後に読んだ内容の読み取り専用（自動検知は未実装） |
 | トレイ | デーモンが出す（Linux は StatusNotifierItem、Windows は通知領域。**Windows は動作未確認**）。状態の表示、ウィンドウを開く（デーモンと同じフォルダの GUI を起動）、Vialモードの切り替え、直前の変更を戻す、承認待ちの件数、試し打ちの維持・取り消し。レイヤー表示は未実装 |
+| 挿抜のポップアップ | キーボードを挿した・抜いた・起動時に繋がっていたときに、画面下中央に数秒出す（`atelier-popup`。接続はキーボードの配列図と名前を弾むように出して黄色い光が1回広がり、取り外しはアイコンと1行。Linux の Wayland で layer-shell が要る。出せない環境と Windows はデスクトップ通知）。モジュールの分は未実装 |
 | GUI からのデーモン起動 | デーモンが動いていなければ GUI が起動する（環境変数 `ATELIER_DAEMON_PATH`、無ければ GUI と同じフォルダの `atelier-daemon`）。自動で起動するのは GUI の1回の実行につき1回で、［再試行］でも起動する。GUI を閉じてもデーモンは残る。二重起動はデーモンが防ぐ（`daemon.lock`。2つ目はすぐ終了） |
 | マクロ | PC 側のマクロ（キー送信・テキスト入力・アプリ起動・コマンド実行・変換して貼り付け・待機・通知・ユーザー定義アクション）の保存・編集・承認（plan → 承認 → apply）・テスト実行を実装。Linux（Wayland）は `/dev/uinput`・`wl-copy` / `wl-paste`・`notify-send`、Windows は `SendInput`・PowerShell などを使用（**Windows は動作未確認**。手順は [Windows での動作確認](docs/windows-check.md)）。キーボードからの起動とモジュール操作子への割り当ては未実装 |
 | アプリ別音量 | 再生中のアプリの一覧と、アプリごとの音量（0〜100%）・ミュートを GUI の「音量」画面で操作。Linux は `pactl`、Windows は Core Audio（**動作未確認**）。変更できるのは GUI だけ。フェーダー・プロファイルとの接続は未実装 |
@@ -86,6 +87,8 @@ cd daemon
 cargo run -p atelier-daemon
 # 細かいログ: RUST_LOG=debug cargo run -p atelier-daemon
 ```
+
+Linux で挿抜のポップアップを出すには、先に `daemon/` で `cargo build -p atelier-popup` を実行します（GTK4 と gtk4-layer-shell の開発ファイルが要ります）。デーモンは自分と同じフォルダの `atelier-popup` を起動し、無ければデスクトップ通知にします。`atelier-popup` は引数なしの `cargo build` / `cargo test` の対象外なので、確認は `-p atelier-popup` を付けます。
 
 デーモンは接続ファイル `daemon.json` を設定ディレクトリ（Linux の既定は `~/.config/atelier/`）に書き、GUI はそれを読んで接続します。場所を変えるときは `ATELIER_CONFIG_DIR` を GUI とデーモンの両方に同じ値で付けます。
 
@@ -175,6 +178,7 @@ daemon/                  Rust の常駐デーモン（Cargo workspace）
   crates/atelier-hid/    Raw HID の抽象化と VIA / Vial プロトコル、テスト用の偽デバイス
   crates/atelier-ipc/    IPC のメッセージ型・トークン・JSON Lines サーバ
   crates/atelier-daemon/ 起動・要求処理・キーボード接続・キーマップ読み書き・診断
+  crates/atelier-popup/  画面下のポップアップ（GTK4 + layer-shell。デーモンが起動する。Linux だけ）
 lib/                     Flutter GUI
   app/                   アプリ本体・シェル・テーマ
   core/ipc/              デーモンとの接続（接続ファイル・クライアント・メッセージ）

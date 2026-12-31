@@ -7,6 +7,8 @@
 //! 3. トレイのスレッドを起動する（[`tray`]）
 //! 4. このスレッドで状態機械（[`app::App`]）を回す。HID を開くのはこのスレッドだけ
 //!
+//! キーボードの抜き挿しは、画面下のポップアップで知らせる（[`popup`]）。
+//!
 //! アプリ別音量の `pactl` は、状態機械を止めないように専用のスレッドで動かす（[`audio`]）。
 //!
 //! `ATELIER_FAKE_KEYBOARD=1` を付けると、実機の代わりに仮想キーボードを使う（[`virtual_keyboard`]）。
@@ -29,6 +31,7 @@ mod keymap_service;
 mod macros;
 mod notify;
 mod platform;
+mod popup;
 mod single_instance;
 mod tray;
 mod trial;
@@ -129,7 +132,8 @@ fn run() -> Result<(), String> {
         .with_audio(audio)
         .with_audit(audit::AuditLog::new(dir.clone()))
         .with_notifier(notify::default_notifier())
-        .with_launcher(Box::new(gui_launcher::ProcessLauncher::beside_current_exe()));
+        .with_launcher(Box::new(gui_launcher::ProcessLauncher::beside_current_exe()))
+        .with_popup(popup::default_popup());
     if let Some(sink) = tray::spawn(tx) {
         app = app.with_tray(sink);
     }

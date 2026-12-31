@@ -21,8 +21,9 @@ done
 # pubspec.yaml の version（"1.0.0+1" の + より前）
 VERSION=$(sed -nE 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/p' pubspec.yaml)
 
+# atelier-popup のビルドには GTK4 と gtk4-layer-shell の開発ファイルが要る
 echo "==> daemon (cargo build --release)"
-cargo build --release --manifest-path daemon/Cargo.toml -p atelier-daemon
+cargo build --release --manifest-path daemon/Cargo.toml -p atelier-daemon -p atelier-popup
 
 echo "==> gui (flutter build linux --release)"
 flutter build linux --release
@@ -35,6 +36,8 @@ mkdir -p "$STAGE"
 # GUI は daemon_launcher.dart が「同じディレクトリのデーモン」を探すので同じ場所に並べる
 cp -r build/linux/x64/release/bundle/. "$STAGE/"
 cp daemon/target/release/atelier-daemon "$STAGE/"
+# ポップアップはデーモンが「同じディレクトリ」から起動する
+cp daemon/target/release/atelier-popup "$STAGE/"
 echo "==> $STAGE"
 
 if [[ $MAKE_DEB -eq 0 ]]; then

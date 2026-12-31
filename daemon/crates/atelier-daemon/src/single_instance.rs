@@ -61,7 +61,12 @@ mod tests {
         let dir = tmp.path().join("atelier");
         let first = acquire(&dir).unwrap().expect("1回目は取れる");
         drop(first);
-        assert!(acquire(&dir).unwrap().is_some());
+        // 並行するテストが子プロセスを起動すると、exec までの一瞬は子もロックのファイルを開いている
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while acquire(&dir).unwrap().is_none() {
+            assert!(std::time::Instant::now() < end, "drop してもロックが外れない");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]

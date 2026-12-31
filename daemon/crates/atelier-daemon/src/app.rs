@@ -11,6 +11,7 @@
 
 mod agent;
 mod audio;
+mod connection_popup;
 mod macro_approval;
 mod tray;
 mod trial;
@@ -36,6 +37,7 @@ use crate::keyboard::{self, ConnectedKeyboard, Discovery};
 use crate::keymap_service::{self, SetKeyError};
 use crate::macros::MacroService;
 use crate::notify::{NoNotify, Notifier};
+use crate::popup::{NoPopup, Popup};
 use crate::tray::{TrayCommand, TraySink, TrayState};
 use crate::trial::TrialService;
 
@@ -89,6 +91,10 @@ pub struct App {
     tray_published: Option<TrayState>,
     /// トレイの「ウィンドウを開く」で GUI を起動する口。
     launcher: Box<dyn GuiLauncher>,
+    /// 接続の変化を知らせるポップアップ。
+    popup: Box<dyn Popup>,
+    /// ポップアップで最後に「接続」を知らせたキーボード。
+    announced: Option<connection_popup::Announced>,
 }
 
 impl App {
@@ -115,6 +121,8 @@ impl App {
             tray: None,
             tray_published: None,
             launcher: Box::new(NoLauncher),
+            popup: Box::new(NoPopup),
+            announced: None,
         }
     }
 
@@ -127,6 +135,12 @@ impl App {
     /// 承認待ちの通知先を差し替える（既定は何もしない。main が `notify-send` を渡す）。
     pub fn with_notifier(mut self, notifier: Box<dyn Notifier>) -> Self {
         self.notifier = notifier;
+        self
+    }
+
+    /// ポップアップの出し先を差し替える（既定は何もしない）。
+    pub fn with_popup(mut self, popup: Box<dyn Popup>) -> Self {
+        self.popup = popup;
         self
     }
 
@@ -282,6 +296,8 @@ impl App {
             }
         };
 
+        // 通信エラーで切断した後は、下の「変化なし」で戻る場合があるので、先に調べておく
+        let gone = self.announced_is_gone(&paths);
         if let Some(kb) = &self.keyboard {
             if paths.contains(&kb.info.path) {
                 return; // 繋がったまま
@@ -294,11 +310,15 @@ impl App {
         let retry = force || changed || self.status.status == KeyboardState::PermissionDenied;
         self.last_candidates = paths;
         if !retry {
+            if gone {
+                self.announce_removed();
+            }
             return;
         }
         match keyboard::discover(self.backend.as_mut()) {
-            Discovery::Connected(kb) => {
+            Discovery::Connected(mut kb) => {
                 let status = kb.status();
+                self.announce_connected(&mut kb, gone);
                 self.keyboard = Some(kb);
                 self.set_status(status);
                 // 起動時・挿し直したときの外部変更の取り込み（ipc.md「外部変更の取り込み」）
@@ -306,7 +326,12 @@ impl App {
                 // 復帰待ちの試し打ちがこのキーボードのものなら戻す
                 self.restore_trial();
             }
-            Discovery::Failed(status) => self.set_status(status),
+            Discovery::Failed(status) => {
+                if gone {
+                    self.announce_removed();
+                }
+                self.set_status(status);
+            }
         }
     }
 
