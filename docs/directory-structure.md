@@ -164,6 +164,7 @@ daemon/crates/
 | メイン | `atelier-daemon/app.rs` | 状態機械。チャネルから届いた IPC の要求とトレイの操作を処理する。HID を開くのはここだけ |
 | トレイ | `atelier-daemon/tray/` | メニューとアイコン。状態が変わったときだけ受け取って更新し、操作はチャネルで返す |
 | HID 受信 | `atelier-hid/transport.rs` | ブロッキング読み取り（ポーリングしない）。`router.rs` で振り分けてチャネルへ |
+| ポップアップ | `atelier-daemon/popup.rs` | `atelier-popup` の子プロセスを持ち、表示内容を標準入力に JSON Lines で書く（型は `atelier-core/popup.rs`）。状態機械はチャネルに送るだけ |
 | IPC | `atelier-ipc/server.rs` | GUI からの接続を受ける。GUI が居ないときは accept で寝ているだけ |
 | スクリプト | `atelier-platform/script.rs` | 起動したら待たない（スレッドを持ち続けない） |
 
@@ -328,7 +329,8 @@ flutter test
 daemon/
 ├── Cargo.toml / rust-toolchain.toml / rustfmt.toml
 └── crates/
-    ├── atelier-core/src/{keycode,keymap,layout}.rs   # QK_BOOT 判定・キーマップの並び・vial.json(KLE) の解釈（I/O なし）
+    ├── atelier-core/src/{keycode,keymap,layout,geometry,popup}.rs  # QK_BOOT 判定・キーマップの並び・vial.json(KLE) の解釈・配列図の並べ方・ポップアップの表示内容（I/O なし）
+    ├── atelier-popup/src/                            # bin: 画面下のポップアップ（GTK4 + layer-shell。Linux だけ）
     ├── atelier-hid/src/
     │   ├── lib.rs        # RawHid / HidBackend トレイト（モックと差し替えられる）・DeviceInfo
     │   ├── protocol.rs   # 32バイトの送受信（古い応答を捨てる・タイムアウト・再送）
@@ -340,6 +342,7 @@ daemon/
     └── atelier-daemon/src/
         ├── main.rs / app.rs                           # 起動・要求の処理ループ・再列挙
         ├── single_instance.rs                         # 二重起動の防止（daemon.lock）
+        ├── popup.rs / app/connection_popup.rs         # ポップアップの出し先・いつ知らせるか
         ├── keyboard.rs                                # 候補の選び方・接続（probe）
         ├── keymap_service.rs                          # 読む / 1キー書く（読む→書く→読み直す）
         ├── diagnostics.rs                             # HID / udev / 音声の診断

@@ -50,7 +50,7 @@ Atelier Board は、4つのベイにモジュールを挿し替えて操作を�
 | ウィンドウ | 初期 1120 × 760・最小 880 × 640、中央配置、`bitsdojo_window` によるカスタムタイトルバー |
 | テスト | Rust: `atelier-core` / `atelier-ipc` / `atelier-daemon` の単体テスト、`atelier-hid`（プロトコル）/ `atelier-ipc`（fixtures・サーバ）の結合テスト、偽デバイスでのデーモン結合テスト。Flutter: `test/` 配下の IPC・キーコード・配列・アプリのテスト |
 | 配布準備 | udev ルール（Vial のシリアル番号で照合）、systemd user unit、deb 定義、同梱ビルドスクリプト |
-| トレイ | デーモンが別スレッドで出す（`atelier-daemon/src/tray/`。Linux は `ksni`、Windows は `tray-icon`。**Windows は動作未確認**）。メニューは状態の表示・ウィンドウを開く・Vialモード・直前の変更を戻す（GUI の即時の Undo と同じ経路。監査の `command` は `tray.undo`）・承認待ちの件数（開くだけで、トレイからは承認しない）・試し打ちの維持と取り消し。左クリックでもウィンドウを開く。レイヤー表示と挿抜の通知は未実装 |
+| トレイ | デーモンが別スレッドで出す（`atelier-daemon/src/tray/`。Linux は `ksni`、Windows は `tray-icon`。**Windows は動作未確認**）。メニューは状態の表示・ウィンドウを開く・Vialモード・直前の変更を戻す（GUI の即時の Undo と同じ経路。監査の `command` は `tray.undo`）・承認待ちの件数（開くだけで、トレイからは承認しない）・試し打ちの維持と取り消し。左クリックでもウィンドウを開く。レイヤー表示は未実装。挿抜の通知はキーボードの分だけ実装（画面下のポップアップ `atelier-popup`。接続は配列図と名前、取り外しは1行。出せなければデスクトップ通知）。同じポップアップをモジュールの挿抜と操作のフィードバック（値のバー）にも使う予定（未実装） |
 | 未実装 | Vialモードの自動検知（切り替えは GUI・トレイ・CLI からの手動のみ）、プロファイル・モジュール割り当て（フェーダーから音量への接続を含む）・OLED、マクロのキーボードからの起動、自動起動、設定の永続化 |
 
 `assets/keyboard/vial.json` と `assets/keyboard/keycodes.json` は置いていません。配列定義はデーモンがキーボードから読み、キーコード表は `lib/core/keyboard/keycodes.dart` に直接書いています。実機での動作は Vial ファームの市販キーボードでの手順（[Linux での準備と実機確認](linux-setup.md)）を用意した段階で、Windows での動作と Atelier Board 本体での動作は未確認です。
